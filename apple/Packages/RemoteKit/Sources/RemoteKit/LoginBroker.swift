@@ -24,6 +24,12 @@ public final class LoginBroker {
     @ObservationIgnored private var verified: [SecretKind: Credentials] = [:]
     /// Proč automatické obnovení nemohlo pokračovat bez uživatele.
     @ObservationIgnored private(set) var automaticFailure: ConnectionFailure?
+    /// Heslo k importovanému klíči z Klíčenky.
+    @ObservationIgnored var savedPassphrase: String?
+    /// Heslo, které už klíč otevřelo; jen v paměti, pro obnovení spojení.
+    @ObservationIgnored private var verifiedPassphrase: String?
+    /// Uživatel zrušil otázku na heslo ke klíči, takže se místo něj nemá ptát na heslo k účtu.
+    @ObservationIgnored private(set) var isCancelled = false
 
     init(profile: ConnectionProfile, secrets: any SecretStore) {
         self.profile = profile
@@ -36,6 +42,7 @@ public final class LoginBroker {
     func handler(automatic: Bool, isCurrent: @escaping @MainActor @Sendable () -> Bool) -> any PromptHandler {
         automaticFailure = nil
         entered = [:]
+        isCancelled = false
         return PromptRelay { [weak self] prompt in
             guard let self, isCurrent() else { return .cancel }
             return await self.resolve(prompt, automatic: automatic)
@@ -43,6 +50,11 @@ public final class LoginBroker {
     }
 
     private func resolve(_ prompt: SessionPrompt, automatic: Bool) async -> PromptResponse {
+        if isCancelled { return .cancel }
+        if case .keyPassphrase(let request) = prompt {
+            if request.attempt == 1, let known = verifiedPassphrase ?? savedPassphrase { return .passphrase(known) }
+            if automatic { return .cancel }
+        }
         if case .credentials(let request) = prompt {
             let kind: SecretKind = request.context.isSSH ? .ssh : .screenSharing
             if request.attempt == 1, let known = knownCredentials(kind) {
@@ -83,6 +95,7 @@ public final class LoginBroker {
         switch (pending.prompt, response) {
         case (.credentials(let request), .credentials(let username, let password)):
             entered[request.context.isSSH ? .ssh : .screenSharing] = (Credentials(username: username, password: password), remember)
+        case (.keyPassphrase, .cancel): isCancelled = true
         case (.hostKey(let challenge), .trustHostKey):
             // Změněný klíč se nedá odkliknout; nejdřív je potřeba vědomě zapomenout ten starý.
             if case .changed = challenge.status { response = .cancel }
@@ -101,8 +114,11 @@ public final class LoginBroker {
     }
 
     /// Připojení prošlo: zadaná hesla platí. Vrací sdělení, když se některé nepodařilo uložit.
-    func commit() -> String? {
+    ///
+    /// - Parameter passphrase: Heslo, které při tom otevřelo importovaný klíč.
+    func commit(passphrase: String? = nil) -> String? {
         var notice: String?
+        verifiedPassphrase = passphrase
         for kind in SecretKind.allCases {
             if let entry = entered[kind] {
                 var credentials = entry.credentials
@@ -132,6 +148,7 @@ public final class LoginBroker {
     /// Zapomene hesla i v běžící relaci. Další připojení se na ně zeptá.
     func forget() {
         verified = [:]
+        verifiedPassphrase = nil
         for kind in entered.keys { entered[kind]?.remember = false }
     }
 
@@ -140,6 +157,13 @@ public final class LoginBroker {
         answer(.cancel)
         entered = [:]
         verified = [:]
+        forgetPassphrase()
+    }
+
+    /// Klíč byl smazaný nebo se relace zavírá.
+    func forgetPassphrase() {
+        savedPassphrase = nil
+        verifiedPassphrase = nil
     }
 }
 

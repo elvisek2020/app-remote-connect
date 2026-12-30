@@ -125,7 +125,7 @@ final class TerminalUITests: XCTestCase {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launch()
-        app.buttons["Přidat SSH server"].firstMatch.tap()
+        addServer(in: app)
         for (field, text) in [("Adresa", "127.0.0.1"), ("Uživatel", "tester")] {
             app.textFields[field].tap()
             app.textFields[field].typeText(text)
@@ -147,8 +147,8 @@ final class TerminalUITests: XCTestCase {
 
         app.staticTexts["127.0.0.1"].firstMatch.tap()
         let trust = app.buttons["Otisk souhlasí, pokračovat"]
-        XCTAssertTrue(trust.waitForExistence(timeout: 20))
-        trust.tap()
+        // Otisk už mohl schválit předchozí test.
+        if trust.waitForExistence(timeout: 6) { trust.tap() }
         let secret = app.secureTextFields["Heslo"]
         XCTAssertTrue(secret.waitForExistence(timeout: 20))
         secret.tap()
@@ -196,6 +196,123 @@ final class TerminalUITests: XCTestCase {
         XCTAssertTrue(waitForKeys(true, in: app))
         app.buttons["Odpojit"].firstMatch.tap()
         XCTAssertTrue(app.staticTexts["127.0.0.1"].firstMatch.waitForExistence(timeout: 10))
+    }
+
+    /// Vloží zašifrovaný klíč ze schránky, uloží ho bez hesla, připojí se jím a zase ho smaže.
+    func testImportedKey() throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard let encoded = environment["SSH_TEST_KEY"], let data = Data(base64Encoded: encoded) else { throw XCTSkip("server neběží") }
+        continueAfterFailure = false
+        UIPasteboard.general.string = String(decoding: data, as: UTF8.self)
+        let app = XCUIApplication()
+        app.launch()
+        addServer(in: app)
+        for (field, text) in [("Adresa", "127.0.0.1"), ("Název", "Klíčem"), ("Uživatel", "tester")] {
+            app.textFields[field].tap()
+            app.textFields[field].typeText(text)
+        }
+        let port = app.textFields["Port"]
+        port.coordinate(withNormalizedOffset: CGVector(dx: 0.99, dy: 0.5)).tap()
+        port.typeText("122")
+        if port.value as? String != "12222" {
+            port.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 5) + "12222")
+        }
+        let importButton = app.buttons["Importovat klíč…"]
+        if !importButton.isHittable { app.swipeUp() }
+        importButton.tap()
+        snapshot("1-import")
+        let paste = app.buttons.matching(NSPredicate(format: "label IN {'Ze schránky', 'Vložit', 'Paste'}")).firstMatch
+        XCTAssertTrue(paste.waitForExistence(timeout: 5))
+        paste.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
+        // Pole Název má i editor pod tímto listem.
+        let name = app.textFields.matching(NSPredicate(format: "placeholderValue == 'Třeba Domácí servery'")).firstMatch
+        XCTAssertTrue(app.secureTextFields["Heslo ke klíči"].waitForExistence(timeout: 10))
+        name.tap()
+        name.typeText("Domov")
+        let secret = app.secureTextFields["Heslo ke klíči"]
+        secret.tap()
+        secret.typeText("spatne")
+        app.switches["Uložit heslo do Klíčenky"].switches.firstMatch.tap()
+        app.buttons["Importovat"].tap()
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Heslo ke klíči nesouhlasí'")).firstMatch.waitForExistence(timeout: 10))
+        snapshot("2-spatne")
+        secret.tap()
+        secret.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 8) + "tajne")
+        app.buttons["Importovat"].tap()
+        XCTAssertTrue(app.buttons["Smazat klíč ze zařízení"].waitForExistence(timeout: 10))
+        snapshot("3-vybrany")
+        app.buttons["Uložit"].tap()
+
+        app.staticTexts["Klíčem"].firstMatch.tap()
+        let trust = app.buttons["Otisk souhlasí, pokračovat"]
+        // Otisk už mohl schválit předchozí test.
+        if trust.waitForExistence(timeout: 6) { trust.tap() }
+        XCTAssertTrue(secret.waitForExistence(timeout: 20))
+        snapshot("4-heslo")
+        secret.tap()
+        secret.typeText("tajne")
+        app.buttons["Připojit"].tap()
+        XCTAssertTrue(waitForKeys(true, in: app))
+        XCTAssertTrue(secret.waitForNonExistence(timeout: 10))
+        XCTAssertFalse(app.secureTextFields["Heslo"].exists)
+        sleep(2)
+        snapshot("5-terminal")
+        app.buttons["Odpojit"].firstMatch.tap()
+
+        let row = app.staticTexts["Klíčem"].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        row.press(forDuration: 1.2)
+        app.buttons["Upravit"].firstMatch.tap()
+        let delete = app.buttons["Smazat klíč ze zařízení"]
+        XCTAssertTrue(delete.waitForExistence(timeout: 10))
+        if !delete.isHittable { app.swipeUp() }
+        delete.tap()
+        app.buttons["Smazat"].firstMatch.tap()
+        XCTAssertTrue(delete.waitForNonExistence(timeout: 5))
+        snapshot("6-smazany")
+    }
+
+    /// Vybere klíč v aplikaci Soubory. Soubor klic_ui tam musí být předem.
+    func testImportFromFile() throws {
+        guard ProcessInfo.processInfo.environment["SSH_TEST_FILE"] != nil else { throw XCTSkip("soubor není připravený") }
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launch()
+        addServer(in: app)
+        app.buttons["Importovat klíč…"].tap()
+        app.buttons["Vybrat soubor…"].tap()
+        let file = app.cells.matching(NSPredicate(format: "label BEGINSWITH 'klic_ui' OR identifier BEGINSWITH 'klic_ui'")).firstMatch
+        if !file.waitForExistence(timeout: 8) {
+            // Nejdřív na seznam míst a do úložiště zařízení.
+            let browse = app.buttons.matching(NSPredicate(format: "label IN {'Prohlížení', 'Procházet', 'Browse'}")).firstMatch
+            if browse.exists { browse.tap() }
+            let local = app.cells.matching(NSPredicate(format: "label CONTAINS 'iPhonu' OR label CONTAINS 'iPadu' OR label BEGINSWITH 'On My'")).firstMatch
+            if local.waitForExistence(timeout: 5) { local.tap() }
+        }
+        snapshot("1-soubory")
+        XCTAssertTrue(file.waitForExistence(timeout: 8))
+        file.tap()
+        let open = app.buttons.matching(NSPredicate(format: "label IN {'Otevřít', 'Open'}")).firstMatch
+        if open.waitForExistence(timeout: 2), open.isHittable { open.tap() }
+        let name = app.textFields.matching(NSPredicate(format: "placeholderValue == 'Třeba Domácí servery'")).firstMatch
+        XCTAssertTrue(name.waitForExistence(timeout: 8))
+        XCTAssertEqual(name.value as? String, "klic_ui")
+        app.buttons["Importovat"].tap()
+        let delete = app.buttons["Smazat klíč ze zařízení"]
+        XCTAssertTrue(delete.waitForExistence(timeout: 10))
+        snapshot("2-vybrany")
+        if !delete.isHittable { app.swipeUp() }
+        delete.tap()
+        app.buttons["Smazat"].firstMatch.tap()
+        XCTAssertTrue(delete.waitForNonExistence(timeout: 5))
+    }
+
+    /// Tlačítko na úvodní obrazovce, nebo nabídka, když už tu nějaké připojení je.
+    private func addServer(in app: XCUIApplication) {
+        let first = app.buttons["Přidat SSH server"].firstMatch
+        if first.waitForExistence(timeout: 3) { return first.tap() }
+        app.buttons["Přidat"].firstMatch.tap()
+        app.buttons["SSH server"].firstMatch.tap()
     }
 
     /// S hardwarovou klávesnicí zbude na iPadu u okraje jen lišta s Esc a šipkami.

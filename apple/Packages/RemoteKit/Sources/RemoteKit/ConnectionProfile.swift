@@ -52,6 +52,8 @@ public struct ConnectionProfile: Codable, Sendable, Hashable, Identifiable {
     public var usesFullResolution: Bool?
     /// Přihlašovat se k SSH klíčem tohoto zařízení. Heslo zůstává jako záloha.
     public var usesDeviceKey: Bool?
+    /// Importovaný klíč, kterým se k SSH přihlašovat. Heslo zůstává jako záloha.
+    public var importedKey: UUID?
 
     public init(
         id: UUID = UUID(),
@@ -73,6 +75,21 @@ public struct ConnectionProfile: Codable, Sendable, Hashable, Identifiable {
         self.pictureMode = pictureMode
         self.tunnel = tunnel
         self.sharesClipboard = sharesClipboard
+    }
+
+    public enum SSHLoginMethod: Hashable, Sendable {
+        case password
+        case deviceKey
+        case importedKey(UUID)
+    }
+
+    /// Čím se k SSH serveru přihlašovat jako první.
+    public var sshLoginMethod: SSHLoginMethod {
+        get { importedKey.map { .importedKey($0) } ?? (usesDeviceKey == true ? .deviceKey : .password) }
+        set {
+            usesDeviceKey = newValue == .deviceKey ? true : nil
+            importedKey = if case .importedKey(let id) = newValue { id } else { nil }
+        }
     }
 
     public var displayName: String { name.isEmpty ? host : name }

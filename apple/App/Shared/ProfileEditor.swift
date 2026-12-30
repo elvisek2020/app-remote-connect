@@ -7,7 +7,10 @@ struct ProfileEditor: View {
     @State var profile: ConnectionProfile
     let isNew: Bool
     @State private var asksToForgetKey = false
-    @State private var publicKey: String?
+    @State private var deviceKeyLine: String?
+    @State private var importsKey = false
+    @State private var deletedKey: SSHKeyInfo?
+    @State private var problem: String?
 
     var body: some View {
         NavigationStack {
@@ -18,7 +21,11 @@ struct ProfileEditor: View {
                 case .macScreenSharing, .demo: mac
                 }
                 if !isNew {
-                    Section { Button("Zapomenout uložená hesla") { app.forgetPasswords(profile) } }
+                    Section {
+                        Button("Zapomenout uložená hesla") { app.forgetPasswords(profile) }
+                    } footer: {
+                        if profile.importedKey != nil { Text("Heslo uložené s importovaným klíčem zůstane. Odstraníš ho smazáním klíče.") }
+                    }
                 }
             }
             .formStyle(.grouped)
@@ -33,6 +40,14 @@ struct ProfileEditor: View {
                     .disabled(!profile.trimmed().isComplete)
                 }
             }
+        }
+        .alert("Klíč se nepodařilo smazat", isPresented: .init(get: { problem != nil }, set: { if !$0 { problem = nil } })) {
+            Button("OK") {}
+        } message: {
+            Text(problem ?? "")
+        }
+        .sheet(isPresented: $importsKey) {
+            ImportKeyView { profile.sshLoginMethod = .importedKey($0.id) }
         }
         #if os(macOS)
         .frame(width: 480, height: 520)
@@ -105,20 +120,54 @@ struct ProfileEditor: View {
             LabeledField("Uživatel", text: $profile.username, prompt: "Jméno účtu").plainInput()
         }
         Section {
-            Toggle("Přihlašovat klíčem zařízení", isOn: .init(get: { profile.usesDeviceKey == true }, set: { profile.usesDeviceKey = $0 }))
-            if profile.usesDeviceKey == true, let publicKey {
-                Text(publicKey).font(.footnote.monospaced()).textSelection(.enabled).foregroundStyle(.secondary)
-                Button("Zkopírovat veřejný klíč", systemImage: "doc.on.doc") { app.pasteboard.setPlainText(publicKey) }
+            Picker("Přihlášení", selection: $profile.sshLoginMethod) {
+                Text("Heslem").tag(ConnectionProfile.SSHLoginMethod.password)
+                Text("Klíčem zařízení").tag(ConnectionProfile.SSHLoginMethod.deviceKey)
+                ForEach(app.sshKeys) { Text($0.name).tag(ConnectionProfile.SSHLoginMethod.importedKey($0.id)) }
+                if let id = profile.importedKey, selectedKey == nil {
+                    Text("Klíč už tu není").tag(ConnectionProfile.SSHLoginMethod.importedKey(id))
+                }
             }
+            if let selectedKey {
+                LabeledContent("Otisk") { Text(selectedKey.fingerprint).font(.footnote.monospaced()).textSelection(.enabled) }
+                publicKeyRow(selectedKey.authorizedKeysLine)
+                Button("Smazat klíč ze zařízení", systemImage: "trash", role: .destructive) { deletedKey = selectedKey }
+            } else if profile.sshLoginMethod == .deviceKey, let deviceKeyLine {
+                publicKeyRow(deviceKeyLine)
+            }
+            Button("Importovat klíč…", systemImage: "square.and.arrow.down") { importsKey = true }
         } footer: {
-            Text("Klíč vznikl v tomto zařízení a jeho tajná část ho neopustí. Veřejný klíč přidej na serveru jako řádek do souboru ~/.ssh/authorized_keys. Dokud tam nebude, zeptá se aplikace na heslo.")
+            switch profile.sshLoginMethod {
+            case .password: Text("Klíč, který už na serveru používáš, můžeš importovat.")
+            case .deviceKey: Text("Klíč vznikl v tomto zařízení a jeho tajná část ho neopustí. Veřejný klíč přidej na serveru jako řádek do souboru ~/.ssh/authorized_keys. Dokud tam nebude, zeptá se aplikace na heslo.")
+            case .importedKey: Text("Klíč je jen v Klíčence tohoto zařízení. Když ho server nepřijme, zeptá se aplikace na heslo.")
+            }
         }
-        .onChange(of: profile.usesDeviceKey, initial: true) {
-            if profile.usesDeviceKey == true, publicKey == nil { publicKey = app.publicKeyLine() }
+        .onChange(of: profile.sshLoginMethod, initial: true) {
+            if profile.sshLoginMethod == .deviceKey, deviceKeyLine == nil { deviceKeyLine = app.publicKeyLine() }
+        }
+        .confirmationDialog(
+            "Smazat klíč \(deletedKey?.name ?? "")?", isPresented: .init(get: { deletedKey != nil }, set: { if !$0 { deletedKey = nil } }),
+            titleVisibility: .visible, presenting: deletedKey
+        ) { key in
+            Button("Smazat", role: .destructive) {
+                do { try app.deleteKey(key) } catch { problem = error.localizedDescription }
+                if !app.sshKeys.contains(key) { profile.sshLoginMethod = .password }
+            }
+        } message: { key in
+            let users = app.profiles(using: key).map(\.displayName)
+            Text("Z tohoto zařízení ho nepůjde obnovit. Původní soubor ani servery se nezmění." + (users.isEmpty ? "" : " Na heslo se přepnou připojení: \(users.joined(separator: ", "))."))
         }
         if !isNew {
             Section { forgetKey("Zapomenout klíč SSH serveru", "Při dalším připojení ověříš otisk klíče znovu.") }
         }
+    }
+
+    private var selectedKey: SSHKeyInfo? { app.sshKeys.first { $0.id == profile.importedKey } }
+
+    @ViewBuilder private func publicKeyRow(_ line: String) -> some View {
+        Text(line).font(.footnote.monospaced()).lineLimit(4).truncationMode(.middle).textSelection(.enabled).foregroundStyle(.secondary)
+        Button("Zkopírovat veřejný klíč", systemImage: "doc.on.doc") { app.pasteboard.setPlainText(line) }
     }
 
     private func forgetKey(_ title: String, _ message: String) -> some View {

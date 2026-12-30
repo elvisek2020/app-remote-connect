@@ -3,7 +3,9 @@ stderr   napíše chybu do chybového výstupu a zavře jen kanál
 abrupt   vypíše řádek a hned zavře celé spojení
 refuse   odmítne terminál
 drop     zavře spojení místo odpovědi na žádost o terminál
+keydrop  zavře spojení místo odpovědi na klíč
 flaky    po otevření terminálu spojení vždycky přeruší bez rozloučení
+Klíče RSA nepřijímá od nikoho.
 """
 import socket
 import threading
@@ -18,7 +20,12 @@ class Server(paramiko.ServerInterface):
         self.transport = transport
 
     def get_allowed_auths(self, username):
-        return "password"
+        return "publickey,password"
+
+    def check_auth_publickey(self, username, key):
+        if username == "keydrop":
+            self.transport.sock.shutdown(socket.SHUT_RDWR)
+        return paramiko.AUTH_FAILED
 
     def check_auth_password(self, username, password):
         self.user = username
@@ -49,7 +56,7 @@ class Server(paramiko.ServerInterface):
 
 
 def handle(client):
-    transport = paramiko.Transport(client)
+    transport = paramiko.Transport(client, disabled_algorithms={"pubkeys": ["rsa-sha2-512", "rsa-sha2-256", "ssh-rsa"]})
     transport.add_server_key(KEY)
     transport.start_server(server=Server(transport))
 

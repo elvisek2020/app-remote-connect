@@ -67,5 +67,6 @@ Testy ovládání běží v simulátoru přes schéma `iOSUITests`. Testy převz
 - Hesla jsou jen v Klíčence. Profily v `Application Support/RemoteApps` žádné heslo neobsahují.
 - Změněný klíč SSH serveru spojení zablokuje.
 - SSH klíč zařízení vzniká v něm a jeho tajná část zůstává v Klíčence. Na server patří jen veřejný řádek.
+- Importovaný SSH klíč je jen v Klíčence zařízení a jinam se nepřenáší. Klíč chráněný heslem zůstává zašifrovaný i v ní; heslo k němu se uloží, jen když to povolíš.
 - Výstup SSH serveru je nedůvěryhodný: smí vložit text do schránky, ale ne z ní číst, a otevřít se z něj dá jen odkaz na web.
 - Porty 5900 a 3389 nevystavuj do internetu. Používej místní síť, VPN nebo SSH tunel.

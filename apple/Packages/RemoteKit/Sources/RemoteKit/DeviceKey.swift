@@ -26,8 +26,7 @@ public struct DeviceKey: Sendable {
 
     /// Řádek do souboru `~/.ssh/authorized_keys`.
     public func authorizedKeysLine(comment: String) -> String {
-        let comment = comment.filter { $0.isLetter || $0.isNumber || "-_.@".contains($0) }
-        return "ssh-ed25519 \(publicKey.base64EncodedString()) \(comment.isEmpty ? "RemoteApps" : comment)"
+        SSHKeyInfo.authorizedKeysLine(algorithm: "ssh-ed25519", publicKey: publicKey, comment: comment)
     }
 
     public var signer: SSHKeySigner {

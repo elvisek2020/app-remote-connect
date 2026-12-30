@@ -606,7 +606,8 @@ public final class SSHSession: @unchecked Sendable {
                 status = key.withUnsafeBytes { bytes in
                     libssh2_userauth_publickey_frommemory(
                         pointer, username, username.utf8.count, nil, 0,
-                        bytes.bindMemory(to: CChar.self).baseAddress, bytes.count, passphrase
+                        // RemoteApps: with no passphrase at all OpenSSL asks for one on the terminal.
+                        bytes.bindMemory(to: CChar.self).baseAddress, bytes.count, passphrase ?? ""
                     )
                 }
             case .signer(let publicKey, let sign):
@@ -671,9 +672,15 @@ public final class SSHSession: @unchecked Sendable {
                 return .done(())
             case LIBSSH2_ERROR_EAGAIN:
                 return .again
-            case LIBSSH2_ERROR_AUTHENTICATION_FAILED, LIBSSH2_ERROR_PUBLICKEY_UNVERIFIED, LIBSSH2_ERROR_PASSWORD_EXPIRED:
+            // RemoteApps: libssh2 reports a connection lost while waiting for the server's answer to a
+            // key with the same code as a refusal.
+            case LIBSSH2_ERROR_PUBLICKEY_UNVERIFIED where session.transportEnded != nil || session.lastErrorMessage().hasPrefix("Waiting for"):
+                return .failed(session.transportEnded ?? .transportClosed)
+            // RemoteApps: METHOD_NONE means the server takes no signature this key can make, not that
+            // the key could not be read.
+            case LIBSSH2_ERROR_AUTHENTICATION_FAILED, LIBSSH2_ERROR_PUBLICKEY_UNVERIFIED, LIBSSH2_ERROR_PASSWORD_EXPIRED, LIBSSH2_ERROR_METHOD_NONE:
                 return .failed(.authenticationFailed)
-            case LIBSSH2_ERROR_FILE, LIBSSH2_ERROR_KEYFILE_AUTH_FAILED, LIBSSH2_ERROR_METHOD_NONE, LIBSSH2_ERROR_ALGO_UNSUPPORTED:
+            case LIBSSH2_ERROR_FILE, LIBSSH2_ERROR_KEYFILE_AUTH_FAILED, LIBSSH2_ERROR_ALGO_UNSUPPORTED:
                 return .failed(.unusableKey(session.lastErrorMessage()))
             default:
                 return .failed(.library(code: status, message: session.lastErrorMessage()))

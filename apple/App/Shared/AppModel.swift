@@ -11,12 +11,15 @@ final class AppModel {
     /// Relace přes celou obrazovku (iPhone a iPad).
     var presented: Presented?
     var errorMessage: String?
+    /// Importované SSH klíče, bez tajných částí.
+    private(set) var sshKeys: [SSHKeyInfo] = []
 
     struct Presented: Identifiable { let id: UUID }
 
     @ObservationIgnored let secrets: any SecretStore
     @ObservationIgnored private let hostKeys: HostKeyFileStore
     @ObservationIgnored private let deviceKeys = KeychainDeviceKeyStore()
+    @ObservationIgnored private let importedKeys = KeychainSSHKeyStore()
     @ObservationIgnored let pasteboard = SystemPasteboard()
 
     static let demo = ConnectionProfile(
@@ -27,6 +30,7 @@ final class AppModel {
         profiles = ProfileStore(directory: ProfileStore.defaultDirectory())
         secrets = KeychainSecretStore()
         hostKeys = HostKeyFileStore(file: HostKeyFileStore.defaultFile())
+        reloadKeys()
     }
 
     private func profile(_ id: UUID) -> ConnectionProfile? { id == Self.demo.id ? Self.demo : profiles[id] }
@@ -36,7 +40,7 @@ final class AppModel {
         if let session = sessions[id], session.isBusy || session.profile == profile(id) { return session }
         guard let profile = profile(id) else { return nil }
         if let old = sessions[id] { Task { await old.close() } }
-        let services = SessionServices(secrets: secrets, hostKeys: hostKeys, deviceKeys: deviceKeys)
+        let services = SessionServices(secrets: secrets, hostKeys: hostKeys, deviceKeys: deviceKeys, importedKeys: importedKeys)
         let session: any RemoteConnection = profile.kind == .ssh
             ? TerminalModel(profile: profile, services: services)
             : SessionModel(profile: profile, services: services, pasteboard: pasteboard)
@@ -85,6 +89,28 @@ final class AppModel {
             return nil
         }
     }
+
+    func importKey(_ key: ImportedSSHKey) throws {
+        try importedKeys.add(key)
+        reloadKeys()
+    }
+
+    /// Smaže klíč ze zařízení. Připojení, která ho používala, se vrátí k heslu.
+    func deleteKey(_ key: SSHKeyInfo) throws {
+        defer { reloadKeys() }
+        try importedKeys.delete(key.id)
+        // Otevřený terminál drží klíč v paměti pro obnovení spojení.
+        for session in sessions.values where session.profile.importedKey == key.id { (session as? TerminalModel)?.forgetImportedKey() }
+        for var profile in profiles(using: key) {
+            profile.sshLoginMethod = .password
+            try profiles.save(profile)
+            if let session = sessions[profile.id], !session.isBusy { _ = self.session(for: profile.id) }
+        }
+    }
+
+    func profiles(using key: SSHKeyInfo) -> [ConnectionProfile] { profiles.profiles.filter { $0.importedKey == key.id } }
+
+    private func reloadKeys() { attempt { sshKeys = try importedKeys.keys() } }
 
     private static var deviceName: String {
         #if os(macOS)

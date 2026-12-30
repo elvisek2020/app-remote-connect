@@ -12,6 +12,11 @@
 #include "../libssh2/include/libssh2_sftp.h"
 
 LIBSSH2_SESSION *marionette_ssh2_session_init(void *abstract);
+/* RemoteApps: the public half of a private key file. The caller frees both results with free().
+ * `passphrase` must not be NULL: OpenSSL would then ask for one on the terminal. */
+int remoteapps_ssh2_public_key(LIBSSH2_SESSION *session, const char *file, size_t file_length, const char *passphrase,
+                               unsigned char **algorithm, size_t *algorithm_length,
+                               unsigned char **key, size_t *key_length);
 int marionette_ssh2_session_disconnect(LIBSSH2_SESSION *session, const char *description);
 int marionette_ssh2_userauth_password(LIBSSH2_SESSION *session, const char *username, const char *password);
 int marionette_ssh2_userauth_keyboard_interactive(LIBSSH2_SESSION *session, const char *username,

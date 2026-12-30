@@ -114,6 +114,9 @@ public final class SSHConnection: Sendable {
     private let session: SSHSession
     private let username: String
     private let replay: ReplayableLogin?
+    /// RemoteApps: the passphrase that opened the private key, if one was asked for, even when the
+    /// server then wanted a password too.
+    public let unlockedPassphrase: String?
     private let timeouts: Timeouts
     private let state = Mutex(State())
 
@@ -128,12 +131,13 @@ public final class SSHConnection: Sendable {
         var handshake: Duration
     }
 
-    private init(server: Endpoint, hostKey: KnownHostKey, session: SSHSession, username: String, replay: ReplayableLogin?, timeouts: Timeouts) {
+    private init(server: Endpoint, hostKey: KnownHostKey, session: SSHSession, username: String, replay: ReplayableLogin?, unlockedPassphrase: String? = nil, timeouts: Timeouts) {
         self.server = server
         self.hostKey = hostKey
         self.session = session
         self.username = username
         self.replay = replay
+        self.unlockedPassphrase = unlockedPassphrase
         self.timeouts = timeouts
     }
 
@@ -155,15 +159,16 @@ public final class SSHConnection: Sendable {
         let timeouts = Timeouts(connect: connectTimeout, handshake: handshakeTimeout)
         let session = try await handshake(with: login.server, timeouts: timeouts)
         let watchdog = Watchdog(session: session, timeout: handshakeTimeout)
+        let unlocked = UnlockedKey()
         do throws(SSHConnectionError) {
             let (key, replay) = try await withTaskCancellationHandler { () async throws(SSHConnectionError) -> (KnownHostKey, ReplayableLogin?) in
                 let key = try await verifyHostKey(of: session, server: login.server, prompts: prompts, hostKeys: hostKeys)
-                let replay = try await authenticate(session, login: login, prompts: prompts, watchdog: watchdog)
+                let replay = try await authenticate(session, login: login, prompts: prompts, watchdog: watchdog, unlocked: unlocked)
                 return (key, replay)
             } onCancel: {
                 session.abort()
             }
-            return SSHConnection(server: login.server, hostKey: key, session: session, username: login.username, replay: replay, timeouts: timeouts)
+            return SSHConnection(server: login.server, hostKey: key, session: session, username: login.username, replay: replay, unlockedPassphrase: unlocked.passphrase.withLock { $0 }, timeouts: timeouts)
         } catch {
             await session.disconnect()
             if Task.isCancelled { throw .cancelled }
@@ -208,14 +213,31 @@ public final class SSHConnection: Sendable {
 
         var fired: Bool { didFire.withLock { $0 } }
 
-        func guarding<Value>(_ body: () async throws -> Value) async throws -> Value {
+        func guarding<Value>(atLeast minimum: Duration = .zero, _ body: () async throws -> Value) async throws -> Value {
             let timer = Task { [self] in
-                guard (try? await Task.sleep(for: timeout)) != nil else { return }
+                guard (try? await Task.sleep(for: max(timeout, minimum))) != nil else { return }
                 didFire.withLock { $0 = true }
                 session.abort()
             }
             defer { timer.cancel() }
             return try await body()
+        }
+    }
+
+    /// RemoteApps: see ``unlockedPassphrase``.
+    private final class UnlockedKey: Sendable {
+        let passphrase = Mutex<String?>(nil)
+    }
+
+    /// RemoteApps: what is left to try after a key was not enough. Asking the server counts as a
+    /// failed attempt there, so it is done only when there is nothing else to go on (a server that
+    /// wants a key and then a password names the password only after the key).
+    private static func methods(after known: [String], _ session: SSHSession, username: String, watchdog: Watchdog) async throws(SSHConnectionError) -> [String] {
+        if known.contains("password") || known.contains("keyboard-interactive") { return known }
+        do {
+            return try await watchdog.guarding { try await session.authenticationMethods(for: username) }
+        } catch {
+            throw .failed(String(localized: "The SSH server closed the connection: \(explanation(of: error))", bundle: #bundle))
         }
     }
 
@@ -241,7 +263,7 @@ public final class SSHConnection: Sendable {
 
     /// Logs in, and returns how, if the same login could be made again without the user.
     private static func authenticate(
-        _ session: SSHSession, login: SSHLogin, prompts: any PromptHandler, watchdog: Watchdog
+        _ session: SSHSession, login: SSHLogin, prompts: any PromptHandler, watchdog: Watchdog, unlocked: UnlockedKey
     ) async throws(SSHConnectionError) -> ReplayableLogin? {
         let context = login.promptContext
         var methods: [String]
@@ -263,16 +285,18 @@ public final class SSHConnection: Sendable {
             } catch {
                 throw .failed(String(localized: "SSH key login failed: \(explanation(of: error))", bundle: #bundle))
             }
-            methods = (try? await watchdog.guarding { try await session.authenticationMethods(for: login.username) }) ?? methods
+            methods = try await Self.methods(after: methods, session, username: login.username, watchdog: watchdog)
         }
 
         if let key = login.privateKey, methods.contains("publickey") {
             var passphrase: String?
             for attempt in 1...4 {
                 do {
-                    try await watchdog.guarding {
+                    // Deriving the key from its passphrase is slow on purpose, and happens twice.
+                    try await watchdog.guarding(atLeast: passphrase == nil ? .zero : .seconds(60)) {
                         try await session.authenticate(username: login.username, with: .privateKey(key, passphrase: passphrase))
                     }
+                    unlocked.passphrase.withLock { $0 = passphrase }
                     return .privateKey(key, passphrase: passphrase)
                 } catch SSHError.unusableKey {
                     // Most often a passphrase is needed, or the one given was wrong.
@@ -281,12 +305,13 @@ public final class SSHConnection: Sendable {
                     else { break }
                     passphrase = entered
                 } catch SSHError.authenticationFailed {
+                    unlocked.passphrase.withLock { $0 = passphrase }
                     break
                 } catch {
                     throw .failed(String(localized: "SSH key login failed: \(explanation(of: error))", bundle: #bundle))
                 }
             }
-            methods = (try? await watchdog.guarding { try await session.authenticationMethods(for: login.username) }) ?? methods
+            methods = try await Self.methods(after: methods, session, username: login.username, watchdog: watchdog)
         }
 
         if methods.contains("password") {

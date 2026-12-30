@@ -15,7 +15,7 @@ struct PromptSheet: View {
                 case .hostKey(let challenge): HostKeyForm(session: session, challenge: challenge)
                 case .keyboardInteractive(let request): QuestionsForm(session: session, request: request)
                 case .sessionSelect(let request): SessionChoiceForm(session: session, request: request)
-                case .keyPassphrase: Text("Klíče s heslem aplikace zatím neumí.").padding()
+                case .keyPassphrase(let request): PassphraseForm(session: session, request: request)
                 }
             }
             .formStyle(.grouped)
@@ -70,7 +70,9 @@ private struct CredentialsForm: View {
                 Text(request.context.isSSH ? "Účet na SSH serveru" : session.profile.kind == .windows ? "Účet ve Windows" : "Účet na vzdáleném Macu")
             } footer: {
                 if request.attempt > 1 {
-                    Text(session.profile.kind == .windows ? "Jméno nebo heslo nesouhlasí. PIN místo hesla nejde použít." : "Jméno nebo heslo nesouhlasí, nebo účet nesmí sdílet obrazovku.").foregroundStyle(.red)
+                    Text(rejection).foregroundStyle(.red)
+                } else if session.profile.kind == .ssh, session.profile.sshLoginMethod != .password {
+                    Text((session as? TerminalModel)?.keyFailure ?? "Samotný klíč k přihlášení nestačil. Server ho nejspíš nezná (patří do souboru ~/.ssh/authorized_keys), nebo chce i heslo.")
                 }
             }
         }
@@ -85,12 +87,50 @@ private struct CredentialsForm: View {
         .onChange(of: request.attempt) { password = "" }
     }
 
+    private var rejection: String {
+        if request.context.isSSH { return "Jméno nebo heslo nesouhlasí." }
+        return session.profile.kind == .windows
+            ? "Jméno nebo heslo nesouhlasí. PIN místo hesla nejde použít."
+            : "Jméno nebo heslo nesouhlasí, nebo účet nesmí sdílet obrazovku."
+    }
+
     private var canSubmit: Bool { !password.isEmpty && (!asksForName || !username.isEmpty) }
 
     private func submit() {
         guard canSubmit else { return }
         session.answerPrompt(.credentials(username: username, password: password), remember: remember)
         password = ""
+    }
+}
+
+private struct PassphraseForm: View {
+    let session: any RemoteConnection
+    let request: KeyPassphraseRequest
+    @State private var passphrase = ""
+    @FocusState private var isFocused: Bool
+
+    var body: some View {
+        Form {
+            Section {
+                SecureField("Heslo ke klíči", text: $passphrase).focused($isFocused).onSubmit(submit)
+            } header: {
+                Text("Klíč \(request.keyName)")
+            } footer: {
+                if request.attempt > 1 { Text("Heslo ke klíči nesouhlasí.").foregroundStyle(.red) }
+            }
+        }
+        .navigationTitle(session.profile.displayName)
+        .toolbar {
+            ToolbarItem(placement: .confirmationAction) { Button("Připojit", action: submit).disabled(passphrase.isEmpty) }
+        }
+        .onAppear { isFocused = true }
+        .onChange(of: request.attempt) { passphrase = "" }
+    }
+
+    private func submit() {
+        guard !passphrase.isEmpty else { return }
+        session.answerPrompt(.passphrase(passphrase))
+        passphrase = ""
     }
 }
 

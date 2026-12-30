@@ -4,7 +4,39 @@
  */
 #include <stdlib.h>
 #include <string.h>
+#include <openssl/err.h>
+#include <openssl/evp.h>
+#include <openssl/pem.h>
 #include "../include/CLibSSH2.h"
+
+/* RemoteApps: libssh2 tells elliptic curves apart only by size: it would take a key on another curve
+ * for a NIST one, and reads past its buffer for the largest. OpenSSH's own format names the curve. */
+static int has_foreign_curve(const char *file, size_t file_length, const char *passphrase) {
+    char group[64] = "";
+    BIO *input = BIO_new_mem_buf(file, (int)file_length);
+    EVP_PKEY *key = input ? PEM_read_bio_PrivateKey(input, NULL, NULL, (void *)passphrase) : NULL;
+    int foreign = key && EVP_PKEY_get_id(key) == EVP_PKEY_EC &&
+                  (EVP_PKEY_get_group_name(key, group, sizeof(group), NULL) != 1 ||
+                   (strcmp(group, "prime256v1") && strcmp(group, "secp384r1") && strcmp(group, "secp521r1")));
+    EVP_PKEY_free(key);
+    BIO_free(input);
+    ERR_clear_error();
+    return foreign;
+}
+
+/* RemoteApps: libssh2 parses private keys itself but does not export the function. */
+int _libssh2_pub_priv_keyfilememory(LIBSSH2_SESSION *session, unsigned char **method, size_t *method_len,
+                                    unsigned char **pubkeydata, size_t *pubkeydata_len,
+                                    const char *privatekeydata, size_t privatekeydata_len, const char *passphrase);
+
+int remoteapps_ssh2_public_key(LIBSSH2_SESSION *session, const char *file, size_t file_length, const char *passphrase,
+                               unsigned char **algorithm, size_t *algorithm_length,
+                               unsigned char **key, size_t *key_length) {
+    if (!passphrase) passphrase = "";
+    if (has_foreign_curve(file, file_length, passphrase)) return LIBSSH2_ERROR_ALGO_UNSUPPORTED;
+    return _libssh2_pub_priv_keyfilememory(session, algorithm, algorithm_length, key, key_length,
+                                           file, file_length, passphrase);
+}
 
 LIBSSH2_SESSION *marionette_ssh2_session_init(void *abstract) {
     return libssh2_session_init_ex(NULL, NULL, NULL, abstract);

@@ -15,6 +15,8 @@ public final class TerminalModel: RemoteConnection, Identifiable {
     public var notice: String?
     /// Název okna, který nastavil program na serveru.
     public var title: String?
+    /// Proč se vybraný klíč nedal při posledním pokusu použít. Nic neříká o tom, jestli ho server zná.
+    public private(set) var keyFailure: String?
 
     private enum Outgoing: Sendable {
         case data(Data)
@@ -33,6 +35,7 @@ public final class TerminalModel: RemoteConnection, Identifiable {
     @ObservationIgnored private var hasBeenConnected = false
     /// Klíč zařízení po prvním načtení; obnovení spojení pak nezávisí na Klíčence.
     @ObservationIgnored private var signer: SSHKeySigner?
+    @ObservationIgnored private var importedKey: ImportedSSHKey?
     /// Kolik pokusů o obnovení už padlo a kdy naposledy spojení vzniklo.
     @ObservationIgnored private var usedDelays = 0
     @ObservationIgnored private var connectedAt = ContinuousClock.now
@@ -100,10 +103,18 @@ public final class TerminalModel: RemoteConnection, Identifiable {
         attempt?.cancel()
         attempt = nil
         login.reset()
+        signer = nil
+        importedKey = nil
         let (connection, shell) = detachShell()
         phase = .idle
         await shell?.close()
         await connection?.close()
+    }
+
+    /// Klíč byl smazaný: běžící relace pokračuje, ale znovu se jím nepřihlásí.
+    public func forgetImportedKey() {
+        importedKey = nil
+        login.forgetPassphrase()
     }
 
     private struct Opened {
@@ -116,27 +127,44 @@ public final class TerminalModel: RemoteConnection, Identifiable {
     private func open(automatic: Bool, generation: Int) async throws(ConnectionFailure) -> Opened {
         let prompts = login.handler(automatic: automatic) { [weak self] in self?.generation == generation }
         var request = SSHLogin(server: profile.endpoint, username: profile.username)
-        var keyFailure: String?
-        if profile.usesDeviceKey == true {
+        // Když klíč nejde načíst, zbývá přihlášení heslem.
+        keyFailure = nil
+        switch profile.sshLoginMethod {
+        case .password: break
+        case .deviceKey:
             do {
                 if signer == nil { signer = try services.deviceKeys.key().signer }
             } catch {
-                // Zbývá přihlášení heslem.
-                keyFailure = "Klíč tohoto zařízení nejde načíst, použilo se heslo. \(error.localizedDescription)"
+                keyFailure = "Klíč tohoto zařízení nejde načíst. \(error.localizedDescription)"
             }
             request.signer = signer
+        case .importedKey(let id):
+            do {
+                if importedKey == nil { importedKey = try services.importedKeys.key(id) }
+                if importedKey == nil { keyFailure = "Importovaný klíč už v aplikaci není. Jiný vybereš v úpravě připojení." }
+            } catch {
+                keyFailure = "Importovaný klíč nejde načíst. \(error.localizedDescription)"
+            }
+            if let importedKey {
+                request.privateKey = importedKey.file
+                request.keyName = importedKey.info.name
+                login.savedPassphrase = importedKey.passphrase
+            }
         }
         let connection: SSHConnection
         do {
             connection = try await SSHConnection.establish(request, prompts: prompts, hostKeys: services.hostKeys)
         } catch {
-            throw Self.failure(error, host: profile.host)
+            if login.isCancelled { throw .cancelled }
+            let failure = Self.failure(error, host: profile.host)
+            if case .authenticationFailed = failure { throw .authenticationFailed(detail: keyFailure) }
+            throw failure
         }
         let size = size
         do {
             let shell = try await connection.openShell(columns: size.columns, rows: size.rows)
             guard self.generation == generation, !Task.isCancelled else { throw CancellationError() }
-            return Opened(connection: connection, shell: shell, size: size, notice: keyFailure)
+            return Opened(connection: connection, shell: shell, size: size, notice: keyFailure.map { "\($0) Použilo se heslo." })
         } catch {
             await connection.close()
             if error is CancellationError || Task.isCancelled { throw .cancelled }
@@ -155,7 +183,7 @@ public final class TerminalModel: RemoteConnection, Identifiable {
         connectedAt = .now
         connection = opened.connection
         shell = opened.shell
-        if let failure = login.commit() ?? opened.notice { notice = failure }
+        if let failure = login.commit(passphrase: opened.connection.unlockedPassphrase) ?? opened.notice { notice = failure }
         let shell = opened.shell
         let (stream, continuation) = AsyncStream.makeStream(of: Outgoing.self)
         outgoing = continuation

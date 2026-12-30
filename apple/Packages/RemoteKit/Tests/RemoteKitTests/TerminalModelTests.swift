@@ -225,6 +225,17 @@ struct RudeServerTests {
         #expect(!text.contains("přerušilo"))
     }
 
+    /// Výpadek při přihlášení klíčem není odmítnutý klíč: nemá se ptát na heslo a má se zkoušet dál.
+    @Test func aDropDuringKeyLoginIsNotARejection() async {
+        var asked = 0
+        let (model, _) = await outcome(of: "keydrop", usesKey: true, until: {
+            if case .credentials = $0.pendingPrompt?.prompt { asked += 1 }
+            if case .failed = $0.phase { return true } else { return false }
+        })
+        guard case .failed(let failure) = model.phase else { Issue.record("\(model.phase)"); return }
+        #expect(SessionModel.isWorthRetrying(failure) && asked == 0)
+    }
+
     @Test func aRefusedTerminalIsNotRetriedButADropIs() async {
         guard case .failed(.permissionDenied) = await outcome(of: "refuse").model.phase else { Issue.record("odmítnutí"); return }
         guard case .failed(.unreachable) = await outcome(of: "drop").model.phase else { Issue.record("přerušení"); return }
