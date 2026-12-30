@@ -683,6 +683,7 @@ public final class SessionModel: Identifiable {
     /// jinak ji některé aplikace přehlédnou.
     public func send(_ shortcut: Shortcut) {
         guard phase == .connected, let session else { return }
+        if profile.kind == .windows { send(.releaseAll) }
         sendKeys(keyboard.releaseAll())
         updateLatch { $0.releaseAll() }
         for event in shortcut.pressEvents { session.input.send(event) }
@@ -730,6 +731,9 @@ public final class SessionModel: Identifiable {
     /// Pustí vše, co drží vzdálený počítač za stisknuté.
     public func releaseInput() {
         stopKeyRepeat()
+        // Windows berou uvolnění samotného Alt nebo klávesy Windows jako příkaz otevřít nabídku. Převod
+        // vstupu to pozná, když se o ztrátě fokusu dozví dřív než o uvolněných klávesách.
+        if profile.kind == .windows { send(.releaseAll) }
         perform(pointer.cancel(context: &context))
         cancelTouches()
         sendKeys(keyboard.releaseAll())

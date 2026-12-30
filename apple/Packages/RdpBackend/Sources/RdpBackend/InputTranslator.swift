@@ -23,6 +23,8 @@ struct InputTranslator {
 
     /// Co která klávesa po stisku poslala a co se tedy s ní musí pustit.
     private var pressed: [KeyCode: [RdpInput]] = [:]
+    /// Kolikrát je modifikátor stisknutý. Tentýž může držet lišta na obrazovce i klávesnice.
+    private var modifierPresses: [KeyCode: Int] = [:]
     /// Kolik kláves drží tentýž kód: Ctrl drží Control i Command.
     private var holders: [Scancode: Int] = [:]
     /// Držené klávesy Option.
@@ -30,6 +32,10 @@ struct InputTranslator {
     /// Alt se posílá až s klávesou, ke které patří. Samotný stisk a uvolnění by ve Windows otevřel nabídku.
     private var isAltDown = false
     private var optionWasUsed = false
+    /// Po klávese Windows přišla další. Samotná by po uvolnění otevřela nabídku Start.
+    private var windowsKeyWasUsed = false
+    /// Mrtvá klávesa čekající na písmeno. Windows ji se znakem samy nespojí.
+    private var accent: Character?
 
     private var buttons: PointerButtons = []
     private var position: (x: UInt16, y: UInt16)?
@@ -40,7 +46,7 @@ struct InputTranslator {
     mutating func translate(_ event: InputEvent) -> [RdpInput] {
         switch event {
         case .key(let event): key(event)
-        case .text(let text): text.flatMap(Self.type)
+        case .text(let text): compose(text).flatMap(Self.type)
         case .pointer(let event): pointer(event)
         case .scroll(let event): scroll(event)
         case .releaseAll: releaseAll()
@@ -52,7 +58,12 @@ struct InputTranslator {
 
     private mutating func key(_ event: KeyEvent) -> [RdpInput] {
         guard let key = event.key else {
-            return event.phase == .down ? (event.characters ?? "").flatMap(Self.type) : []
+            return event.phase == .down ? compose(event.characters ?? "").flatMap(Self.type) : []
+        }
+        if key.modifier != nil, !event.isRepeat {
+            let presses = max(0, modifierPresses[key, default: 0] + (event.phase == .down ? 1 : -1))
+            modifierPresses[key] = presses
+            if event.phase == .up, presses > 0 { return [] }
         }
         if key == .leftOption || key == .rightOption { return option(key, isDown: event.phase == .down) }
         if event.phase == .up {
@@ -65,19 +76,58 @@ struct InputTranslator {
         if let modifier = Self.modifierScancode(key) {
             pressed[key] = [.key(modifier, isDown: true)]
             holders[modifier, default: 0] += 1
+            if key == .rightCommand { windowsKeyWasUsed = false }
             return holders[modifier] == 1 ? [.key(modifier, isDown: true)] : []
         }
 
-        if let text = text(for: event, key: key) {
+        windowsKeyWasUsed = true
+
+        if let accent = Self.deadKey(event) {
+            if !options.isEmpty { optionWasUsed = true }
+            // Druhá mrtvá klávesa za sebou napíše tu první.
+            defer { self.accent = accent }
+            return self.accent.map(Self.type) ?? []
+        }
+        if key == .space, let accent {
+            self.accent = nil
+            return Self.type(accent)
+        }
+        if let text = text(for: event, key: key).map({ compose($0) }) {
             if !options.isEmpty { optionWasUsed = true }
             let units: [RdpInput] = text.utf16.map { .unicode($0, isDown: true) }
             pressed[key] = units
             return units
         }
+        accent = nil
         guard let scancode = Scancode(position(for: event, key: key)) else { return [] }
         pressed[key] = [.key(scancode, isDown: true)]
         holders[scancode, default: 0] += 1
         return pressAlt() + [.key(scancode, isDown: true)]
+    }
+
+    /// Mrtvé klávesy a znaménka, která přidávají k písmenu.
+    private static let accents: [Character: Unicode.Scalar] = [
+        "´": "\u{301}", "ˇ": "\u{30C}", "¨": "\u{308}", "°": "\u{30A}", "˚": "\u{30A}", "^": "\u{302}", "ˆ": "\u{302}",
+        "`": "\u{300}", "~": "\u{303}", "˜": "\u{303}", "˝": "\u{30B}", "˛": "\u{328}", "¸": "\u{327}", "˘": "\u{306}", "˙": "\u{307}",
+    ]
+
+    /// Znaménko mrtvé klávesy. Poznají se podle toho, že samy nic nenapíšou.
+    private static func deadKey(_ event: KeyEvent) -> Character? {
+        guard event.characters == nil, !event.modifiers.hasControl, !event.modifiers.hasCommand,
+              let accent = event.charactersIgnoringModifiers?.first, event.charactersIgnoringModifiers?.count == 1, accents[accent] != nil
+        else { return nil }
+        return accent
+    }
+
+    /// Spojí čekající znaménko s prvním písmenem. Když takové písmeno není, napíše je za sebou.
+    private mutating func compose(_ text: String) -> String {
+        guard let accent, let mark = Self.accents[accent], let first = text.first else { return text }
+        self.accent = nil
+        // Písmeno, které už znaménko má, složil systém sám.
+        if String(first).decomposedStringWithCanonicalMapping.unicodeScalars.count > 1 { return text }
+        let composed = (String(first) + String(mark)).precomposedStringWithCanonicalMapping
+        guard composed.unicodeScalars.count == 1 else { return String(accent) + text }
+        return composed + text.dropFirst()
     }
 
     /// Znak, který má klávesa napsat, nebo `nil`, když jde o zkratku nebo klávesu bez znaku.
@@ -94,8 +144,14 @@ struct InputTranslator {
         return isLetter && !options.contains(.rightOption) ? nil : text
     }
 
-    /// Klávesa, na které má druhá strana totéž písmeno. Jinak rozhoduje pozice.
+    /// Klávesa, na které má druhá strana totéž písmeno nebo znaménko. Jinak rozhoduje pozice.
     private func position(for event: KeyEvent, key: KeyCode) -> KeyCode {
+        switch event.charactersIgnoringModifiers {
+        case "-": return layout.minus
+        // Zkratka psaná na obrazovce přichází s pozicí z americké klávesnice.
+        case "=" where key == .equal, "+" where key == .equal: return layout.plus
+        default: break
+        }
         guard let letter = event.charactersIgnoringModifiers?.lowercased().unicodeScalars.first,
               event.charactersIgnoringModifiers?.unicodeScalars.count == 1, ("a"..."z").contains(letter)
         else { return key }
@@ -178,7 +234,10 @@ struct InputTranslator {
 
     private mutating func pointer(_ event: PointerEvent) -> [RdpInput] {
         var steps = move(to: event.position)
-        if !event.buttons.subtracting(buttons).isEmpty { steps += pressAlt() }
+        if !event.buttons.subtracting(buttons).isEmpty {
+            steps += pressAlt()
+            windowsKeyWasUsed = true
+        }
         return steps + setButtons(event.buttons)
     }
 
@@ -227,12 +286,18 @@ struct InputTranslator {
 
     private mutating func releaseAll() -> [RdpInput] {
         var steps = setButtons([])
+        // Ctrl mezi stiskem a uvolněním klávesy Windows zabrání otevření nabídky Start.
+        if pressed[.rightCommand] != nil, !windowsKeyWasUsed, holders[.control] == nil {
+            steps += [.key(.control, isDown: true), .key(.control, isDown: false)]
+        }
         // Nejdřív obyčejné klávesy, modifikátory až po nich.
         let keys = pressed.keys.sorted { ($0.modifier != nil ? 1 : 0, $0.rawValue) < ($1.modifier != nil ? 1 : 0, $1.rawValue) }
         for key in keys { steps += (pressed.removeValue(forKey: key) ?? []).reversed().flatMap { release($0) } }
         if isAltDown { steps.append(.key(.alt, isDown: false)) }
         isAltDown = false
         options = []
+        modifierPresses = [:]
+        accent = nil
         wheel = (0, 0)
         return steps
     }

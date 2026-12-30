@@ -58,8 +58,8 @@ fn login_reason(status: u32) -> i32 {
     match status {
         // Zakázaný, zamčený nebo prošlý účet, omezení doby a místa přihlášení, prošlé heslo.
         0xC000_006E | 0xC000_006F | 0xC000_0070 | 0xC000_0071 | 0xC000_0072 | 0xC000_015B | 0xC000_0193 | 0xC000_0224 | 0xC000_0234 => ACCOUNT_REFUSED,
-        // Doménový řadič není dostupný: heslo může být správné.
-        0xC000_005E => FAILED,
+        // Nedostupný řadič, zakázané NTLM, rozbitá důvěra s doménou nebo rozdíl hodin: heslo může být správné.
+        0xC000_005E | 0xC000_005F | 0xC000_00BB | 0xC000_0133 | 0xC000_018A..=0xC000_018D | 0xC000_0192 | 0xC000_0418 => FAILED,
         _ => WRONG_CREDENTIALS,
     }
 }
@@ -105,6 +105,7 @@ mod tests {
         assert_eq!(login_reason(0xC000_006D), WRONG_CREDENTIALS);
         assert_eq!(login_reason(0xC000_0234), ACCOUNT_REFUSED);
         assert_eq!(login_reason(0xC000_005E), FAILED);
+        assert_eq!(login_reason(0xC000_0418), FAILED);
     }
 
     #[derive(Debug)]

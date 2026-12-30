@@ -50,8 +50,9 @@ typedef struct {
     void (*pointer_image)(void *context, const uint8_t *rgba, size_t length, uint16_t width, uint16_t height, uint16_t hotspot_x, uint16_t hotspot_y);
     void (*pointer_visible)(void *context, bool visible);
     void (*pointer_position)(void *context, uint16_t x, uint16_t y);
-    void (*clipboard_offer)(void *context);
-    // Odpověď na rdp_request_clipboard; NULL, když text nepřišel.
+    // Schránka Windows se změnila. has_text je false, když v ní není text nebo je důvěrný.
+    void (*clipboard_offer)(void *context, bool has_text);
+    // Odpověď na rdp_request_clipboard, vždy v pořadí žádostí; NULL, když text nepřišel.
     void (*clipboard_text)(void *context, const uint8_t *utf8, size_t length);
     // Poslední volání. Potom se context už nepoužije.
     void (*closed)(void *context, int32_t reason, const uint8_t *detail, size_t length);

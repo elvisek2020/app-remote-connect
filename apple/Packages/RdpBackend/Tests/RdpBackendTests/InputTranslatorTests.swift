@@ -114,4 +114,54 @@ struct InputTranslatorTests {
         #expect(translator.translate(step(0, 6.25, true)) == [])
         #expect(translator.translate(step(0, 6.25, true)) == [.mouse(flags: 0x0200, wheel: 30, x: 0, y: 0)])
     }
+
+    /// Mrtvá klávesa přijde bez znaku, jen se znaménkem.
+    private mutating func dead(_ accent: String) -> [RdpInput] {
+        let event = KeyEvent(key: .equal, charactersIgnoringModifiers: accent, phase: .down)
+        var up = event
+        up.phase = .up
+        return translator.translate(.key(event)) + translator.translate(.key(up))
+    }
+
+    @Test mutating func deadKeysComposeCzechLetters() {
+        for (accent, letter, result) in [("ˇ", "d", "ď"), ("´", "o", "ó"), ("ˇ", "N", "Ň"), ("°", "u", "ů"), ("¨", "u", "ü")] {
+            #expect(dead(accent) == [])
+            #expect(key(.d, .down, letter) == [.unicode(unit(result), isDown: true)])
+            #expect(key(.d, .up, letter) == [.unicode(unit(result), isDown: false)])
+        }
+        // Bez písmene, ke kterému patří, se napíše zvlášť.
+        _ = dead("ˇ")
+        #expect(key(.d, .down, "x") == [.unicode(unit("ˇ"), isDown: true), .unicode(unit("x"), isDown: true)])
+        _ = key(.d, .up)
+        _ = dead("ˇ")
+        #expect(key(.space, .down, " ") == [.unicode(unit("ˇ"), isDown: true), .unicode(unit("ˇ"), isDown: false)])
+        // Co složil systém, se neskládá podruhé.
+        _ = dead("ˇ")
+        #expect(key(.d, .down, "ď") == [.unicode(unit("ď"), isDown: true)])
+    }
+
+    @Test mutating func aModifierHeldTwiceIsReleasedOnce() {
+        #expect(key(.leftControl, .down) == [down(0x1D)])
+        #expect(key(.leftControl, .down) == [])
+        #expect(key(.leftControl, .up) == [])
+        #expect(key(.leftControl, .up) == [up(0x1D)])
+    }
+
+    @Test mutating func losingFocusDoesNotOpenMenus() {
+        _ = key(.rightCommand, .down)
+        #expect(translator.translate(.releaseAll) == [down(0x1D), up(0x1D), up(0x5B, true)])
+        #expect(key(.rightCommand, .up) == [])
+        _ = key(.leftOption, .down)
+        #expect(translator.translate(.releaseAll) == [])
+        #expect(key(.leftOption, .up) == [])
+        // Vědomé stisknutí klávesy Windows nabídku Start otevře.
+        #expect(key(.rightCommand, .down) + key(.rightCommand, .up) == [down(0x5B, true), up(0x5B, true)])
+    }
+
+    @Test mutating func zoomShortcutsOnTheCzechLayout() {
+        translator.layout = WindowsKeyboardLayout(localName: "cs-CZ")
+        _ = key(.leftControl, .down)
+        #expect(key(.hyphen, .down, "-", .leftControl) == [down(0x35)])
+        #expect(key(.equal, .down, "+", .leftControl) == [down(0x0C)])
+    }
 }

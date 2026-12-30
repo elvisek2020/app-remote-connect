@@ -68,8 +68,8 @@ public struct RdpBackend: RemoteDesktopBackend {
         let known = await certificates.knownKey(for: peer)
         var trusted = known.flatMap { $0.algorithm == Self.certificateAlgorithm ? $0.keyData : nil }
 
-        // Podruhé jen s certifikátem, který uživatel právě schválil.
-        for _ in 0..<2 {
+        // Podruhé jen s certifikátem, který uživatel právě schválil. Na jiný se už neptáme.
+        for pass in 0..<2 {
             let check = CertificateCheck(expected: trusted)
             let (core, result) = await run(request, username: username, password: password, keyboard: keyboard, check: check)
             switch result {
@@ -80,7 +80,7 @@ public struct RdpBackend: RemoteDesktopBackend {
                 core.finish(.userInitiated)
                 throw .cancelled
             case .ended(let reason, _) where reason == Int32(RDP_CERTIFICATE_REFUSED):
-                guard let presented = check.presented else { throw .hostKeyRejected(host: peer.host) }
+                guard pass == 0, let presented = check.presented else { throw .hostKeyRejected(host: peer.host) }
                 let fingerprint = Self.fingerprint(presented)
                 let challenge = HostKeyChallenge(
                     host: peer.host, port: peer.port, algorithm: Self.certificateAlgorithm, fingerprint: fingerprint,

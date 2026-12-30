@@ -43,10 +43,11 @@ final class RdpCore: Sendable {
         var translator: InputTranslator
         var scale: Double
         var cursor = CursorState()
-        var cursorID: UInt64 = 0
         var clipboardChanges: UInt64 = 0
         var clipboardWaiters: [UInt64: CheckedContinuation<String?, Never>] = [:]
         var clipboardTicket: UInt64 = 0
+        /// Žádosti v pořadí odeslání. I po vypršení zůstávají, aby opozdilou odpověď nedostala další.
+        var clipboardRequests: [UInt64] = []
         var suspendedAt: ContinuousClock.Instant?
         var isKerberos = false
         var start: RdpStart?
@@ -54,6 +55,8 @@ final class RdpCore: Sendable {
     }
 
     static let display = DisplayID(1)
+    /// Tvary kurzoru číslujeme napříč relacemi: obrazovka si je pamatuje podle čísla i po obnovení spojení.
+    private static let cursorIDs = Atomic<UInt64>(0)
 
     let shared: Mutex<Shared>
     let name: String
@@ -122,6 +125,7 @@ final class RdpCore: Sendable {
             defer {
                 shared.handle = nil
                 shared.clipboardWaiters = [:]
+                shared.clipboardRequests = []
                 // Schopnosti drží odkaz na jádro; bez nich se může uvolnit.
                 shared.capabilities = SessionCapabilities()
             }
@@ -172,20 +176,28 @@ final class RdpCore: Sendable {
         }
     }
 
-    func fetchClipboard() async -> String? {
+    /// Text z nabídky číslo `change`. Mezitím se ve Windows mohlo zkopírovat něco jiného, třeba heslo.
+    func fetchClipboard(offeredAt change: UInt64) async -> String? {
+        guard shared.withLock({ $0.clipboardChanges == change }) else { return nil }
+        let text = await fetchClipboard()
+        return shared.withLock { $0.clipboardChanges == change } ? text : nil
+    }
+
+    private func fetchClipboard() async -> String? {
         let ticket = shared.withLock { shared in
             shared.clipboardTicket += 1
             return shared.clipboardTicket
         }
         let timer = Task {
             try? await Task.sleep(for: .seconds(5))
-            answerClipboard(nil, ticket: ticket)
+            answerClipboard(ticket, nil)
         }
         defer { timer.cancel() }
         return await withCheckedContinuation { continuation in
             let isWaiting = shared.withLock { shared in
                 guard let handle = shared.handle?.pointer else { return false }
                 shared.clipboardWaiters[ticket] = continuation
+                shared.clipboardRequests.append(ticket)
                 rdp_request_clipboard(handle)
                 return true
             }
@@ -193,14 +205,14 @@ final class RdpCore: Sendable {
         }
     }
 
-    /// Odpověď pro jednoho čekajícího, nebo pro všechny.
-    private func answerClipboard(_ text: String?, ticket: UInt64? = nil) {
-        let waiters = shared.withLock { shared in
-            if let ticket { return [shared.clipboardWaiters.removeValue(forKey: ticket)].compactMap(\.self) }
-            defer { shared.clipboardWaiters = [:] }
-            return Array(shared.clipboardWaiters.values)
-        }
-        for waiter in waiters { waiter.resume(returning: text) }
+    private func answerClipboard(_ ticket: UInt64, _ text: String?) {
+        shared.withLock { $0.clipboardWaiters.removeValue(forKey: ticket) }?.resume(returning: text)
+    }
+
+    /// Odpověď Windows patří nejstarší žádosti.
+    private func receiveClipboard(_ text: String?) {
+        let ticket = shared.withLock { $0.clipboardRequests.isEmpty ? nil : $0.clipboardRequests.removeFirst() }
+        if let ticket { answerClipboard(ticket, text) }
     }
 
     // MARK: Volání z vlákna knihovny
@@ -229,9 +241,9 @@ final class RdpCore: Sendable {
         return true
     }
 
-    private func updateCursor(_ change: (inout CursorState, inout UInt64, Double) -> Void) {
+    private func updateCursor(_ change: (inout CursorState, Double) -> Void) {
         let cursor = shared.withLock { shared in
-            change(&shared.cursor, &shared.cursorID, shared.scale)
+            change(&shared.cursor, shared.scale)
             return shared.cursor
         }
         cursors.send(cursor)
@@ -239,7 +251,7 @@ final class RdpCore: Sendable {
 
     private func setCursor(rgba: UnsafeBufferPointer<UInt8>, width: Int, height: Int, hotspot: PixelPoint) {
         guard width > 0, height > 0, rgba.count >= width * height * 4 else {
-            updateCursor { cursor, _, _ in cursor.image = nil }
+            updateCursor { cursor, _ in cursor.image = nil }
             return
         }
         var bgra = Data(count: width * height * 4)
@@ -248,8 +260,8 @@ final class RdpCore: Sendable {
             for (to, from) in [(0, 2), (1, 1), (2, 0)] { bgra[index + to] = UInt8(UInt16(rgba[index + from]) * alpha / 255) }
             bgra[index + 3] = UInt8(alpha)
         }
-        updateCursor { cursor, id, scale in
-            id += 1
+        let id = Self.cursorIDs.add(1, ordering: .relaxed).newValue
+        updateCursor { cursor, scale in
             cursor.image = CursorImage(id: id, pixelSize: PixelSize(width: width, height: height), bgraPixels: bgra, hotspot: hotspot, scale: scale)
         }
     }
@@ -263,7 +275,7 @@ final class RdpCore: Sendable {
         switch reason {
         case Int32(RDP_CLOSED_LOCALLY): .userInitiated
         case Int32(RDP_CLOSED_BY_SERVER): .remoteClosed(detail: detail.isEmpty ? nil : detail)
-        case Int32(RDP_CONNECTION_LOST): .connectionLost(detail: detail)
+        case Int32(RDP_CONNECTION_LOST), Int32(RDP_UNREACHABLE), Int32(RDP_TIMED_OUT): .connectionLost(detail: detail)
         default: .protocolViolation(detail: detail)
         }
     }
@@ -304,26 +316,27 @@ final class RdpCore: Sendable {
                 )
             },
             pointer_visible: { context, isVisible in
-                RdpCore.core(context).updateCursor { cursor, _, _ in cursor.isVisible = isVisible }
+                RdpCore.core(context).updateCursor { cursor, _ in cursor.isVisible = isVisible }
             },
             pointer_position: { context, x, y in
-                RdpCore.core(context).updateCursor { cursor, _, _ in
+                RdpCore.core(context).updateCursor { cursor, _ in
                     cursor.position = PixelPoint(x: Double(x), y: Double(y))
                     cursor.remoteMoves += 1
                 }
             },
-            clipboard_offer: { context in
+            clipboard_offer: { context, hasText in
                 let core = RdpCore.core(context)
                 let change = core.shared.withLock { shared in
                     shared.clipboardChanges += 1
                     return shared.clipboardChanges
                 }
+                guard hasText else { return }
                 core.offers.send(RemoteClipboardOffer(changeCount: change, typeIdentifiers: ["public.utf8-plain-text"]) { [weak core] in
-                    await core?.fetchClipboard().map { [ClipboardItem(text: $0)] } ?? []
+                    await core?.fetchClipboard(offeredAt: change).map { [ClipboardItem(text: $0)] } ?? []
                 })
             },
             clipboard_text: { context, bytes, length in
-                RdpCore.core(context).answerClipboard(bytes == nil ? nil : RdpCore.text(bytes, length))
+                RdpCore.core(context).receiveClipboard(bytes == nil ? nil : RdpCore.text(bytes, length))
             },
             closed: { context, reason, detail, length in
                 // Poslední volání: vrací odkaz, který si vlákno drželo.

@@ -283,7 +283,12 @@ public final class TouchSurfaceView: UIView, UIPointerInteractionDelegate, UIGes
             guard code != .capsLock else { continue }
             if isDown {
                 if code.modifier == nil { session.pressMissingModifiers(Self.modifiers(key.modifierFlags)) }
-                session.keyDown(code, characters: KeyText.printable(key.characters), charactersIgnoringModifiers: KeyText.printable(key.charactersIgnoringModifiers))
+                let language = (textInputMode ?? UITextInputMode.activeInputModes.first)?.primaryLanguage
+                if session.profile.kind == .windows, let accent = DeadKey.accent(for: key, language: language) {
+                    session.keyDown(code, charactersIgnoringModifiers: accent)
+                } else {
+                    session.keyDown(code, characters: KeyText.printable(key.characters), charactersIgnoringModifiers: KeyText.printable(key.charactersIgnoringModifiers))
+                }
             } else {
                 session.keyUp(code)
             }

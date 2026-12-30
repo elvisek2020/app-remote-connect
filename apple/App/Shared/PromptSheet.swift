@@ -27,12 +27,26 @@ struct PromptSheet: View {
         #if os(macOS)
         .frame(width: 420).frame(minHeight: 260)
         #else
-        .presentationDetents([.medium, .large])
+        // Na iPadu se list s polovičními výškami v relaci přes celou obrazovku donekonečna přepočítává
+        // a aplikace zamrzne; tam stačí běžné okno uprostřed.
+        .modifier(PhoneDetents())
         // Průhledná výchozí varianta je nad obrazem plochy nečitelná.
         .presentationBackground(Color(uiColor: .systemGroupedBackground))
         #endif
     }
 }
+
+#if os(iOS)
+private struct PhoneDetents: ViewModifier {
+    func body(content: Content) -> some View {
+        if UIDevice.current.userInterfaceIdiom == .phone {
+            content.presentationDetents([.medium, .large])
+        } else {
+            content
+        }
+    }
+}
+#endif
 
 private struct CredentialsForm: View {
     let session: SessionModel
@@ -92,9 +106,18 @@ private struct HostKeyForm: View {
                     LabeledContent(isCertificate ? "Počítač" : "Server", value: "\(challenge.host):\(challenge.port)")
                     fingerprint(isCertificate ? "Otisk certifikátu" : "Otisk klíče", challenge.fingerprint)
                 } footer: {
-                    Text(isCertificate ? "K tomuto počítači se připojuješ poprvé a jeho certifikát si vystavil sám, což je u Windows běžné. Heslo se odešle, až ho schválíš. Pokud si nejsi jistý sítí, porovnej otisk s tím ve Windows." : "K tomuto serveru se připojuješ poprvé. Porovnej otisk s tím, co na něm vypíše ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub.")
+                    Text(isCertificate ? "Systém certifikát tohoto počítače neověřil a ty jsi ho zatím neschválil. Windows si ho většinou vystavují samy, může to ale být i cizí počítač. Heslo se odešle až po schválení." : "K tomuto serveru se připojuješ poprvé. Porovnej otisk s tím, co na něm vypíše ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub.")
                 }
                 Button("Otisk souhlasí, pokračovat") { session.answerPrompt(.trustHostKey(remember: true)) }
+                if isCertificate {
+                    Section {
+                        DisclosureGroup("Jak otisk zjistit ve Windows") {
+                            Text(Self.fingerprintCommand).font(.footnote.monospaced()).textSelection(.enabled)
+                        }
+                    } footer: {
+                        Text("Příkaz spusť v PowerShellu jako správce. Okno certifikátu ve Windows ukazuje jiný, kratší otisk.")
+                    }
+                }
             case .changed(let previous):
                 Section {
                     fingerprint("Uložený otisk", previous)
@@ -109,6 +132,8 @@ private struct HostKeyForm: View {
     }
 
     private var isCertificate: Bool { session.profile.kind == .windows }
+
+    private static let fingerprintCommand = #"gci 'Cert:\LocalMachine\Remote Desktop' | % { [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($_.RawData)).Replace('-',':') }"#
 
     private func fingerprint(_ title: String, _ value: String) -> some View {
         VStack(alignment: .leading, spacing: 4) {

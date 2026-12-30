@@ -30,6 +30,11 @@ final class SessionUITests: XCTestCase {
             app.keyboards.keys["h"].tap()
             app.keyboards.keys["o"].tap()
         }
+        // Česká klávesnice iOS: háček se píše až za písmeno.
+        if app.keyboards.keys["ˇ"].exists {
+            app.keyboards.keys["c"].tap()
+            app.keyboards.keys["ˇ"].tap()
+        }
         app.buttons["lista.Command"].tap()
         XCTAssertEqual(app.buttons["lista.Command"].value as? String, "Pro další klávesu")
         snapshot("2-klavesnice")

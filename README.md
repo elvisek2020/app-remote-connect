@@ -1,13 +1,19 @@
 # RemoteApps
 
-Vlastní klient pro vzdálený přístup na Mac, iPad a iPhone, později i Windows. Pilotní verze umí Sdílení obrazovky macOS (VNC s přihlášením účtem Macu), volitelně přes SSH tunel. Co přijde dál, je v [docs/PLAN.md](docs/PLAN.md).
+Vlastní klient pro vzdálený přístup na Mac, iPad a iPhone, později i Windows. Pilotní verze umí Sdílení obrazovky macOS (VNC s přihlášením účtem Macu, volitelně přes SSH tunel) a Vzdálenou plochu Windows (RDP s přihlášením NLA). Co přijde dál, je v [docs/PLAN.md](docs/PLAN.md).
 
 ## Sestavení
 
-Potřebuješ Xcode 27 a `xcodegen`. Poprvé stáhni a sestav knihovny třetích stran:
+Potřebuješ Xcode 27, `xcodegen` a Rust s cíli `aarch64-apple-ios` a `aarch64-apple-ios-sim`. Poprvé stáhni a sestav knihovny třetích stran:
 
 ```bash
 vendor/bootstrap.sh
+```
+
+Pak knihovnu pro RDP, a znovu po každé změně ve složce `rdp`:
+
+```bash
+rdp/build.sh
 ```
 
 Do souboru `apple/Local.xcconfig` (není v gitu) napiš svůj tým pro podepisování:
@@ -30,6 +36,12 @@ Schéma `RemoteApps` spustíš na Macu, v simulátoru i na zařízení. Bez vzd�
 cd apple/Packages/RemoteKit && swift test
 ```
 
+Testy RDP potřebují Docker, server si spustí samy:
+
+```bash
+testing/rdp/app-test.sh
+```
+
 Testy ovládání běží v simulátoru přes schéma `iOSUITests`. Testy převzatých balíčků spustí `vendor/test.sh`.
 
 ## Struktura
@@ -38,12 +50,15 @@ Testy ovládání běží v simulátoru přes schéma `iOSUITests`. Testy převz
 |---|---|
 | `apple/App` | Obrazovky aplikace |
 | `apple/Packages/RemoteKit` | Profily, hesla, relace, vstup (`RemoteKit`) a plocha s obrazem (`RemoteSurface`) |
+| `apple/Packages/RdpBackend` | Relace RDP ve Swiftu |
+| `rdp` | Knihovna RDP v Rustu (`core`), nástroj na zkoušku přihlášení (`spike`) a [upravené knihovny](rdp/vendor/README.md) |
 | `vendor/marionette` | Převzaté balíčky, viz [UPSTREAM.md](vendor/marionette/UPSTREAM.md) |
 | `docs` | Zadání a plán |
 
 ## Bezpečnost
 
 - K Macu se aplikace připojí jen přihlášením, při kterém Mac prokáže znalost hesla (SRP), a jen šifrovaně. Slabší přihlášení odmítne.
+- K Windows se připojí jen přes NLA. Certifikát, který neověří systém, musíš schválit a heslo odejde až potom. Změněný certifikát spojení zablokuje.
 - Hesla jsou jen v Klíčence. Profily v `Application Support/RemoteApps` žádné heslo neobsahují.
 - Změněný klíč SSH serveru spojení zablokuje.
-- Port 5900 nevystavuj do internetu. Používej místní síť, VPN nebo SSH tunel.
+- Porty 5900 a 3389 nevystavuj do internetu. Používej místní síť, VPN nebo SSH tunel.

@@ -138,23 +138,17 @@ Vlastní ovládání, ne zmenšený iPad.
 - tlačítko pro zavření okna jde v režimu trackpadu trefit 19× z 20;
 - aplikace vydrží 30 minut připojená k 5K Macu; cíl je paměť pod 500 MB.
 
-### Etapa R: RDP přímo v Apple aplikaci (L)
+### Etapa R: RDP přímo v Apple aplikaci (zapojeno, čeká na zkoušku se skutečnými Windows)
 
-Rust je nainstalovaný, zkušební nástroj je v `rdp/spike`.
+- [x] Přihlášení nástrojem `rdp-spike` ke skutečným Windows
+- [x] Knihovna `rdp/core` nad IronRDP pro Mac, iPhone a iPad, relace v balíčku `RdpBackend`
+- [x] Profily Windows, certifikát schválený uživatelem, převod kláves a myši včetně českých mrtvých kláves
+- [x] Celý průchod proti serveru FreeRDP na Macu a v simulátorech iPhonu a iPadu
+- [ ] Skutečné Windows z aplikace: plynulost obrazu, změna velikosti plochy, schránka oběma směry
+- [ ] Skutečný iPhone a iPad
+- [ ] Rozhodnout podle zkoušky, jestli je potřeba hardwarové H.264 (dekodér přes VideoToolbox)
 
-1. Zkouška s IronRDP:
-   - [x] sestavení pro Mac a pro iPhone a iPad (zatím bez spuštění na zařízení)
-   - [x] přihlášení přes NLA, obraz a barvy proti serveru FreeRDP v Dockeru
-   - [x] neschválený i změněný certifikát, špatné heslo a server bez NLA skončí bezpečně
-   - [ ] přihlášení ke skutečným Windows a změna rozlišení
-2. Zapojit do stejné relace jako VNC, takže okna, dotyk, klávesnice i obnovení spojení zůstanou společné.
-
-**Hotovo, když:**
-- přihlášení s NLA k domácímu Windows funguje na Macu, iPadu i iPhonu;
-- rozlišení se přizpůsobí oknu a textová schránka funguje oběma směry;
-- změněný certifikát spojení zablokuje.
-
-**Záloha:** když zkouška nevyjde, použijeme FreeRDP. Má hardwarové H.264, ale Kerberos by se musel sestavovat zvlášť a kvůli častým bezpečnostním opravám se musí pravidelně aktualizovat.
+**Záloha:** když by výkon nestačil ani s H.264, použijeme FreeRDP. Kerberos by se musel sestavovat zvlášť a kvůli častým bezpečnostním opravám se musí pravidelně aktualizovat.
 
 ### Etapa 4: jádro pro Windows a první obraz (L)
 
@@ -201,6 +195,7 @@ Jen to, co bude po několika týdnech používání skutečně chybět: zachytá
 
 ```
 apple/            project.yml, App/{Shared,iOS,macOS}, Packages/
+rdp/              knihovna RDP v Rustu (core), zkušební nástroj (spike)
 vendor/marionette/  9 balíčků, NOTICE, licence, vlastní úpravy v patches/
 windows/          Rfb.Core, Rfb.Cli, RemoteApp.Win, tests
 shared/           profile.schema.json, vectors/

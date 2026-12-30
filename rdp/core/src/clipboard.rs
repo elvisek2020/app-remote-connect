@@ -86,9 +86,8 @@ impl CliprdrBackend for Backend {
     fn on_process_negotiated_capabilities(&mut self, _: ClipboardGeneralCapabilityFlags) {}
 
     fn on_remote_copy(&mut self, available_formats: &[ClipboardFormat]) {
-        if is_offered(available_formats) {
-            (self.callbacks.clipboard_offer)(self.callbacks.context);
-        }
+        // I nepřenosný obsah se musí oznámit: ruší platnost předchozí nabídky.
+        (self.callbacks.clipboard_offer)(self.callbacks.context, is_offered(available_formats));
     }
 
     fn on_format_data_request(&mut self, request: FormatDataRequest) {

@@ -47,7 +47,7 @@ pub struct RdpCallbacks {
     pointer_image: extern "C" fn(*mut c_void, *const u8, usize, u16, u16, u16, u16),
     pointer_visible: extern "C" fn(*mut c_void, bool),
     pointer_position: extern "C" fn(*mut c_void, u16, u16),
-    clipboard_offer: extern "C" fn(*mut c_void),
+    clipboard_offer: extern "C" fn(*mut c_void, bool),
     clipboard_text: extern "C" fn(*mut c_void, *const u8, usize),
     closed: extern "C" fn(*mut c_void, i32, *const u8, usize),
 }

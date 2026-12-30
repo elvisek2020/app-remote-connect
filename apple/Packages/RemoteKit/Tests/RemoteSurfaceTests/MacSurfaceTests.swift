@@ -1,5 +1,6 @@
 #if os(macOS)
 import AppKit
+import Carbon
 import RemoteDesktopCore
 import RemoteDesktopSimulated
 import RemoteDesktopTransport
@@ -94,6 +95,16 @@ struct MacSurfaceTests {
         let first = session.receivedInput.compactMap { if case .key(let event) = $0 { event } else { nil } }.first
         #expect(first?.characters == "ř")
         await model.close()
+    }
+
+    /// Skutečná česká klávesnice macOS: klávesa vpravo od ')' je mrtvá čárka, s Shiftem háček.
+    @Test func deadKeysOfTheCzechLayout() throws {
+        let filter = [kTISPropertyInputSourceID as String: "com.apple.keylayout.Czech"] as CFDictionary
+        let sources = TISCreateInputSourceList(filter, true)?.takeRetainedValue() as? [TISInputSource]
+        let czech = try #require(sources?.first)
+        #expect(DeadKey.accent(keyCode: 0x18, shift: false, option: false, layout: czech) == "´")
+        #expect(DeadKey.accent(keyCode: 0x18, shift: true, option: false, layout: czech) == "ˇ")
+        #expect(DeadKey.accent(keyCode: 0x02, shift: false, option: false, layout: czech) == nil)
     }
 
     /// Dokud je relace odpojená, patří klávesy téhle aplikaci (Cmd+W zavře okno).

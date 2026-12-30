@@ -193,9 +193,11 @@ public final class MacSurfaceView: NSView {
             if isDown { session.keyDown(key) } else { session.keyUp(key) }
         case .keyDown:
             session.pressMissingModifiers(Self.modifiers(event.modifierFlags))
+            // Mac si mrtvou klávesu složí sám podle pozice, Windows potřebují vědět, co znamená.
+            let accent = session.profile.kind == .windows ? DeadKey.accent(for: event) : nil
             session.keyDown(
                 key, characters: KeyText.printable(event.characters),
-                charactersIgnoringModifiers: KeyText.printable(event.charactersIgnoringModifiers), isRepeat: event.isARepeat
+                charactersIgnoringModifiers: accent ?? KeyText.printable(event.charactersIgnoringModifiers), isRepeat: event.isARepeat
             )
         default:
             session.keyUp(key)

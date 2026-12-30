@@ -1,4 +1,5 @@
 import Foundation
+import RemoteDesktopCore
 #if os(macOS)
 import Carbon
 #else
@@ -11,6 +12,17 @@ public struct WindowsKeyboardLayout: Sendable, Hashable {
     var identifier: UInt32
     /// Písmena Y a Z jsou proti americké klávesnici prohozená (QWERTZ).
     var swapsYAndZ: Bool
+    /// Kde jsou klávesy, které Windows berou jako mínus a plus, třeba pro Ctrl+plus.
+    var minus: KeyCode { Self.isCentralEuropean(identifier) ? .slash : .hyphen }
+    var plus: KeyCode {
+        switch identifier & 0xFFFF {
+        case 0x0405, 0x041B: .hyphen
+        case 0x0407: .closeBracket
+        default: .equal
+        }
+    }
+
+    private static func isCentralEuropean(_ identifier: UInt32) -> Bool { [0x0405, 0x041B, 0x0407].contains(identifier & 0xFFFF) }
 
     static let us = WindowsKeyboardLayout(identifier: 0x0409, swapsYAndZ: false)
 

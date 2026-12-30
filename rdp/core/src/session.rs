@@ -68,6 +68,7 @@ pub fn run(options: Options, commands: UnboundedReceiver<Command>, callbacks: Rd
 async fn drive(options: Options, mut commands: UnboundedReceiver<Command>, callbacks: RdpCallbacks) -> Outcome {
     let refused = Arc::new(AtomicBool::new(false));
     let has_clipboard = options.clipboard;
+    let mut sent_size = (options.width, options.height, options.scale_percent);
     let config = match configure(options, callbacks, Arc::clone(&refused)) {
         Ok(config) => config,
         Err(error) => return Outcome::failed(format!("{error:#}")),
@@ -104,8 +105,13 @@ async fn drive(options: Options, mut commands: UnboundedReceiver<Command>, callb
     loop {
         let now = Instant::now();
         if is_connected && closing.is_none() {
+            // Na žádost o stejnou velikost server neodpoví a knihovna by po chvíli relaci shodila.
+            if resize == Some(sent_size) {
+                resize = None;
+            }
             if let Some((width, height, scale_factor)) = resize {
                 if input.try_send(RdpInputEvent::Resize { width, height, scale_factor, physical_size: None }).is_ok() {
+                    sent_size = (width, height, scale_factor);
                     resize = None;
                 }
             }
@@ -143,7 +149,13 @@ async fn drive(options: Options, mut commands: UnboundedReceiver<Command>, callb
                     }
                     Some(Command::Close) | None => {
                         // Poslední uvolněné klávesy musí odejít dřív než rozloučení.
-                        if is_connected { queue.flush(&input); input.request_graceful_close() } else { input.request_close() }
+                        // Rozloučení proto jde stejnou frontou; zvláštní signál je může předběhnout.
+                        if is_connected {
+                            queue.flush(&input);
+                            if !queue.is_empty() || input.try_send(RdpInputEvent::Close).is_err() { input.request_graceful_close() }
+                        } else {
+                            input.request_close();
+                        }
                         closing = Some(now + CLOSE_TIMEOUT);
                     }
                 }
@@ -175,6 +187,7 @@ async fn drive(options: Options, mut commands: UnboundedReceiver<Command>, callb
             }
             Some(RdpOutputEvent::PointerHidden) => (callbacks.pointer_visible)(context, false),
             Some(RdpOutputEvent::PointerPosition { x, y }) => (callbacks.pointer_position)(context, x, y),
+            Some(RdpOutputEvent::PointerBitmap(pointer)) if pointer.width == 0 || pointer.height == 0 => (callbacks.pointer_visible)(context, false),
             Some(RdpOutputEvent::PointerBitmap(pointer)) => {
                 (callbacks.pointer_image)(
                     context, pointer.bitmap_data.as_ptr(), pointer.bitmap_data.len(),
@@ -191,6 +204,8 @@ async fn drive(options: Options, mut commands: UnboundedReceiver<Command>, callb
                 let detail = server_error.lock().map(|text| text.clone()).unwrap_or_default();
                 return Outcome::new(outcome::CLOSED_BY_SERVER, if detail.is_empty() { reason.description() } else { detail });
             }
+            // Knihovna by se připojila znovu sama, bez časového limitu a bez rozlišení chyb. Umí to aplikace.
+            Some(RdpOutputEvent::DisplayResizeFallback(_)) => return Outcome::new(outcome::CONNECTION_LOST, ""),
             Some(RdpOutputEvent::Terminated(Err(error))) => return Outcome::of_session(&error),
             None => return Outcome::new(outcome::CONNECTION_LOST, ""),
             Some(_) => {}
