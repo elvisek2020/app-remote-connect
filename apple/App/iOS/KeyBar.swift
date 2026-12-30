@@ -14,10 +14,18 @@ struct KeyBar: View {
         ScrollView(.horizontal) {
             HStack(spacing: 6) {
                 key("esc", "Escape", .escape)
-                modifier(.control, "Control")
-                modifier(.option, "Option")
-                modifier(.shift, "Shift")
-                modifier(.command, "Command")
+                if session.profile.kind == .windows {
+                    modifier(.control, "Control", label: "Ctrl")
+                    modifier(.option, "Alt", label: "Alt")
+                    modifier(.shift, "Shift")
+                    // Klávesu Windows zastupuje pravý Command.
+                    key("Win", "Klávesa Windows", .rightCommand)
+                } else {
+                    modifier(.control, "Control")
+                    modifier(.option, "Option")
+                    modifier(.shift, "Shift")
+                    modifier(.command, "Command")
+                }
                 key("⇥", "Tabulátor", .tab)
                 key("←", "Šipka vlevo", .leftArrow)
                 key("↑", "Šipka nahoru", .upArrow)
@@ -43,10 +51,10 @@ struct KeyBar: View {
             .accessibilityIdentifier("lista.\(name)")
     }
 
-    private func modifier(_ modifier: ModifierLatch.Modifier, _ name: String) -> some View {
+    private func modifier(_ modifier: ModifierLatch.Modifier, _ name: String, label: String? = nil) -> some View {
         let state = session.latch.state(of: modifier)
         return Button { session.tapModifier(modifier) } label: {
-            cap(modifier.symbol, isOn: state != .off).overlay(alignment: .bottom) {
+            cap(label ?? modifier.symbol, isOn: state != .off).overlay(alignment: .bottom) {
                 if state == .locked { Capsule().frame(width: 16, height: 2).padding(.bottom, 4) }
             }
         }

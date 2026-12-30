@@ -9,6 +9,8 @@ public struct ConnectionProfile: Codable, Sendable, Hashable, Identifiable {
     public enum Kind: String, Codable, Sendable {
         /// Sdílení obrazovky macOS, přihlášení účtem Macu.
         case macScreenSharing
+        /// Vzdálená plocha Windows (RDP) s přihlášením NLA.
+        case windows
         /// Ukázka bez sítě.
         case demo
     }
@@ -43,13 +45,16 @@ public struct ConnectionProfile: Codable, Sendable, Hashable, Identifiable {
     public var pictureMode: PictureMode
     public var tunnel: Tunnel?
     public var sharesClipboard: Bool
+    /// Plocha Windows v plném rozlišení displeje Retina. Ostřejší, ale přenáší čtyřikrát víc bodů.
+    /// Starší soubory tuto volbu nemají.
+    public var usesFullResolution: Bool?
 
     public init(
         id: UUID = UUID(),
         kind: Kind = .macScreenSharing,
         name: String = "",
         host: String = "",
-        port: UInt16 = 5900,
+        port: UInt16? = nil,
         username: String = "",
         pictureMode: PictureMode = .standard,
         tunnel: Tunnel? = nil,
@@ -59,7 +64,7 @@ public struct ConnectionProfile: Codable, Sendable, Hashable, Identifiable {
         self.kind = kind
         self.name = name
         self.host = host
-        self.port = port
+        self.port = port ?? kind.defaultPort
         self.username = username
         self.pictureMode = pictureMode
         self.tunnel = tunnel
@@ -72,7 +77,7 @@ public struct ConnectionProfile: Codable, Sendable, Hashable, Identifiable {
 
     /// SSH server, přes který se jde na cíl, a jak cíl vidí ten server.
     public var tunnelRoute: (server: Endpoint, hostFromServer: String)? {
-        guard let tunnel else { return nil }
+        guard let tunnel, kind == .macScreenSharing else { return nil }
         if tunnel.host.isEmpty || tunnel.host == host {
             return (Endpoint(host: host, port: tunnel.port), "127.0.0.1")
         }
@@ -82,7 +87,7 @@ public struct ConnectionProfile: Codable, Sendable, Hashable, Identifiable {
     public var isComplete: Bool {
         if kind == .demo { return true }
         guard !host.isEmpty, port != 0 else { return false }
-        if let tunnel { return !tunnel.username.isEmpty && tunnel.port != 0 }
+        if kind == .macScreenSharing, let tunnel { return !tunnel.username.isEmpty && tunnel.port != 0 }
         return true
     }
 
@@ -119,10 +124,12 @@ public struct ConnectionProfile: Codable, Sendable, Hashable, Identifiable {
     /// Volby relace. K Macu se připojujeme výhradně přihlášením, při kterém se Mac prokáže (SRP,
     /// typ 36), a jen šifrovaně. Knihovna má obojí ve výchozím stavu vypnuté, proto to nastavuje
     /// jediné místo a hlídá ho test.
-    public func sessionOptions() -> SessionOptions {
+    ///
+    /// - Parameter display: Plocha, jakou mají vytvořit Windows. Mac ukazuje své displeje.
+    public func sessionOptions(display: VirtualDisplayRequest? = nil) -> SessionOptions {
         SessionOptions(
-            mode: .require(pictureMode == .highPerformance ? .highPerformance : .standard),
-            displays: .physical(.all),
+            mode: .require(kind == .macScreenSharing && pictureMode == .highPerformance ? .highPerformance : .standard),
+            displays: kind == .windows ? display.map { .virtual([$0]) } ?? .physical(.all) : .physical(.all),
             quality: .adaptive,
             controlMode: .control,
             wantsAudio: false,
@@ -132,4 +139,8 @@ public struct ConnectionProfile: Codable, Sendable, Hashable, Identifiable {
             requiresEncryption: true
         )
     }
+}
+
+extension ConnectionProfile.Kind {
+    public var defaultPort: UInt16 { self == .windows ? 3389 : 5900 }
 }

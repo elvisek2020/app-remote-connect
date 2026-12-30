@@ -1,0 +1,4 @@
+module RemoteRDP {
+    header "remote_rdp.h"
+    export *
+}

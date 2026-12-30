@@ -115,3 +115,23 @@ struct KeyTests {
         #expect(KeyText.printable(nil) == nil)
     }
 }
+
+@MainActor
+struct WindowsProfileTests {
+    /// Profil uložený pilotní verzí, která ještě neznala Windows ani plné rozlišení.
+    @Test func olderFilesStillOpen() throws {
+        let json = #"{"schema":1,"id":"7B0C6C0E-6E0B-4B55-9E0D-6B0C2E0C9A11","kind":"macScreenSharing","name":"","host":"mac.local","port":5900,"username":"jana","pictureMode":"standard","sharesClipboard":true}"#
+        let profile = try ProfileStore.decode(Data(json.utf8))
+        #expect(profile.kind == .macScreenSharing)
+        #expect(profile.usesFullResolution == nil)
+    }
+
+    @Test func windowsDefaults() {
+        let profile = ConnectionProfile(kind: .windows, host: "pc", pictureMode: .highPerformance, tunnel: .init())
+        #expect(profile.port == 3389)
+        #expect(profile.isComplete)
+        #expect(profile.tunnelRoute == nil)
+        #expect(profile.sessionOptions().mode == .require(.standard))
+        #expect(profile.sessionOptions().requiresServerAuthentication)
+    }
+}

@@ -1,6 +1,6 @@
 # Zkouška RDP
 
-Samostatný nástroj nad [IronRDP](https://github.com/Devolutions/IronRDP). Přihlásí se k Windows přes NLA, počká na obraz a uloží ho do `snimek.png`. S aplikací zatím nesouvisí.
+Samostatný nástroj nad [IronRDP](https://github.com/Devolutions/IronRDP). Přihlásí se k Windows přes NLA, počká na obraz a uloží ho do `snimek.png`. Slouží k ověření počítače mimo aplikaci.
 
 ```bash
 ~/.cargo/bin/cargo run -- --host ADRESA --user JMÉNO

@@ -28,18 +28,23 @@ struct SessionStatusView: View {
         case .failed(let failure):
             card {
                 Image(systemName: "exclamationmark.triangle").font(.largeTitle).foregroundStyle(.orange)
-                Text(failure.title).font(.headline)
-                Text(failure.advice).foregroundStyle(.secondary)
-                if let detail = failure.detail {
-                    DisclosureGroup("Podrobnosti") { Text(detail).font(.footnote).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }
-                }
+                Text(failure.title(for: session.profile.kind)).font(.headline)
+                Text(failure.advice(for: session.profile.kind)).foregroundStyle(.secondary)
+                details(failure.detail)
                 retry("Zkusit znovu")
             }
         case .ended(let reason):
             card {
-                Text(reason.title).font(.headline)
+                Text(reason.title(for: session.profile.kind)).font(.headline)
+                details(reason.detail)
                 retry("Připojit znovu")
             }
+        }
+    }
+
+    @ViewBuilder private func details(_ text: String?) -> some View {
+        if let text {
+            DisclosureGroup("Podrobnosti") { Text(text).font(.footnote).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }
         }
     }
 

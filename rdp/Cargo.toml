@@ -1,0 +1,16 @@
+[workspace]
+members = ["core", "spike"]
+resolver = "3"
+exclude = ["vendor"]
+
+[patch.crates-io]
+ironrdp-tls = { path = "vendor/ironrdp-tls" }
+
+# Knihovna pro aplikaci: malá a rychlá, ale s čitelným pádem.
+[profile.release]
+lto = "thin"
+codegen-units = 4
+strip = "debuginfo"
+
+[profile.dev.package."*"]
+opt-level = 2

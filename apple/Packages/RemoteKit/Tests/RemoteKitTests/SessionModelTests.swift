@@ -335,6 +335,20 @@ struct SessionModelTests {
         await model.close()
     }
 
+    @Test func windowsDesktopFollowsTheWindow() async {
+        let backend = TestBackend { $0.account = nil; $0.offeredModes = [.standard, .highPerformance]; $0.maximumVirtualDisplays = 1 }
+        let model = model(backend, profile: ConnectionProfile(kind: .windows, host: "pc"))
+        model.setView(size: ViewSize(width: 1200, height: 700), scale: 2)
+        #expect(model.desiredDisplay == VirtualDisplayRequest(pointSize: PixelSize(width: 1200, height: 700), scale: 1))
+        // Klávesnice přes obraz rozlišení nemění.
+        model.setView(size: ViewSize(width: 1200, height: 700), scale: 2, obstruction: ViewInsets(bottom: 300))
+        #expect(model.desiredDisplay?.pointSize == PixelSize(width: 1200, height: 700))
+        // Telefon dostane plochu, na které se dá pracovat.
+        model.setView(size: ViewSize(width: 400, height: 800), scale: 3)
+        #expect(model.desiredDisplay?.pointSize == PixelSize(width: 800, height: 1600))
+        await model.close()
+    }
+
     /// Skutečná knihovna proti podvrženému serveru, který nabízí jen slabé přihlášení (typ 30): i když
     /// uživatel heslo zadá, serveru po výměně verzí nesmí přijít ani bajt.
     @Test func realBackendGivesNothingToAWeakLogin() async throws {

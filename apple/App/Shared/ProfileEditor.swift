@@ -11,45 +11,13 @@ struct ProfileEditor: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section {
-                    LabeledField("Adresa", text: $profile.host, prompt: "mac.local nebo 192.168.1.10").plainInput()
-                    LabeledField("Název", text: $profile.name, prompt: "Volitelný")
-                    LabeledField("Uživatel na Macu", text: $profile.username, prompt: "Jméno účtu").plainInput()
-                } footer: {
-                    Text("Na Macu zapni Nastavení › Obecné › Sdílení › Sdílení obrazovky. Kvůli kritické chybě CVE-2026-65400 potřebuje aspoň macOS 26.6.1, 15.7.9 nebo 14.8.9.")
-                }
-                Section {
-                    Picker("Obraz", selection: $profile.pictureMode) {
-                        Text("Standardní").tag(ConnectionProfile.PictureMode.standard)
-                        Text("Vysoký výkon").tag(ConnectionProfile.PictureMode.highPerformance)
-                    }
-                    .disabled(profile.tunnel != nil)
-                    Toggle("Společná textová schránka", isOn: $profile.sharesClipboard)
-                } footer: {
-                    Text("Vysoký výkon posílá obraz jako video. Displeje vzdáleného Macu jsou po dobu relace zhasnuté a nejde přes SSH tunel.")
-                }
-                Section {
-                    Toggle("Připojit přes SSH tunel", isOn: usesTunnel)
-                    if profile.tunnel != nil {
-                        LabeledField("SSH server", text: tunnel.host, prompt: "Stejný jako adresa").plainInput()
-                        LabeledField("Uživatel SSH", text: tunnel.username, prompt: "Jméno účtu").plainInput()
-                        LabeledContent("Port SSH") { TextField("22", value: tunnel.port, format: .number.grouping(.never)).labelsHidden().multilineTextAlignment(.trailing) }
-                        if !isNew {
-                            Button("Zapomenout klíč SSH serveru") { asksToForgetKey = true }
-                                .confirmationDialog("Zapomenout klíč SSH serveru?", isPresented: $asksToForgetKey) {
-                                    Button("Zapomenout", role: .destructive) { app.forgetHostKey(profile) }
-                                } message: {
-                                    Text("Při dalším připojení ověříš otisk znovu. Pokud je soubor s klíči poškozený, zapomenou se klíče všech serverů.")
-                                }
-                        }
-                    }
-                }
+                if profile.kind == .windows { windows } else { mac }
                 if !isNew {
                     Section { Button("Zapomenout uložená hesla") { app.forgetPasswords(profile) } }
                 }
             }
             .formStyle(.grouped)
-            .navigationTitle(isNew ? "Nový Mac" : "Upravit připojení")
+            .navigationTitle(title)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Zrušit") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
@@ -64,6 +32,69 @@ struct ProfileEditor: View {
         #if os(macOS)
         .frame(width: 480, height: 520)
         #endif
+    }
+
+    private var title: String {
+        guard isNew else { return "Upravit připojení" }
+        return profile.kind == .windows ? "Nové Windows" : "Nový Mac"
+    }
+
+    @ViewBuilder private var mac: some View {
+        Section {
+            LabeledField("Adresa", text: $profile.host, prompt: "mac.local nebo 192.168.1.10").plainInput()
+            LabeledField("Název", text: $profile.name, prompt: "Volitelný")
+            LabeledField("Uživatel na Macu", text: $profile.username, prompt: "Jméno účtu").plainInput()
+        } footer: {
+            Text("Na Macu zapni Nastavení › Obecné › Sdílení › Sdílení obrazovky. Kvůli kritické chybě CVE-2026-65400 potřebuje aspoň macOS 26.6.1, 15.7.9 nebo 14.8.9.")
+        }
+        Section {
+            Picker("Obraz", selection: $profile.pictureMode) {
+                Text("Standardní").tag(ConnectionProfile.PictureMode.standard)
+                Text("Vysoký výkon").tag(ConnectionProfile.PictureMode.highPerformance)
+            }
+            .disabled(profile.tunnel != nil)
+            Toggle("Společná textová schránka", isOn: $profile.sharesClipboard)
+        } footer: {
+            Text("Vysoký výkon posílá obraz jako video. Displeje vzdáleného Macu jsou po dobu relace zhasnuté a nejde přes SSH tunel.")
+        }
+        Section {
+            Toggle("Připojit přes SSH tunel", isOn: usesTunnel)
+            if profile.tunnel != nil {
+                LabeledField("SSH server", text: tunnel.host, prompt: "Stejný jako adresa").plainInput()
+                LabeledField("Uživatel SSH", text: tunnel.username, prompt: "Jméno účtu").plainInput()
+                LabeledContent("Port SSH") { PortField(port: tunnel.port) }
+                if !isNew { forgetKey("Zapomenout klíč SSH serveru", "Při dalším připojení ověříš otisk klíče znovu.") }
+            }
+        }
+    }
+
+    @ViewBuilder private var windows: some View {
+        Section {
+            LabeledField("Adresa", text: $profile.host, prompt: "pc.local nebo 192.168.1.20").plainInput()
+            LabeledContent("Port") { PortField(port: $profile.port) }
+            LabeledField("Název", text: $profile.name, prompt: "Volitelný")
+            LabeledField("Uživatel", text: $profile.username, prompt: "Jméno nebo e-mail účtu").plainInput()
+        } footer: {
+            Text("Ve Windows zapni Nastavení › Systém › Vzdálená plocha. Windows Home ji nemá. Pro doménový účet napiš FIRMA\\jméno.")
+        }
+        Section {
+            Toggle("Plné rozlišení displeje", isOn: .init(get: { profile.usesFullResolution == true }, set: { profile.usesFullResolution = $0 }))
+            Toggle("Společná textová schránka", isOn: $profile.sharesClipboard)
+        } footer: {
+            Text("Plné rozlišení je ostřejší, ale přenáší čtyřikrát víc bodů.")
+        }
+        if !isNew {
+            Section { forgetKey("Zapomenout certifikát počítače", "Při dalším připojení ověříš otisk certifikátu znovu.") }
+        }
+    }
+
+    private func forgetKey(_ title: String, _ message: String) -> some View {
+        Button(title) { asksToForgetKey = true }
+            .confirmationDialog("\(title)?", isPresented: $asksToForgetKey) {
+                Button("Zapomenout", role: .destructive) { app.forgetHostKey(profile) }
+            } message: {
+                Text("\(message) Pokud je soubor s klíči poškozený, zapomenou se klíče všech počítačů.")
+            }
     }
 
     private var usesTunnel: Binding<Bool> {
@@ -96,6 +127,14 @@ private struct LabeledField: View {
         LabeledContent(title) {
             TextField(title, text: $text, prompt: Text(prompt)).labelsHidden().multilineTextAlignment(.trailing)
         }
+    }
+}
+
+private struct PortField: View {
+    @Binding var port: UInt16
+
+    var body: some View {
+        TextField("Port", value: $port, format: .number.grouping(.never)).labelsHidden().multilineTextAlignment(.trailing)
     }
 }
 

@@ -16,7 +16,10 @@ struct LibraryView: View {
                 .navigationTitle("Připojení")
                 .toolbar {
                     ToolbarItem(placement: .primaryAction) {
-                        Button("Přidat Mac", systemImage: "plus") { edited = ConnectionProfile() }
+                        Menu("Přidat", systemImage: "plus") {
+                            Button("Mac", systemImage: "macbook") { edited = ConnectionProfile() }
+                            Button("Počítač s Windows", systemImage: "pc") { edited = ConnectionProfile(kind: .windows) }
+                        }
                     }
                 }
         }
@@ -52,9 +55,10 @@ struct LibraryView: View {
             ContentUnavailableView {
                 Label("Zatím žádné připojení", systemImage: "display")
             } description: {
-                Text("Přidej Mac se zapnutým Sdílením obrazovky.")
+                Text("Přidej Mac se Sdílením obrazovky nebo počítač s Windows a Vzdálenou plochou.")
             } actions: {
                 Button("Přidat Mac") { edited = ConnectionProfile() }.buttonStyle(.borderedProminent)
+                Button("Přidat Windows") { edited = ConnectionProfile(kind: .windows) }.buttonStyle(.borderedProminent)
                 Button("Vyzkoušet ukázku") { open(AppModel.demo) }
             }
         } else {
@@ -96,7 +100,7 @@ private struct ProfileRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            Image(systemName: "display").font(.title2).foregroundStyle(.tint).frame(width: 36)
+            Image(systemName: profile.kind == .windows ? "pc" : "macbook").font(.title2).foregroundStyle(.tint).frame(width: 36)
             VStack(alignment: .leading, spacing: 2) {
                 Text(profile.displayName).font(.headline)
                 Text(detail).font(.subheadline).foregroundStyle(.secondary)
@@ -110,7 +114,7 @@ private struct ProfileRow: View {
 
     private var detail: String {
         var text = profile.username.isEmpty ? profile.host : "\(profile.username) na \(profile.host)"
-        if profile.tunnel != nil { text += " přes SSH" }
+        if profile.tunnelRoute != nil { text += " přes SSH" }
         return text
     }
 }

@@ -15,6 +15,6 @@ bin/
 obj/
 .env
 target/
-rdp/spike/*.png
-rdp/spike/certifikaty.txt
+rdp/**/*.png
+rdp/**/certifikaty.txt
 __pycache__/

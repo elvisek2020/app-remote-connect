@@ -16,7 +16,32 @@ extension ConnectionPhase {
 }
 
 extension ConnectionFailure {
-    public var title: String {
+    /// Názvy a rady se liší podle toho, k čemu se aplikace připojovala.
+    public func title(for kind: ConnectionProfile.Kind) -> String {
+        guard kind == .windows else { return title }
+        return switch self {
+        case .hostKeyRejected: "Certifikát počítače nebyl schválen"
+        case .permissionDenied: "Účet se nesmí přihlásit"
+        case .unsupportedServer: "Počítač nenabízí bezpečné přihlášení"
+        default: title
+        }
+    }
+
+    public func advice(for kind: ConnectionProfile.Kind) -> String {
+        guard kind == .windows else { return advice }
+        return switch self {
+        case .unreachable: "Zkontroluj adresu, jestli počítač nespí a jestli má v Nastavení › Systém › Vzdálená plocha zapnutou Vzdálenou plochu. Windows Home ji nemá."
+        case .timedOut: "Počítač se může právě probouzet nebo je síť přetížená. Zkus to znovu."
+        case .authenticationFailed: "Zadej jméno a heslo účtu ve Windows. U účtu Microsoft je jméno celý e-mail a heslo nejde nahradit kódem PIN."
+        case .permissionDenied: "Účet je zakázaný, zamčený, má prošlé heslo nebo nemá povolené přihlášení přes Vzdálenou plochu."
+        case .hostKeyRejected: "Bez schváleného certifikátu se aplikace nepřipojí. Pokud se změnil oprávněně, zapomeň ten starý v úpravě připojení."
+        case .unsupportedServer: "Aplikace vyžaduje ověření na úrovni sítě (NLA). Zapni ho ve Windows v nastavení Vzdálené plochy."
+        case .protocolViolation: "Zkus to znovu. Podrobnosti níže pomůžou, kdyby se to opakovalo."
+        default: advice
+        }
+    }
+
+    var title: String {
         switch self {
         case .unreachable: "Počítač neodpovídá"
         case .timedOut: "Spojení trvalo příliš dlouho"
@@ -36,7 +61,7 @@ extension ConnectionFailure {
         }
     }
 
-    public var advice: String {
+    var advice: String {
         switch self {
         case .unreachable: "Zkontroluj adresu, jestli Mac nespí a jestli má v Nastavení › Obecné › Sdílení zapnuté Sdílení obrazovky."
         case .timedOut: "Mac může právě usínat nebo je síť přetížená. Zkus to znovu."
@@ -71,7 +96,21 @@ extension ConnectionFailure {
 }
 
 extension DisconnectReason {
-    public var title: String {
+    public func title(for kind: ConnectionProfile.Kind) -> String {
+        if case .remoteClosed = self, kind == .windows { return "Windows relaci ukončily" }
+        return title
+    }
+
+    /// Důvod od vzdáleného počítače, pokud ho uvedl.
+    public var detail: String? {
+        switch self {
+        case .remoteClosed(let detail): detail
+        case .connectionLost(let detail), .protocolViolation(let detail): detail.isEmpty ? nil : detail
+        case .userInitiated, .mediaStalled: nil
+        }
+    }
+
+    var title: String {
         switch self {
         case .userInitiated: "Odpojeno"
         case .remoteClosed: "Vzdálený Mac relaci ukončil"

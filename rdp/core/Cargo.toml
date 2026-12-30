@@ -1,0 +1,19 @@
+[package]
+name = "remote-rdp"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "RDP pro aplikaci RemoteApps: relace IronRDP za malým rozhraním v C."
+
+[lib]
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+# Rozhraní se mění s každou verzí, proto jsou připnuté přesně.
+ironrdp-client = { version = "=0.3.0", default-features = false, features = ["rustls", "clipboard"] }
+ironrdp-cliprdr = "=0.10.0"
+ironrdp-core = "=0.3.1"
+ironrdp-connector = "=0.14.0"
+ironrdp-pdu = "=0.12.0"
+smallvec = "1"
+tokio = { version = "1", features = ["macros", "rt", "sync", "time"] }

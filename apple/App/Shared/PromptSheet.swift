@@ -28,6 +28,8 @@ struct PromptSheet: View {
         .frame(width: 420).frame(minHeight: 260)
         #else
         .presentationDetents([.medium, .large])
+        // Průhledná výchozí varianta je nad obrazem plochy nečitelná.
+        .presentationBackground(Color(uiColor: .systemGroupedBackground))
         #endif
     }
 }
@@ -51,10 +53,10 @@ private struct CredentialsForm: View {
                 SecureField("Heslo", text: $password).focused($isPasswordFocused).textContentType(.password).onSubmit(submit)
                 Toggle("Uložit do Klíčenky", isOn: $remember)
             } header: {
-                Text(request.context.isSSH ? "Účet na SSH serveru" : "Účet na vzdáleném Macu")
+                Text(request.context.isSSH ? "Účet na SSH serveru" : session.profile.kind == .windows ? "Účet ve Windows" : "Účet na vzdáleném Macu")
             } footer: {
                 if request.attempt > 1 {
-                    Text("Jméno nebo heslo nesouhlasí, nebo účet nesmí sdílet obrazovku.").foregroundStyle(.red)
+                    Text(session.profile.kind == .windows ? "Jméno nebo heslo nesouhlasí. PIN místo hesla nejde použít." : "Jméno nebo heslo nesouhlasí, nebo účet nesmí sdílet obrazovku.").foregroundStyle(.red)
                 }
             }
         }
@@ -87,10 +89,10 @@ private struct HostKeyForm: View {
             switch challenge.status {
             case .unknown:
                 Section {
-                    LabeledContent("Server", value: "\(challenge.host):\(challenge.port)")
-                    fingerprint("Otisk klíče", challenge.fingerprint)
+                    LabeledContent(isCertificate ? "Počítač" : "Server", value: "\(challenge.host):\(challenge.port)")
+                    fingerprint(isCertificate ? "Otisk certifikátu" : "Otisk klíče", challenge.fingerprint)
                 } footer: {
-                    Text("K tomuto serveru se připojuješ poprvé. Porovnej otisk s tím, co na něm vypíše ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub.")
+                    Text(isCertificate ? "K tomuto počítači se připojuješ poprvé a jeho certifikát si vystavil sám, což je u Windows běžné. Heslo se odešle, až ho schválíš. Pokud si nejsi jistý sítí, porovnej otisk s tím ve Windows." : "K tomuto serveru se připojuješ poprvé. Porovnej otisk s tím, co na něm vypíše ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub.")
                 }
                 Button("Otisk souhlasí, pokračovat") { session.answerPrompt(.trustHostKey(remember: true)) }
             case .changed(let previous):
@@ -98,13 +100,15 @@ private struct HostKeyForm: View {
                     fingerprint("Uložený otisk", previous)
                     fingerprint("Nový otisk", challenge.fingerprint)
                 } footer: {
-                    Text("Server se prokázal jiným klíčem než dřív. Může jít o přeinstalovaný počítač, ale i o útok. Spojení je zablokované. Pokud víš, proč se klíč změnil, zapomeň ten starý v úpravě připojení.")
+                    Text(isCertificate ? "Počítač se prokázal jiným certifikátem než dřív. Windows si ho občas obnoví samy, může to ale být i cizí počítač. Spojení je zablokované a heslo se neodeslalo. Pokud je změna v pořádku, zapomeň starý certifikát v úpravě připojení." : "Server se prokázal jiným klíčem než dřív. Může jít o přeinstalovaný počítač, ale i o útok. Spojení je zablokované. Pokud víš, proč se klíč změnil, zapomeň ten starý v úpravě připojení.")
                         .foregroundStyle(.red)
                 }
             }
         }
-        .navigationTitle("Ověření serveru")
+        .navigationTitle(isCertificate ? "Ověření počítače" : "Ověření serveru")
     }
+
+    private var isCertificate: Bool { session.profile.kind == .windows }
 
     private func fingerprint(_ title: String, _ value: String) -> some View {
         VStack(alignment: .leading, spacing: 4) {

@@ -2,7 +2,7 @@
 # Vyzkouší rdp-spike proti místnímu serveru FreeRDP v Dockeru. Snímky ukládá do $OUT.
 set -uo pipefail
 cd "$(dirname "$0")"
-BIN="${BIN:-../../rdp/spike/target/debug/rdp-spike}"
+BIN="${BIN:-../../rdp/target/debug/rdp-spike}"
 OUT="${OUT:-$(mktemp -d)}"; mkdir -p "$OUT"; PINS="$OUT/pins.txt"; : >"$PINS"
 IMAGE=remoteapps-rdp-test
 RDP_SPIKE_PASSWORD="$(openssl rand -hex 8)"; export RDP_SPIKE_PASSWORD

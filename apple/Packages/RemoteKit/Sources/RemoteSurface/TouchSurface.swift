@@ -53,7 +53,7 @@ public final class TouchSurfaceView: UIView, UIPointerInteractionDelegate, UIGes
         super.init(frame: .zero)
         isMultipleTouchEnabled = true
         isAccessibilityElement = true
-        accessibilityLabel = "Obrazovka vzdáleného Macu"
+        accessibilityLabel = "Obrazovka vzdáleného počítače"
         accessibilityTraits = .allowsDirectInteraction
         layer.addSublayer(session.renderer.layer)
 

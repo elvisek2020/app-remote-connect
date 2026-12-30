@@ -87,6 +87,9 @@ public final class SessionModel: Identifiable {
     @ObservationIgnored private var autoPan: Task<Void, Never>?
     @ObservationIgnored private var hoverLocation: ViewPoint?
     @ObservationIgnored private var sentButtons: PointerButtons = []
+    /// Plocha, o kterou jsme Windows naposledy požádali.
+    @ObservationIgnored private var requestedDisplay: VirtualDisplayRequest?
+    @ObservationIgnored private var resizing: Task<Void, Never>?
     @ObservationIgnored private var isActive = false
     @ObservationIgnored private var isInBackground = false
 
@@ -95,7 +98,8 @@ public final class SessionModel: Identifiable {
         self.profile = profile
         self.services = services
         self.pasteboard = pasteboard
-        keyboard.optionTabIsCommandTab = true
+        // Windows přepínají aplikace přímo přes Alt+Tab.
+        keyboard.optionTabIsCommandTab = profile.kind != .windows
     }
 
     public var isBusy: Bool {
@@ -171,7 +175,12 @@ public final class SessionModel: Identifiable {
             transport = DirectTransportProvider(peer: profile.endpoint)
         }
 
-        let request = ConnectionRequest(options: profile.sessionOptions(), transport: transport, prompts: prompts) { [weak self] phase in
+        if profile.kind == .windows {
+            // Okno se teprve otevírá; plocha má rovnou vzniknout ve správné velikosti.
+            for _ in 0..<25 where context.viewport.viewSize.isEmpty { try? await Task.sleep(for: .milliseconds(20)) }
+            requestedDisplay = desiredDisplay
+        }
+        let request = ConnectionRequest(options: profile.sessionOptions(display: requestedDisplay), transport: transport, prompts: prompts) { [weak self] phase in
             Task { @MainActor in self?.report(phase, generation: generation) }
         }
         let session: any RemoteSession
@@ -183,7 +192,7 @@ public final class SessionModel: Identifiable {
         }
         // Knihovna uvnitř SSH tunelu šifrování nevyžaduje, jenže tunel může končit až na jiném
         // počítači a zbytek cesty by byl čitelný. Do téhle chvíle odešlo jen přihlášení.
-        if profile.kind == .macScreenSharing, !session.info.isEncrypted {
+        if profile.kind != .demo, !session.info.isEncrypted {
             await session.disconnect()
             await tunnel?.close()
             throw .notEncrypted(detail: "")
@@ -214,6 +223,7 @@ public final class SessionModel: Identifiable {
         isRemoteScreenLocked = false
         phase = .connected
         apply(session.layout, from: session)
+        fitRemoteDisplay()
         if profile.sharesClipboard, let pasteboard, let sync = session.capabilities.clipboard.value {
             clipboard = ClipboardBridge(pasteboard: pasteboard, sync: sync)
             clipboard?.setActive(isActive)
@@ -296,6 +306,8 @@ public final class SessionModel: Identifiable {
     /// Odpojí model od relace a nechá poslední obraz na obrazovce.
     private func detachSession() -> ((any RemoteSession)?, SSHConnection?) {
         releaseInput()
+        resizing?.cancel()
+        resizing = nil
         clipboard?.stop()
         clipboard = nil
         for task in sessionTasks { task.cancel() }
@@ -389,15 +401,15 @@ public final class SessionModel: Identifiable {
                 var credentials = entry.credentials
                 credentials.server = profile.server(for: kind)
                 verified[kind] = credentials
-                do {
-                    if entry.remember {
+                if entry.remember {
+                    do {
                         try services.secrets.save(credentials, for: profile.id, kind: kind)
-                    } else {
-                        // Případné staré heslo právě neprošlo; příště by jen přidalo neúspěšný pokus.
-                        try services.secrets.delete(for: profile.id, kind: kind)
+                    } catch {
+                        notice = "Heslo se nepodařilo uložit. \(error.localizedDescription)"
                     }
-                } catch {
-                    notice = "Heslo se nepodařilo uložit. \(error.localizedDescription)"
+                } else {
+                    // Případné staré heslo právě neprošlo; příště by jen přidalo neúspěšný pokus.
+                    try? services.secrets.delete(for: profile.id, kind: kind)
                 }
             } else if verified[kind] == nil, let known = knownCredentials(kind) {
                 verified[kind] = known
@@ -449,6 +461,35 @@ public final class SessionModel: Identifiable {
         context.viewport.obstructionInsets = obstruction
         if grew { context.viewport.reveal(context.pointer, margin: 60) }
         pushGeometry()
+        fitRemoteDisplay()
+    }
+
+    /// Plocha Windows, která odpovídá oknu. Na telefonu má aspoň 800 bodů na užší straně, menší
+    /// plochu většina programů nezvládne; zobrazí se zmenšená.
+    var desiredDisplay: VirtualDisplayRequest? {
+        guard profile.kind == .windows else { return nil }
+        let bounds = context.viewport.bounds.inset(by: context.viewport.safeAreaInsets)
+        let narrower = min(bounds.width, bounds.height)
+        guard narrower >= 50, context.viewport.deviceScale > 0 else { return nil }
+        let factor = narrower < 500 ? 800 / narrower : 1
+        let isSharp = profile.usesFullResolution == true && context.viewport.deviceScale > 1
+        return VirtualDisplayRequest(
+            pointSize: PixelSize(width: Int(bounds.width * factor), height: Int(bounds.height * factor)), scale: isSharp ? 2 : 1
+        )
+    }
+
+    /// Požádá Windows o plochu podle okna, až se okno přestane měnit. Klávesnice rozlišení nemění.
+    private func fitRemoteDisplay() {
+        guard let session, let display = desiredDisplay, display != requestedDisplay,
+              let configuration = session.capabilities.displayConfiguration.value
+        else { return }
+        resizing?.cancel()
+        resizing = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(400)) } catch { return }
+            guard let self, self.session === session, self.desiredDisplay == display else { return }
+            self.requestedDisplay = display
+            try? await configuration.setVirtualDisplays([display])
+        }
     }
 
     public func setZoom(_ mode: ViewportModel.ZoomMode) {

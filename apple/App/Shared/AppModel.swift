@@ -72,7 +72,7 @@ final class AppModel {
     }
 
     func forgetHostKey(_ profile: ConnectionProfile) {
-        guard let server = profile.tunnelRoute?.server else { return }
+        guard let server = profile.kind == .windows ? profile.endpoint : profile.tunnelRoute?.server else { return }
         Task {
             do { try await hostKeys.forget(server) } catch { errorMessage = error.localizedDescription }
         }

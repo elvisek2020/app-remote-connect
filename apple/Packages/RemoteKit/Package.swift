@@ -17,6 +17,7 @@ let package = Package(
         .package(path: "\(vendor)/RemoteDesktopMedia"),
         .package(path: "\(vendor)/RemoteDesktopTransport"),
         .package(path: "\(vendor)/AppleScreenSharing"),
+        .package(path: "../RdpBackend"),
     ],
     targets: [
         .target(
@@ -28,6 +29,7 @@ let package = Package(
                 .product(name: "RemoteDesktopRender", package: "RemoteDesktopMedia"),
                 .product(name: "RemoteDesktopTransport", package: "RemoteDesktopTransport"),
                 .product(name: "AppleScreenSharing", package: "AppleScreenSharing"),
+                .product(name: "RdpBackend", package: "RdpBackend"),
             ]
         ),
         // Plocha s obrazem a vstupem: AppKit na Macu, UIKit na iPhonu a iPadu.
