@@ -14,3 +14,7 @@ apple/Local.xcconfig
 bin/
 obj/
 .env
+target/
+rdp/spike/*.png
+rdp/spike/certifikaty.txt
+__pycache__/

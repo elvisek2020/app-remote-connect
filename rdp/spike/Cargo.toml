@@ -1,0 +1,20 @@
+[package]
+name = "rdp-spike"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Samostatná zkouška RDP přihlášení k Windows; do aplikace zatím nepatří."
+
+[dependencies]
+anyhow = "1"
+image = { version = "0.25", default-features = false, features = ["png"] }
+# Rozhraní se mění s každou verzí, proto je připnutá přesně.
+ironrdp-client = { version = "=0.3.0", default-features = false, features = ["rustls"] }
+ironrdp-pdu = "=0.12.0"
+rpassword = "7"
+sha2 = "0.10"
+tokio = { version = "1", features = ["macros", "rt", "time"] }
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[profile.dev.package."*"]
+opt-level = 2

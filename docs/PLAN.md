@@ -140,9 +140,13 @@ Vlastní ovládání, ne zmenšený iPad.
 
 ### Etapa R: RDP přímo v Apple aplikaci (L)
 
-Začne hned, jak se první verze VNC ověří na skutečném Macu. Vyžaduje nainstalovat Rust.
+Rust je nainstalovaný, zkušební nástroj je v `rdp/spike`.
 
-1. Zkouška: IronRDP sestavit pro Mac a iPad, přihlásit se k domácímu Windows, zobrazit první snímek.
+1. Zkouška s IronRDP:
+   - [x] sestavení pro Mac a pro iPhone a iPad (zatím bez spuštění na zařízení)
+   - [x] přihlášení přes NLA, obraz a barvy proti serveru FreeRDP v Dockeru
+   - [x] neschválený i změněný certifikát, špatné heslo a server bez NLA skončí bezpečně
+   - [ ] přihlášení ke skutečným Windows a změna rozlišení
 2. Zapojit do stejné relace jako VNC, takže okna, dotyk, klávesnice i obnovení spojení zůstanou společné.
 
 **Hotovo, když:**
@@ -211,7 +215,7 @@ Kontrola v CI: sestavení selže, pokud se do aplikace dostane kód pod GPL. Nes
 | Položka | Stav a doporučení |
 |---|---|
 | Xcode 27.3, .NET 11, xcodegen | Nainstalováno. Testy pro `net10.0` budou potřebovat i runtime .NET 10. |
-| Rust | Chybí; potřebuje ho etapa R (RDP) |
+| Rust | Nainstalovaný 1.101 v `~/.cargo` a `~/.rustup`, profil shellu beze změny |
 | Apple účet | Xcode ukazuje bezplatný tým: aplikace na iPhonu a iPadu se musí každých 7 dní znovu nainstalovat. Placený účet (99 USD ročně) až při denním používání. |
 | Podpis pro Windows | Vlastní certifikát a MSIX; instalace vyžaduje práva správce. Azure Artifact Signing není pro jednotlivce z ČR dostupný. |
 | Windows pro testy | Virtuál VMware Fusion 26H2 na běžné zkoušení, skutečné x64 PC na měření výkonu |
