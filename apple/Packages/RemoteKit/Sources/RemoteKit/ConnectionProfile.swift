@@ -1,0 +1,127 @@
+import Foundation
+import RemoteDesktopCore
+
+/// Uložené připojení. Neobsahuje žádné tajemství: hesla jsou v `SecretStore` pod `id` profilu.
+public struct ConnectionProfile: Codable, Sendable, Hashable, Identifiable {
+    /// Verze formátu souboru. Novější formát aplikace neotevře ani nepřepíše.
+    public static let currentSchema = 1
+
+    public enum Kind: String, Codable, Sendable {
+        /// Sdílení obrazovky macOS, přihlášení účtem Macu.
+        case macScreenSharing
+        /// Ukázka bez sítě.
+        case demo
+    }
+
+    public enum PictureMode: String, Codable, Sendable, CaseIterable {
+        /// Skutečné displeje Macu.
+        case standard
+        /// Video s vysokou snímkovou frekvencí; Mac po dobu relace používá virtuální displej.
+        case highPerformance
+    }
+
+    public struct Tunnel: Codable, Sendable, Hashable {
+        /// Prázdné znamená, že SSH běží přímo na cílovém počítači.
+        public var host: String
+        public var port: UInt16
+        public var username: String
+
+        public init(host: String = "", port: UInt16 = 22, username: String = "") {
+            self.host = host
+            self.port = port
+            self.username = username
+        }
+    }
+
+    public var schema = Self.currentSchema
+    public var id: UUID
+    public var kind: Kind
+    public var name: String
+    public var host: String
+    public var port: UInt16
+    public var username: String
+    public var pictureMode: PictureMode
+    public var tunnel: Tunnel?
+    public var sharesClipboard: Bool
+
+    public init(
+        id: UUID = UUID(),
+        kind: Kind = .macScreenSharing,
+        name: String = "",
+        host: String = "",
+        port: UInt16 = 5900,
+        username: String = "",
+        pictureMode: PictureMode = .standard,
+        tunnel: Tunnel? = nil,
+        sharesClipboard: Bool = true
+    ) {
+        self.id = id
+        self.kind = kind
+        self.name = name
+        self.host = host
+        self.port = port
+        self.username = username
+        self.pictureMode = pictureMode
+        self.tunnel = tunnel
+        self.sharesClipboard = sharesClipboard
+    }
+
+    public var displayName: String { name.isEmpty ? host : name }
+
+    public var endpoint: Endpoint { Endpoint(host: host, port: port) }
+
+    /// SSH server, přes který se jde na cíl, a jak cíl vidí ten server.
+    public var tunnelRoute: (server: Endpoint, hostFromServer: String)? {
+        guard let tunnel else { return nil }
+        if tunnel.host.isEmpty || tunnel.host == host {
+            return (Endpoint(host: host, port: tunnel.port), "127.0.0.1")
+        }
+        return (Endpoint(host: tunnel.host, port: tunnel.port), host)
+    }
+
+    public var isComplete: Bool {
+        if kind == .demo { return true }
+        guard !host.isEmpty, port != 0 else { return false }
+        if let tunnel { return !tunnel.username.isEmpty && tunnel.port != 0 }
+        return true
+    }
+
+    /// Odstraní mezery, které se do polí dostanou při kopírování.
+    public func trimmed() -> ConnectionProfile {
+        func clean(_ text: String) -> String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
+        var copy = self
+        copy.name = clean(name)
+        copy.host = clean(host)
+        copy.username = clean(username)
+        if let tunnel {
+            copy.tunnel = Tunnel(host: clean(tunnel.host), port: tunnel.port, username: clean(tunnel.username))
+        }
+        return copy
+    }
+
+    /// Která uložená hesla po úpravě profilu přestala platit. Heslo se nesmí samo poslat jinému
+    /// počítači nebo účtu, než pro který ho uživatel zadal.
+    public func invalidatedSecrets(comparedTo old: ConnectionProfile) -> [SecretKind] {
+        var kinds: [SecretKind] = []
+        if endpoint != old.endpoint || username != old.username { kinds.append(.screenSharing) }
+        if tunnel?.username != old.tunnel?.username || tunnelRoute?.server != old.tunnelRoute?.server { kinds.append(.ssh) }
+        return kinds
+    }
+
+    /// Volby relace. K Macu se připojujeme výhradně přihlášením, při kterém se Mac prokáže (SRP,
+    /// typ 36), a jen šifrovaně. Knihovna má obojí ve výchozím stavu vypnuté, proto to nastavuje
+    /// jediné místo a hlídá ho test.
+    public func sessionOptions() -> SessionOptions {
+        SessionOptions(
+            mode: .require(pictureMode == .highPerformance ? .highPerformance : .standard),
+            displays: .physical(.all),
+            quality: .adaptive,
+            controlMode: .control,
+            wantsAudio: false,
+            wantsClipboard: sharesClipboard,
+            clientName: "RemoteApps",
+            requiresServerAuthentication: true,
+            requiresEncryption: true
+        )
+    }
+}

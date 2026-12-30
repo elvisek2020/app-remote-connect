@@ -1,0 +1,77 @@
+name: RemoteApps
+options:
+  bundleIdPrefix: cz.elvisek
+  createIntermediateGroups: true
+  developmentLanguage: cs
+  deploymentTarget:
+    iOS: "26.0"
+    macOS: "26.0"
+configFiles:
+  Debug: Config.xcconfig
+  Release: Config.xcconfig
+packages:
+  RemoteKit:
+    path: Packages/RemoteKit
+  RemoteDesktopCore:
+    path: ../vendor/marionette/Packages/RemoteDesktopCore
+  RemoteDesktopInteraction:
+    path: ../vendor/marionette/Packages/RemoteDesktopInteraction
+targets:
+  RemoteApps:
+    type: application
+    supportedDestinations: [iOS, macOS]
+    sources:
+      - App/Shared
+      - path: App/iOS
+        destinationFilters: [iOS]
+      - path: App/macOS
+        destinationFilters: [macOS]
+    dependencies:
+      - package: RemoteKit
+        products: [RemoteKit, RemoteSurface]
+      - package: RemoteDesktopCore
+      - package: RemoteDesktopInteraction
+    info:
+      path: App/Info.plist
+      properties:
+        CFBundleDisplayName: RemoteApps
+        CFBundleShortVersionString: "0.1"
+        CFBundleVersion: "1"
+        CFBundleDevelopmentRegion: cs
+        NSLocalNetworkUsageDescription: "RemoteApps se přes místní síť připojuje k tvým počítačům."
+        UILaunchScreen: {}
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        "UISupportedInterfaceOrientations~ipad": [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: cz.elvisek.remoteapps
+        SWIFT_VERSION: "6.0"
+        SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
+        ENABLE_HARDENED_RUNTIME: YES
+        ENABLE_APP_SANDBOX: NO
+        ENABLE_USER_SCRIPT_SANDBOXING: YES
+        TARGETED_DEVICE_FAMILY: "1,2"
+        GENERATE_INFOPLIST_FILE: NO
+  RemoteAppsUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [Tests/iOSUI]
+    dependencies:
+      - target: RemoteApps
+    settings:
+      base:
+        SWIFT_VERSION: "6.0"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: cz.elvisek.remoteapps.uitests
+schemes:
+  RemoteApps:
+    build:
+      targets: {RemoteApps: all}
+  iOSUITests:
+    build:
+      targets: {RemoteApps: all, RemoteAppsUITests: [test]}
+    test:
+      targets: [RemoteAppsUITests]

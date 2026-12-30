@@ -1,0 +1,329 @@
+import AppleScreenSharing
+import Foundation
+import Network
+import RemoteDesktopCore
+import RemoteDesktopInteraction
+import RemoteDesktopSimulated
+import RemoteDesktopTransport
+import Synchronization
+import Testing
+@testable import RemoteKit
+
+/// Simulovaný Mac, který si pamatuje vytvořené relace.
+final class TestBackend: RemoteDesktopBackend {
+    let scenario: Mutex<SimulationScenario>
+    let sessions = Mutex<[SimulatedSession]>([])
+    let attempts = Mutex(0)
+
+    init(_ change: (inout SimulationScenario) -> Void = { _ in }) {
+        var scenario = SimulationScenario.standard
+        scenario.phaseDelay = .milliseconds(1)
+        scenario.provesServerIdentity = true
+        change(&scenario)
+        self.scenario = Mutex(scenario)
+    }
+
+    var descriptor: BackendDescriptor { SimulatedBackend().descriptor }
+    var last: SimulatedSession? { sessions.withLock { $0.last } }
+    var attemptCount: Int { attempts.withLock { $0 } }
+
+    func connect(_ request: ConnectionRequest) async throws(ConnectionFailure) -> any RemoteSession {
+        attempts.withLock { $0 += 1 }
+        let backend = SimulatedBackend(scenario: scenario.withLock { $0 })
+        let session = try await backend.connectSimulated(request)
+        sessions.withLock { $0.append(session) }
+        return session
+    }
+}
+
+@MainActor
+final class TestPasteboard: LocalPasteboard {
+    var changeCount = 0
+    var text: String?
+    func plainText() -> String? { text }
+    func setPlainText(_ text: String) { copy(text) }
+    func copy(_ text: String) { self.text = text; changeCount += 1 }
+}
+
+@MainActor
+struct SessionModelTests {
+    let secrets = InMemorySecretStore()
+    let pasteboard = TestPasteboard()
+    let profile = ConnectionProfile(host: "mac.local", username: "demo")
+
+    func model(_ backend: any RemoteDesktopBackend, profile: ConnectionProfile? = nil) -> SessionModel {
+        SessionModel(
+            profile: profile ?? self.profile,
+            services: SessionServices(
+                secrets: secrets, hostKeys: InMemoryHostKeyStore(), makeBackend: { _ in backend },
+                reconnectDelays: [.milliseconds(5), .milliseconds(5), .milliseconds(5)]
+            ),
+            pasteboard: pasteboard
+        )
+    }
+
+    func wait(_ what: String, until condition: () -> Bool) async {
+        for _ in 0..<1000 {
+            if condition() { return }
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        Issue.record("nedočkal jsem se: \(what)")
+    }
+
+    func connected(_ backend: TestBackend, remember: Bool = false) async -> SessionModel {
+        let model = model(backend)
+        model.connect()
+        await wait("otázka na heslo") { model.pendingPrompt != nil }
+        model.answerPrompt(.credentials(username: "demo", password: "demo"), remember: remember)
+        await wait("připojení") { model.phase == .connected }
+        return model
+    }
+
+    @Test func savesThePasswordOnlyAfterItWorked() async {
+        let backend = TestBackend()
+        let model = model(backend)
+        model.connect()
+        await wait("otázka") { model.pendingPrompt != nil }
+        model.answerPrompt(.credentials(username: "demo", password: "špatné"), remember: true)
+        await wait("druhá otázka") {
+            if case .credentials(let request) = model.pendingPrompt?.prompt { request.attempt == 2 } else { false }
+        }
+        #expect(secrets.credentials(for: profile.id, kind: .screenSharing) == nil)
+        model.answerPrompt(.credentials(username: "demo", password: "demo"), remember: true)
+        await wait("připojení") { model.phase == .connected }
+        #expect(secrets.credentials(for: profile.id, kind: .screenSharing) == Credentials(username: "demo", password: "demo"))
+        await model.close()
+    }
+
+    @Test func doesNotSaveWithoutBeingAsked() async {
+        let model = await connected(TestBackend())
+        #expect(secrets.credentials(for: profile.id, kind: .screenSharing) == nil)
+        await model.close()
+    }
+
+    @Test func usesTheSavedPassword() async {
+        secrets.save(Credentials(username: "demo", password: "demo"), for: profile.id, kind: .screenSharing)
+        let model = model(TestBackend())
+        model.connect()
+        await wait("připojení") { model.phase == .connected }
+        #expect(model.pendingPrompt == nil)
+        await model.close()
+    }
+
+    @Test func refusesAServerThatCannotProveItself() async {
+        let model = model(TestBackend { $0.provesServerIdentity = false })
+        model.connect()
+        await wait("odmítnutí") { if case .failed = model.phase { true } else { false } }
+        #expect(model.pendingPrompt == nil)
+    }
+
+    @Test func refusesAnUnencryptedServer() async {
+        let model = model(TestBackend { $0.encryptsSession = false })
+        model.connect()
+        await wait("odmítnutí") { if case .failed(.notEncrypted) = model.phase { true } else { false } }
+    }
+
+    @Test func closingWhileAskingEndsCleanly() async {
+        let backend = TestBackend()
+        let model = model(backend)
+        model.connect()
+        await wait("otázka") { model.pendingPrompt != nil }
+        await model.close()
+        #expect(model.phase == .idle)
+        #expect(model.pendingPrompt == nil)
+        try? await Task.sleep(for: .milliseconds(50))
+        #expect(model.phase == .idle)
+        #expect(backend.last == nil)
+    }
+
+    @Test func reconnectsAfterLosingTheNetwork() async {
+        let backend = TestBackend()
+        let model = await connected(backend)
+        let first = backend.last
+        first?.simulateDisconnect(.connectionLost(detail: ""))
+        await wait("obnovení") { model.phase == .connected && backend.last !== first }
+        #expect(model.pendingPrompt == nil)
+        // Nové spojení musí znovu přijímat vstup.
+        model.setView(size: ViewSize(width: 1280, height: 800), scale: 1)
+        model.movePointer(to: ViewPoint(x: 640, y: 400))
+        #expect(backend.last?.receivedInput.contains { if case .pointer = $0 { true } else { false } } == true)
+        await model.close()
+    }
+
+    @Test func neverRetriesARejectedPassword() async {
+        let backend = TestBackend()
+        let model = await connected(backend)
+        backend.scenario.withLock { $0.account = .init(username: "demo", password: "nové") }
+        backend.last?.simulateDisconnect(.connectionLost(detail: ""))
+        await wait("konec") { if case .failed(.authenticationFailed) = model.phase { true } else { false } }
+        #expect(backend.attemptCount == 2)
+        #expect(model.pendingPrompt == nil)
+    }
+
+    @Test func doesNotReconnectWhenTheMacEndsTheSession() async {
+        let backend = TestBackend()
+        let model = await connected(backend)
+        backend.last?.simulateDisconnect(.remoteClosed(detail: nil))
+        await wait("konec") { model.phase == .ended(.remoteClosed(detail: nil)) }
+        #expect(backend.attemptCount == 1)
+    }
+
+    @Test func aChangedHostKeyCannotBeAccepted() async {
+        let challenge = HostKeyChallenge(host: "mac.local", port: 22, algorithm: "ssh-ed25519", fingerprint: "SHA256:nový", status: .changed(previousFingerprint: "SHA256:starý"))
+        let backend = PromptingBackend(prompt: .hostKey(challenge))
+        let model = model(backend)
+        model.connect()
+        await wait("otázka") { model.pendingPrompt != nil }
+        model.answerPrompt(.trustHostKey(remember: true))
+        await wait("odpověď") { backend.response.withLock { $0 } != nil }
+        #expect(backend.response.withLock { $0 } == .cancel)
+    }
+
+    @Test func losingFocusReleasesHeldKeys() async {
+        let backend = TestBackend()
+        let model = await connected(backend)
+        model.setActive(true)
+        model.keyDown(.leftCommand)
+        model.keyDown(.c, characters: "c", charactersIgnoringModifiers: "c")
+        model.setActive(false)
+        let input = backend.last?.receivedInput ?? []
+        var down: Set<KeyCode> = []
+        for case .key(let event) in input {
+            guard let key = event.key else { continue }
+            if event.phase == .down { down.insert(key) } else { down.remove(key) }
+        }
+        #expect(down.isEmpty)
+        #expect(input.last == .releaseAll)
+        await model.close()
+    }
+
+    @Test func optionTabBecomesCommandTab() async {
+        let backend = TestBackend()
+        let model = await connected(backend)
+        model.keyDown(.leftOption)
+        model.keyDown(.tab)
+        let tab = backend.last?.receivedInput.compactMap { if case .key(let event) = $0, event.key == .tab { event } else { nil } }.first
+        #expect(tab?.modifiers.hasCommand == true)
+        #expect(tab?.modifiers.hasOption == false)
+        await model.close()
+    }
+
+    @Test func oneShotModifierAppliesToOneKey() async {
+        let backend = TestBackend()
+        let model = await connected(backend)
+        model.tapModifier(.command)
+        model.insertText("w")
+        model.insertText("w")
+        let input = backend.last?.receivedInput ?? []
+        #expect(input.contains { if case .key(let event) = $0 { event.key == .w && event.modifiers.hasCommand } else { false } })
+        #expect(input.last == .text("w"))
+        #expect(model.latch.isEmpty)
+        await model.close()
+    }
+
+    @Test func fitsA5KDesktopIntoTheWindow() async {
+        let backend = TestBackend { $0.displays = [.init(name: "5K", pixelSize: PixelSize(width: 5120, height: 2880))] }
+        let model = await connected(backend)
+        model.setView(size: ViewSize(width: 1920, height: 1080), scale: 2)
+        model.movePointer(to: ViewPoint(x: 1920, y: 1080))
+        let last = backend.last?.receivedInput.last
+        guard case .pointer(let event) = last else { Issue.record("chybí ukazatel"); return }
+        #expect(event.position == PixelPoint(x: 5119, y: 2879))
+        #expect(model.zoomMode == .fit)
+        await model.close()
+    }
+
+    @Test func clipboardGoesBothWaysOnlyWhileFocused() async {
+        pasteboard.copy("z doby před připojením")
+        let backend = TestBackend()
+        let model = await connected(backend)
+        model.setActive(true)
+        try? await Task.sleep(for: .milliseconds(500))
+        #expect(backend.last?.remoteClipboard.first?.text != "z doby před připojením")
+
+        pasteboard.copy("odsud")
+        await wait("odeslání") { backend.last?.remoteClipboard.first?.text == "odsud" }
+        backend.last?.simulateRemoteCopy("odtamtud")
+        await wait("příjem") { pasteboard.text == "odtamtud" }
+
+        model.setActive(false)
+        backend.last?.simulateRemoteCopy("bez fokusu")
+        try? await Task.sleep(for: .milliseconds(500))
+        #expect(pasteboard.text == "odtamtud")
+        model.setActive(true)
+        await wait("dodatečný příjem") { pasteboard.text == "bez fokusu" }
+        await model.close()
+    }
+
+    /// Skutečná knihovna proti podvrženému serveru, který nabízí jen slabé přihlášení (typ 30): i když
+    /// uživatel heslo zadá, serveru po výměně verzí nesmí přijít ani bajt.
+    @Test func realBackendGivesNothingToAWeakLogin() async throws {
+        let server = try await FakeServer.start(securityTypes: [30])
+        let model = model(AppleScreenSharingBackend(), profile: ConnectionProfile(host: "127.0.0.1", port: server.port, username: "demo"))
+        model.connect()
+        await wait("otázka") { model.pendingPrompt != nil }
+        model.answerPrompt(.credentials(username: "demo", password: "tajné"), remember: true)
+        await wait("odmítnutí") { if case .failed(.unsupportedServer) = model.phase { true } else { false } }
+        try? await Task.sleep(for: .milliseconds(100))
+        #expect(server.received.withLock { $0 } == Data("RFB 003.889\n".utf8))
+        #expect(secrets.credentials(for: profile.id, kind: .screenSharing) == nil)
+        server.stop()
+    }
+}
+
+final class PromptingBackend: RemoteDesktopBackend {
+    let prompt: SessionPrompt
+    let response = Mutex<PromptResponse?>(nil)
+    init(prompt: SessionPrompt) { self.prompt = prompt }
+    var descriptor: BackendDescriptor { SimulatedBackend().descriptor }
+    func connect(_ request: ConnectionRequest) async throws(ConnectionFailure) -> any RemoteSession {
+        let answer = await request.prompts.resolve(prompt)
+        response.withLock { $0 = answer }
+        throw .cancelled
+    }
+}
+
+/// Server, který umí jen začátek RFB.
+final class FakeServer: Sendable {
+    let listener: NWListener
+    let received = Mutex(Data())
+    var port: UInt16 { listener.port?.rawValue ?? 0 }
+
+    private init(_ listener: NWListener) { self.listener = listener }
+
+    static func start(securityTypes: [UInt8]) async throws -> FakeServer {
+        let parameters = NWParameters.tcp
+        parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
+        let server = FakeServer(try NWListener(using: parameters))
+        let queue = DispatchQueue(label: "fake-server")
+        server.listener.newConnectionHandler = { connection in
+            connection.start(queue: queue)
+            connection.send(content: Data("RFB 003.889\n".utf8), completion: .idempotent)
+            let offered = Mutex(false)
+            @Sendable func receive() {
+                connection.receive(minimumIncompleteLength: 1, maximumLength: 4096) { data, _, isComplete, error in
+                    if let data { server.received.withLock { $0.append(data) } }
+                    let isReady = server.received.withLock { $0.count >= 12 }
+                    if isReady, !offered.withLock({ let old = $0; $0 = true; return old }) {
+                        connection.send(content: Data([UInt8(securityTypes.count)] + securityTypes), completion: .idempotent)
+                    }
+                    if !isComplete, error == nil { receive() }
+                }
+            }
+            receive()
+        }
+        await withCheckedContinuation { continuation in
+            let done = Mutex(false)
+            server.listener.stateUpdateHandler = { state in
+                switch state {
+                case .ready, .failed: if !done.withLock({ let old = $0; $0 = true; return old }) { continuation.resume() }
+                default: break
+                }
+            }
+            server.listener.start(queue: queue)
+        }
+        return server
+    }
+
+    func stop() { listener.cancel() }
+}

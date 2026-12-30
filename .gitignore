@@ -1,0 +1,16 @@
+.DS_Store
+.build/
+build/
+DerivedData/
+*.xcodeproj/
+xcuserdata/
+*.xcframework/
+*.stamp
+vendor/marionette/ThirdParty/openssl/
+vendor/marionette/ThirdParty/build/
+vendor/marionette/Packages/SwiftSRTP/Sources/CLibSRTP/libsrtp/
+vendor/marionette/Packages/SwiftSSH2/Sources/CLibSSH2/libssh2/
+apple/Local.xcconfig
+bin/
+obj/
+.env
