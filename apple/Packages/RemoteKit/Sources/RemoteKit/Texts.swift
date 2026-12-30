@@ -18,6 +18,7 @@ extension ConnectionPhase {
 extension ConnectionFailure {
     /// Názvy a rady se liší podle toho, k čemu se aplikace připojovala.
     public func title(for kind: ConnectionProfile.Kind) -> String {
+        if kind == .ssh, case .permissionDenied = self { return "Server nespustil terminál" }
         guard kind == .windows else { return title }
         return switch self {
         case .hostKeyRejected: "Certifikát počítače nebyl schválen"
@@ -28,6 +29,15 @@ extension ConnectionFailure {
     }
 
     public func advice(for kind: ConnectionProfile.Kind) -> String {
+        if kind == .ssh {
+            switch self {
+            case .unreachable: return "Zkontroluj adresu, port a jestli na počítači běží SSH server. Na Macu je to Nastavení › Obecné › Sdílení › Vzdálené přihlášení."
+            case .authenticationFailed: return "Zkontroluj jméno a heslo. Pro přihlášení klíčem přidej veřejný klíč z úpravy připojení na server do souboru ~/.ssh/authorized_keys."
+            case .permissionDenied: return "Přihlášení prošlo, ale účet na serveru nemá povolený terminál."
+            case .timedOut: return "Zkus to znovu a zkontroluj, jestli port neblokuje firewall."
+            default: break
+            }
+        }
         guard kind == .windows else { return advice }
         return switch self {
         case .unreachable: "Zkontroluj adresu, jestli počítač nespí a jestli má v Nastavení › Systém › Vzdálená plocha zapnutou Vzdálenou plochu. Windows Home ji nemá."
@@ -97,7 +107,10 @@ extension ConnectionFailure {
 
 extension DisconnectReason {
     public func title(for kind: ConnectionProfile.Kind) -> String {
-        if case .remoteClosed = self, kind == .windows { return "Windows relaci ukončily" }
+        if case .remoteClosed = self {
+            if kind == .windows { return "Windows relaci ukončily" }
+            if kind == .ssh { return "Terminál skončil" }
+        }
         return title
     }
 

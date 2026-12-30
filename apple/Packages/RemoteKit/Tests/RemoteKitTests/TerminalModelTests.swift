@@ -1,0 +1,199 @@
+import Foundation
+import RemoteDesktopCore
+import RemoteDesktopTransport
+import Testing
+@testable import RemoteKit
+
+/// Místní server z testing/ssh/test.sh. Bez něj se tyto testy přeskočí.
+enum LiveSSH {
+    static let environment = ProcessInfo.processInfo.environment
+    static let port = environment["SSH_TEST_PORT"].flatMap(UInt16.init)
+    static let password = environment["SSH_TEST_PASSWORD"] ?? ""
+}
+
+@MainActor
+@Suite(.serialized, .enabled(if: LiveSSH.port != nil))
+struct TerminalModelTests {
+    let secrets = InMemorySecretStore()
+    let hostKeys = InMemoryHostKeyStore()
+    let deviceKeys = InMemoryDeviceKeyStore()
+    let profile = ConnectionProfile(kind: .ssh, host: "127.0.0.1", port: LiveSSH.port, username: "tester")
+
+    final class Screen {
+        var text = ""
+        /// Kolik výstupu už test spotřeboval.
+        func take(through end: String) -> String? {
+            guard let range = text.range(of: end, options: .literal) else { return nil }
+            defer { text = String(text[range.upperBound...]) }
+            return String(text[..<range.upperBound])
+        }
+    }
+
+    private func wait(_ what: String, until condition: () -> Bool) async {
+        for _ in 0..<1200 {
+            if condition() { return }
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        Issue.record("nedočkal jsem se: \(what)")
+    }
+
+    private func model(_ change: (inout ConnectionProfile) -> Void = { _ in }) -> (TerminalModel, Screen) {
+        var profile = profile
+        change(&profile)
+        let model = TerminalModel(profile: profile, services: SessionServices(
+            secrets: secrets, hostKeys: hostKeys, deviceKeys: deviceKeys, reconnectDelays: [.milliseconds(20), .milliseconds(200)]
+        ))
+        let screen = Screen()
+        model.attach { screen.text += String(decoding: $0, as: UTF8.self) }
+        return (model, screen)
+    }
+
+    /// Schválí klíč serveru, zadá heslo a připraví čistý shell bez výzvy.
+    private func connected(_ change: (inout ConnectionProfile) -> Void = { _ in }, password: String = LiveSSH.password) async -> (TerminalModel, Screen) {
+        let (model, screen) = model(change)
+        model.connect()
+        await wait("připojení") {
+            switch model.pendingPrompt?.prompt {
+            case .hostKey: model.answerPrompt(.trustHostKey(remember: true))
+            case .credentials: model.answerPrompt(.credentials(username: "tester", password: password), remember: true)
+            default: break
+            }
+            return model.phase == .connected
+        }
+        await prepare(model, screen)
+        return (model, screen)
+    }
+
+    private func prepare(_ model: TerminalModel, _ screen: Screen) async {
+        type(model, "PS1= PS2=; bind 'set enable-bracketed-paste off'; stty -echo; echo re''ady\n")
+        await wait("shell") { screen.take(through: "ready\r\n") != nil }
+    }
+
+    private func type(_ model: TerminalModel, _ text: String) { model.send(Data(text.utf8)) }
+
+    private func run(_ command: String, _ model: TerminalModel, _ screen: Screen) async -> String {
+        type(model, command + "; echo e''nd\n")
+        var output: String?
+        await wait(command) {
+            output = screen.take(through: "end\r\n")
+            return output != nil
+        }
+        return output.map { String($0.dropLast("end\r\n".count)) } ?? ""
+    }
+
+    @Test func passwordLoginSizeAndCzechText() async {
+        let (model, screen) = await connected()
+        #expect(await run("stty size; echo $TERM", model, screen) == "24 80\r\nxterm-256color\r\n")
+        model.resize(columns: 120, rows: 40)
+        #expect(await run("stty size", model, screen) == "40 120\r\n")
+        #expect(await run("echo 'Příliš žluťoučký kůň'", model, screen) == "Příliš žluťoučký kůň\r\n")
+        #expect(secrets.credentials(for: profile.id, kind: .ssh)?.server == "127.0.0.1:\(LiveSSH.port!)")
+
+        type(model, "exit\n")
+        await wait("konec") { model.phase == .ended(.remoteClosed(detail: nil)) }
+        // Podruhé už bez otázek.
+        model.connect()
+        await wait("druhé připojení") { model.phase == .connected }
+        #expect(model.pendingPrompt == nil)
+        await model.close()
+        #expect(model.phase == .idle)
+    }
+
+    @Test func deviceKeyLogin() async {
+        let line = deviceKeys.key().authorizedKeysLine(comment: "test na iPadu; rm -rf /")
+        #expect(line.hasSuffix(" testnaiPadurm-rf"))
+        let (first, screen) = await connected()
+        _ = await run("mkdir -p ~/.ssh && echo '\(line)' > ~/.ssh/authorized_keys && chmod -R go= ~/.ssh", first, screen)
+        await first.close()
+
+        try? secrets.deleteAll(for: profile.id)
+        let (model, _) = model { $0.usesDeviceKey = true }
+        model.connect()
+        await wait("připojení klíčem") { model.phase == .connected || model.pendingPrompt != nil }
+        #expect(model.phase == .connected)
+        #expect(model.pendingPrompt == nil)
+        await model.close()
+    }
+
+    @Test func wrongPasswordAsksAgainAndIsNotSaved() async {
+        let (model, _) = model()
+        model.connect()
+        await wait("klíč serveru") { model.pendingPrompt != nil }
+        model.answerPrompt(.trustHostKey(remember: true))
+        await wait("heslo") { model.pendingPrompt != nil }
+        model.answerPrompt(.credentials(username: "tester", password: "špatné"), remember: true)
+        await wait("druhý dotaz") {
+            if case .credentials(let request) = model.pendingPrompt?.prompt { request.attempt == 2 } else { false }
+        }
+        #expect(secrets.credentials(for: profile.id, kind: .ssh) == nil)
+        await model.close()
+        #expect(model.phase == .idle)
+    }
+
+    @Test func aChangedServerKeyBlocksTheConnection() async {
+        await hostKeys.remember(KnownHostKey(algorithm: "ssh-ed25519", keyData: Data([1]), fingerprint: "SHA256:starý"), for: profile.endpoint)
+        let (model, _) = model()
+        model.connect()
+        await wait("varování") { model.pendingPrompt != nil }
+        guard case .hostKey(let challenge) = model.pendingPrompt?.prompt else { Issue.record("čekal jsem klíč"); return }
+        #expect(challenge.status == .changed(previousFingerprint: "SHA256:starý"))
+        model.answerPrompt(.trustHostKey(remember: true))
+        await wait("odmítnutí") { model.phase == .failed(.hostKeyRejected(host: "127.0.0.1")) }
+    }
+
+    @Test func aLostConnectionIsRestored() async {
+        let (model, screen) = await connected()
+        // Zabije proces, který spojení na serveru obsluhuje: terminál se nerozloučí.
+        type(model, "kill -9 $PPID\n")
+        await wait("výpadek") { screen.text.contains("přerušilo") }
+        await wait("obnovení") { model.phase == .connected }
+        #expect(model.pendingPrompt == nil)
+        await prepare(model, screen)
+        #expect(await run("echo zpět", model, screen) == "zpět\r\n")
+        await model.close()
+    }
+
+    @Test func longOutputAndFastTypingStayInOrder() async {
+        let (model, screen) = await connected()
+        let lines = await run("seq 1 40000", model, screen).split(separator: "\r\n")
+        #expect(lines.count == 40000 && lines.last == "40000")
+        type(model, "cat > /tmp/psano\n")
+        let text = String((0..<3000).map { "abcdefghij"["abcdefghij".index("abcdefghij".startIndex, offsetBy: $0 % 10)] })
+        for chunk in stride(from: 0, to: 3000, by: 60) { type(model, String(text.dropFirst(chunk).prefix(60)) + "\n") }
+        type(model, "\u{4}")
+        #expect(await run("tr -d '\\n' < /tmp/psano | md5sum; printf %s '\(text)' | md5sum", model, screen).split(separator: "\r\n").map { $0.prefix(32) }.reduce(into: Set()) { $0.insert($1) }.count == 1)
+        await model.close()
+    }
+
+    @Test func fullScreenProgramsFollowTheWindow() async {
+        let (model, screen) = await connected()
+        model.resize(columns: 100, rows: 30)
+        type(model, "vim -u NONE -c 'set laststatus=2 statusline=%{&columns}x%{&lines}'\n")
+        await wait("vim") { screen.text.contains("100x30") }
+        model.resize(columns: 60, rows: 20)
+        await wait("vim po změně") { screen.text.contains("60x20") }
+        type(model, ":q!\r")
+        await wait("konec vimu") { screen.text.contains("\u{1B}[?1049l") }
+        await model.close()
+    }
+}
+
+struct DeviceKeyTests {
+    @Test func survivesStorage() throws {
+        let key = DeviceKey()
+        let restored = try DeviceKey(rawRepresentation: key.rawRepresentation)
+        #expect(restored.authorizedKeysLine(comment: "iPad") == key.authorizedKeysLine(comment: "iPad"))
+        #expect(key.authorizedKeysLine(comment: "").hasPrefix("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI"))
+    }
+
+    @Test @MainActor func sshProfiles() {
+        let old = ConnectionProfile(kind: .ssh, host: "pi", username: "pi")
+        #expect(old.port == 22 && old.isComplete && old.identityServer == Endpoint(host: "pi", port: 22))
+        var new = old
+        new.port = 2222
+        #expect(new.invalidatedSecrets(comparedTo: old).contains(.ssh))
+        new = old
+        new.username = "root"
+        #expect(new.invalidatedSecrets(comparedTo: old).contains(.ssh))
+    }
+}

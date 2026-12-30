@@ -11,6 +11,8 @@ public struct ConnectionProfile: Codable, Sendable, Hashable, Identifiable {
         case macScreenSharing
         /// Vzdálená plocha Windows (RDP) s přihlášením NLA.
         case windows
+        /// Terminál přes SSH.
+        case ssh
         /// Ukázka bez sítě.
         case demo
     }
@@ -48,6 +50,8 @@ public struct ConnectionProfile: Codable, Sendable, Hashable, Identifiable {
     /// Plocha Windows v plném rozlišení displeje Retina. Ostřejší, ale přenáší čtyřikrát víc bodů.
     /// Starší soubory tuto volbu nemají.
     public var usesFullResolution: Bool?
+    /// Přihlašovat se k SSH klíčem tohoto zařízení. Heslo zůstává jako záloha.
+    public var usesDeviceKey: Bool?
 
     public init(
         id: UUID = UUID(),
@@ -87,6 +91,7 @@ public struct ConnectionProfile: Codable, Sendable, Hashable, Identifiable {
     public var isComplete: Bool {
         if kind == .demo { return true }
         guard !host.isEmpty, port != 0 else { return false }
+        if kind == .ssh { return !username.isEmpty }
         if kind == .macScreenSharing, let tunnel { return !tunnel.username.isEmpty && tunnel.port != 0 }
         return true
     }
@@ -108,17 +113,28 @@ public struct ConnectionProfile: Codable, Sendable, Hashable, Identifiable {
     public func server(for kind: SecretKind) -> String? {
         switch kind {
         case .screenSharing: endpoint.description.lowercased()
-        case .ssh: tunnelRoute?.server.description.lowercased()
+        case .ssh: (kind == .ssh ? endpoint : tunnelRoute?.server)?.description.lowercased()
+        }
+    }
+
+    /// Účet, kterému patří heslo daného druhu. Prázdný znamená, že se na něj zeptá až přihlášení.
+    func username(for kind: SecretKind) -> String {
+        kind == .ssh && self.kind != .ssh ? tunnel?.username ?? "" : username
+    }
+
+    /// SSH server, jehož klíč si pro tento profil pamatujeme, nebo počítač s certifikátem RDP.
+    public var identityServer: Endpoint? {
+        switch kind {
+        case .windows, .ssh: endpoint
+        case .macScreenSharing: tunnelRoute?.server
+        case .demo: nil
         }
     }
 
     /// Která uložená hesla po úpravě profilu přestala platit. Heslo se nesmí samo poslat jinému
     /// počítači nebo účtu, než pro který ho uživatel zadal.
     public func invalidatedSecrets(comparedTo old: ConnectionProfile) -> [SecretKind] {
-        var kinds: [SecretKind] = []
-        if endpoint != old.endpoint || username != old.username { kinds.append(.screenSharing) }
-        if tunnel?.username != old.tunnel?.username || tunnelRoute?.server != old.tunnelRoute?.server { kinds.append(.ssh) }
-        return kinds
+        SecretKind.allCases.filter { server(for: $0) != old.server(for: $0) || username(for: $0) != old.username(for: $0) }
     }
 
     /// Volby relace. K Macu se připojujeme výhradně přihlášením, při kterém se Mac prokáže (SRP,
@@ -142,5 +158,11 @@ public struct ConnectionProfile: Codable, Sendable, Hashable, Identifiable {
 }
 
 extension ConnectionProfile.Kind {
-    public var defaultPort: UInt16 { self == .windows ? 3389 : 5900 }
+    public var defaultPort: UInt16 {
+        switch self {
+        case .macScreenSharing, .demo: 5900
+        case .windows: 3389
+        case .ssh: 22
+        }
+    }
 }

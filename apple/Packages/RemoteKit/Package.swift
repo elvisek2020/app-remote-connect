@@ -18,6 +18,8 @@ let package = Package(
         .package(path: "\(vendor)/RemoteDesktopTransport"),
         .package(path: "\(vendor)/AppleScreenSharing"),
         .package(path: "../RdpBackend"),
+        .package(path: "\(vendor)/SwiftSSH2"),
+        .package(path: "../../../vendor/swiftterm"),
     ],
     targets: [
         .target(
@@ -30,6 +32,7 @@ let package = Package(
                 .product(name: "RemoteDesktopTransport", package: "RemoteDesktopTransport"),
                 .product(name: "AppleScreenSharing", package: "AppleScreenSharing"),
                 .product(name: "RdpBackend", package: "RdpBackend"),
+                .product(name: "SwiftSSH2", package: "SwiftSSH2"),
             ]
         ),
         // Plocha s obrazem a vstupem: AppKit na Macu, UIKit na iPhonu a iPadu.
@@ -40,6 +43,7 @@ let package = Package(
                 .product(name: "RemoteDesktopCore", package: "RemoteDesktopCore"),
                 .product(name: "RemoteDesktopInteraction", package: "RemoteDesktopInteraction"),
                 .product(name: "RemoteDesktopRender", package: "RemoteDesktopMedia"),
+                .product(name: "SwiftTerm", package: "swiftterm"),
             ],
             swiftSettings: [.defaultIsolation(MainActor.self)]
         ),
@@ -47,6 +51,7 @@ let package = Package(
             name: "RemoteSurfaceTests",
             dependencies: [
                 "RemoteKit", "RemoteSurface",
+                .product(name: "SwiftTerm", package: "swiftterm"),
                 .product(name: "RemoteDesktopSimulated", package: "RemoteDesktopCore"),
                 .product(name: "RemoteDesktopTransport", package: "RemoteDesktopTransport"),
             ]

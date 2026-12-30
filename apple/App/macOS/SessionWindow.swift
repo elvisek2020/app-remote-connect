@@ -7,20 +7,31 @@ struct SessionWindow: View {
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
     let id: UUID
+    @AppStorage(TerminalFont.key) private var fontSize = TerminalFont.standard
     /// Vždy ta relace, kterou drží aplikace, aby zavření okna ukončilo právě ji.
-    private var session: SessionModel? { app.sessions[id] }
+    private var session: (any RemoteConnection)? { app.sessions[id] }
+    private var desktop: SessionModel? { session as? SessionModel }
+    private var terminal: TerminalModel? { session as? TerminalModel }
 
     var body: some View {
         ZStack {
             Color.black
+            if let desktop { MacSurface(session: desktop).id(ObjectIdentifier(desktop)) }
+            if let terminal {
+                TerminalSurface(session: terminal, fontSize: fontSize) { app.pasteboard.setPlainText($0) }
+                    .id(ObjectIdentifier(terminal))
+                    .padding(6)
+            }
             if let session {
-                MacSurface(session: session).id(ObjectIdentifier(session))
                 SessionStatusView(session: session, connect: { app.session(for: id)?.connect() }, close: { dismiss() })
                     .environment(\.colorScheme, .dark)
             }
         }
-        .navigationTitle(session?.info?.remoteName ?? session?.profile.displayName ?? "Relace")
-        .toolbar { if let session, session.phase == .connected { controls(session) } }
+        .navigationTitle(terminal?.title ?? desktop?.info?.remoteName ?? session?.profile.displayName ?? "Relace")
+        .toolbar {
+            if let desktop, desktop.phase == .connected { controls(desktop) }
+            if terminal != nil { ToolbarItemGroup { FontSizeButtons() } }
+        }
         .sheet(item: .constant(session?.pendingPrompt)) { pending in
             if let session { PromptSheet(session: session, prompt: pending.prompt) }
         }

@@ -19,6 +19,7 @@ struct LibraryView: View {
                         Menu("Přidat", systemImage: "plus") {
                             Button("Mac", systemImage: "macbook") { edited = ConnectionProfile() }
                             Button("Počítač s Windows", systemImage: "pc") { edited = ConnectionProfile(kind: .windows) }
+                            Button("SSH server", systemImage: "terminal") { edited = ConnectionProfile(kind: .ssh) }
                         }
                     }
                 }
@@ -40,8 +41,12 @@ struct LibraryView: View {
             Text(app.errorMessage ?? "")
         }
         #if os(iOS)
-        .fullScreenCover(item: $app.presented) { session in
-            SessionScreen(session: session) { app.closeSession(session.id) }
+        .fullScreenCover(item: $app.presented) { presented in
+            switch app.sessions[presented.id] {
+            case let session as SessionModel: SessionScreen(session: session) { app.closeSession(presented.id) }
+            case let session as TerminalModel: TerminalScreen(session: session) { app.closeSession(presented.id) }
+            default: Color.black
+            }
         }
         #endif
         .task {
@@ -55,10 +60,11 @@ struct LibraryView: View {
             ContentUnavailableView {
                 Label("Zatím žádné připojení", systemImage: "display")
             } description: {
-                Text("Přidej Mac se Sdílením obrazovky nebo počítač s Windows a Vzdálenou plochou.")
+                Text("Přidej Mac se Sdílením obrazovky, počítač s Windows a Vzdálenou plochou nebo SSH server.")
             } actions: {
                 Button("Přidat Mac") { edited = ConnectionProfile() }.buttonStyle(.borderedProminent)
                 Button("Přidat Windows") { edited = ConnectionProfile(kind: .windows) }.buttonStyle(.borderedProminent)
+                Button("Přidat SSH server") { edited = ConnectionProfile(kind: .ssh) }.buttonStyle(.borderedProminent)
                 Button("Vyzkoušet ukázku") { open(AppModel.demo) }
             }
         } else {
@@ -89,7 +95,7 @@ struct LibraryView: View {
         session.connect()
         openWindow(id: "session", value: session.id)
         #else
-        app.presented = session
+        app.presented = AppModel.Presented(id: session.id)
         #endif
     }
 }
@@ -100,7 +106,7 @@ private struct ProfileRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            Image(systemName: profile.kind == .windows ? "pc" : "macbook").font(.title2).foregroundStyle(.tint).frame(width: 36)
+            Image(systemName: icon).font(.title2).foregroundStyle(.tint).frame(width: 36)
             VStack(alignment: .leading, spacing: 2) {
                 Text(profile.displayName).font(.headline)
                 Text(detail).font(.subheadline).foregroundStyle(.secondary)
@@ -110,6 +116,14 @@ private struct ProfileRow: View {
         }
         .padding(.vertical, 6)
         .contentShape(.rect)
+    }
+
+    private var icon: String {
+        switch profile.kind {
+        case .windows: "pc"
+        case .ssh: "terminal"
+        case .macScreenSharing, .demo: "macbook"
+        }
     }
 
     private var detail: String {

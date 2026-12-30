@@ -7,11 +7,16 @@ struct ProfileEditor: View {
     @State var profile: ConnectionProfile
     let isNew: Bool
     @State private var asksToForgetKey = false
+    @State private var publicKey: String?
 
     var body: some View {
         NavigationStack {
             Form {
-                if profile.kind == .windows { windows } else { mac }
+                switch profile.kind {
+                case .windows: windows
+                case .ssh: ssh
+                case .macScreenSharing, .demo: mac
+                }
                 if !isNew {
                     Section { Button("Zapomenout uložená hesla") { app.forgetPasswords(profile) } }
                 }
@@ -36,7 +41,11 @@ struct ProfileEditor: View {
 
     private var title: String {
         guard isNew else { return "Upravit připojení" }
-        return profile.kind == .windows ? "Nové Windows" : "Nový Mac"
+        return switch profile.kind {
+        case .windows: "Nové Windows"
+        case .ssh: "Nový SSH server"
+        case .macScreenSharing, .demo: "Nový Mac"
+        }
     }
 
     @ViewBuilder private var mac: some View {
@@ -85,6 +94,30 @@ struct ProfileEditor: View {
         }
         if !isNew {
             Section { forgetKey("Zapomenout certifikát počítače", "Při dalším připojení ověříš otisk certifikátu znovu.") }
+        }
+    }
+
+    @ViewBuilder private var ssh: some View {
+        Section {
+            LabeledField("Adresa", text: $profile.host, prompt: "server.local nebo 192.168.1.30").plainInput()
+            LabeledContent("Port") { PortField(port: $profile.port) }
+            LabeledField("Název", text: $profile.name, prompt: "Volitelný")
+            LabeledField("Uživatel", text: $profile.username, prompt: "Jméno účtu").plainInput()
+        }
+        Section {
+            Toggle("Přihlašovat klíčem zařízení", isOn: .init(get: { profile.usesDeviceKey == true }, set: { profile.usesDeviceKey = $0 }))
+            if profile.usesDeviceKey == true, let publicKey {
+                Text(publicKey).font(.footnote.monospaced()).textSelection(.enabled).foregroundStyle(.secondary)
+                Button("Zkopírovat veřejný klíč", systemImage: "doc.on.doc") { app.pasteboard.setPlainText(publicKey) }
+            }
+        } footer: {
+            Text("Klíč vznikl v tomto zařízení a jeho tajná část ho neopustí. Veřejný klíč přidej na serveru jako řádek do souboru ~/.ssh/authorized_keys. Dokud tam nebude, zeptá se aplikace na heslo.")
+        }
+        .onChange(of: profile.usesDeviceKey, initial: true) {
+            if profile.usesDeviceKey == true, publicKey == nil { publicKey = app.publicKeyLine() }
+        }
+        if !isNew {
+            Section { forgetKey("Zapomenout klíč SSH serveru", "Při dalším připojení ověříš otisk klíče znovu.") }
         }
     }
 

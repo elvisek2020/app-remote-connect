@@ -3,7 +3,7 @@
 
 public import Foundation
 public import RemoteDesktopCore
-import SwiftSSH2
+public import SwiftSSH2
 import Synchronization
 
 /// A host key the user has already accepted.
@@ -348,6 +348,19 @@ public final class SSHConnection: Sendable {
             throw TransportError.timedOut
         } catch SSHError.channelRefused(let detail) {
             throw TransportError.unreachable(detail: String(localized: "the SSH server could not connect to \(host):\(port) (\(detail))", bundle: #bundle))
+        } catch SSHError.transportClosed, SSHError.disconnected {
+            throw TransportError.closed
+        } catch {
+            throw TransportError.tunnel(detail: explanation(of: error))
+        }
+    }
+
+    /// RemoteApps: starts an interactive login shell on this connection.
+    public func openShell(term: String = "xterm-256color", columns: Int, rows: Int) async throws -> SSHShell {
+        do {
+            return try await session.openShell(term: term, columns: columns, rows: rows)
+        } catch SSHError.timedOut {
+            throw TransportError.timedOut
         } catch SSHError.transportClosed, SSHError.disconnected {
             throw TransportError.closed
         } catch {

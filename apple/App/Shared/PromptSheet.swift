@@ -4,7 +4,7 @@ import SwiftUI
 
 /// Otázky, které padnou při připojování: heslo, klíč SSH serveru, volba relace.
 struct PromptSheet: View {
-    let session: SessionModel
+    let session: any RemoteConnection
     let prompt: SessionPrompt
 
     var body: some View {
@@ -49,7 +49,7 @@ private struct PhoneDetents: ViewModifier {
 #endif
 
 private struct CredentialsForm: View {
-    let session: SessionModel
+    let session: any RemoteConnection
     let request: CredentialRequest
     @State private var username = ""
     @State private var password = ""
@@ -79,7 +79,7 @@ private struct CredentialsForm: View {
             ToolbarItem(placement: .confirmationAction) { Button("Připojit", action: submit).disabled(!canSubmit) }
         }
         .onAppear {
-            username = request.context.isSSH ? session.profile.tunnel?.username ?? "" : session.profile.username
+            username = request.context.isSSH ? request.suggestedUsername ?? "" : session.profile.username
             isPasswordFocused = !username.isEmpty
         }
         .onChange(of: request.attempt) { password = "" }
@@ -95,7 +95,7 @@ private struct CredentialsForm: View {
 }
 
 private struct HostKeyForm: View {
-    let session: SessionModel
+    let session: any RemoteConnection
     let challenge: HostKeyChallenge
 
     var body: some View {
@@ -144,7 +144,7 @@ private struct HostKeyForm: View {
 }
 
 private struct QuestionsForm: View {
-    let session: SessionModel
+    let session: any RemoteConnection
     let request: KeyboardInteractiveRequest
     @State private var answers: [Int: String] = [:]
 
@@ -169,7 +169,7 @@ private struct QuestionsForm: View {
 }
 
 private struct SessionChoiceForm: View {
-    let session: SessionModel
+    let session: any RemoteConnection
     let request: SessionSelectRequest
 
     var body: some View {

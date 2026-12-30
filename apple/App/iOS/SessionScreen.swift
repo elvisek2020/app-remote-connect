@@ -78,7 +78,7 @@ struct SessionScreen: View {
 }
 
 /// Ikona s dotykovou plochou aspoň 44 bodů; text zůstává pro VoiceOver.
-private struct ControlLabel: LabelStyle {
+struct ControlLabel: LabelStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.icon.frame(width: 44, height: 40).contentShape(.rect)
             .accessibilityElement(children: .ignore)

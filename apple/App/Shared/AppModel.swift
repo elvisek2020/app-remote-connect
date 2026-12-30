@@ -1,19 +1,23 @@
 import Foundation
 import Observation
 import RemoteKit
+import SwiftUI
 
 /// Profily, otevřené relace a úložiště společné pro celou aplikaci.
 @Observable
 final class AppModel {
     let profiles: ProfileStore
-    private(set) var sessions: [UUID: SessionModel] = [:]
+    private(set) var sessions: [UUID: any RemoteConnection] = [:]
     /// Relace přes celou obrazovku (iPhone a iPad).
-    var presented: SessionModel?
+    var presented: Presented?
     var errorMessage: String?
+
+    struct Presented: Identifiable { let id: UUID }
 
     @ObservationIgnored let secrets: any SecretStore
     @ObservationIgnored private let hostKeys: HostKeyFileStore
-    @ObservationIgnored private let pasteboard = SystemPasteboard()
+    @ObservationIgnored private let deviceKeys = KeychainDeviceKeyStore()
+    @ObservationIgnored let pasteboard = SystemPasteboard()
 
     static let demo = ConnectionProfile(
         id: UUID(uuidString: "00000000-0000-0000-0000-00000000DE00")!, kind: .demo, name: "Ukázkový Mac", host: "demo"
@@ -28,13 +32,14 @@ final class AppModel {
     private func profile(_ id: UUID) -> ConnectionProfile? { id == Self.demo.id ? Self.demo : profiles[id] }
 
     /// Relace pro profil: běžící, nebo nová.
-    func session(for id: UUID) -> SessionModel? {
+    func session(for id: UUID) -> (any RemoteConnection)? {
         if let session = sessions[id], session.isBusy || session.profile == profile(id) { return session }
         guard let profile = profile(id) else { return nil }
         if let old = sessions[id] { Task { await old.close() } }
-        let session = SessionModel(
-            profile: profile, services: SessionServices(secrets: secrets, hostKeys: hostKeys), pasteboard: pasteboard
-        )
+        let services = SessionServices(secrets: secrets, hostKeys: hostKeys, deviceKeys: deviceKeys)
+        let session: any RemoteConnection = profile.kind == .ssh
+            ? TerminalModel(profile: profile, services: services)
+            : SessionModel(profile: profile, services: services, pasteboard: pasteboard)
         sessions[id] = session
         return session
     }
@@ -71,8 +76,26 @@ final class AppModel {
         attempt { try secrets.deleteAll(for: profile.id) }
     }
 
+    /// Řádek s veřejným klíčem tohoto zařízení pro server.
+    func publicKeyLine() -> String? {
+        do {
+            return try deviceKeys.key().authorizedKeysLine(comment: "RemoteApps-\(Self.deviceName)")
+        } catch {
+            errorMessage = error.localizedDescription
+            return nil
+        }
+    }
+
+    private static var deviceName: String {
+        #if os(macOS)
+        Host.current().localizedName ?? "Mac"
+        #else
+        UIDevice.current.name
+        #endif
+    }
+
     func forgetHostKey(_ profile: ConnectionProfile) {
-        guard let server = profile.kind == .windows ? profile.endpoint : profile.tunnelRoute?.server else { return }
+        guard let server = profile.identityServer else { return }
         Task {
             do { try await hostKeys.forget(server) } catch { errorMessage = error.localizedDescription }
         }

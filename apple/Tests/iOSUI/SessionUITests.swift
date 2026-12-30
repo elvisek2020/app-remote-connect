@@ -116,3 +116,60 @@ final class WindowsUITests: XCTestCase {
         add(attachment)
     }
 }
+
+/// Skutečný terminál proti serveru z testing/ssh/test.sh serve. Bez něj se přeskočí.
+@MainActor
+final class TerminalUITests: XCTestCase {
+    func testTerminal() throws {
+        guard let password = ProcessInfo.processInfo.environment["SSH_TEST_PASSWORD"] else { throw XCTSkip("server neběží") }
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launch()
+        app.buttons["Přidat SSH server"].firstMatch.tap()
+        for (field, text) in [("Adresa", "127.0.0.1"), ("Uživatel", "tester")] {
+            app.textFields[field].tap()
+            app.textFields[field].typeText(text)
+        }
+        let port = app.textFields["Port"]
+        port.doubleTap()
+        port.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 5) + "12222")
+        snapshot("1-ssh")
+        app.buttons["Uložit"].tap()
+
+        app.staticTexts["127.0.0.1"].firstMatch.tap()
+        let trust = app.buttons["Otisk souhlasí, pokračovat"]
+        XCTAssertTrue(trust.waitForExistence(timeout: 20))
+        trust.tap()
+        let secret = app.secureTextFields["Heslo"]
+        XCTAssertTrue(secret.waitForExistence(timeout: 20))
+        secret.tap()
+        secret.typeText(password)
+        app.buttons["Připojit"].tap()
+        let notice = app.alerts.buttons["OK"]
+        if notice.waitForExistence(timeout: 5) { notice.tap() }
+        sleep(2)
+        let hint = app.buttons["Continue"]
+        if hint.exists { hint.tap() }
+        app.typeText("clear; echo 'Příliš žluťoučký kůň'; stty size; ls -la --color /etc | tail -5\n")
+        sleep(2)
+        snapshot("2-terminal")
+        app.typeText("htop\n")
+        sleep(3)
+        snapshot("3-htop")
+        app.typeText("q")
+        app.buttons["Zvětšit písmo"].tap()
+        app.buttons["Zvětšit písmo"].tap()
+        app.typeText("clear; stty size; vim -u DEFAULTS +'set number' /etc/passwd\n")
+        sleep(3)
+        snapshot("4-vim")
+        app.buttons["Odpojit"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["127.0.0.1"].firstMatch.waitForExistence(timeout: 10))
+    }
+
+    private func snapshot(_ name: String) {
+        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+}

@@ -9,7 +9,7 @@ import RemoteDesktopTransport
 /// Jedno připojení od otázky na heslo po odpojení: stav pro obrazovku, vstup a obnovování spojení.
 @MainActor
 @Observable
-public final class SessionModel: Identifiable {
+public final class SessionModel: RemoteConnection, Identifiable {
     public enum Phase: Equatable, Sendable {
         case idle
         case connecting(ConnectionPhase?)
@@ -26,19 +26,14 @@ public final class SessionModel: Identifiable {
         case direct
     }
 
-    public struct PendingPrompt: Identifiable, Sendable {
-        public let id: Int
-        public let prompt: SessionPrompt
-    }
-
     public nonisolated let id: UUID
     public let profile: ConnectionProfile
+    public let login: LoginBroker
 
     public private(set) var phase: Phase = .idle
     public private(set) var info: SessionInfo?
     public private(set) var layout: DesktopLayout = .empty
     public private(set) var selectedDisplay: DisplayID?
-    public private(set) var pendingPrompt: PendingPrompt?
     public private(set) var zoomMode: ViewportModel.ZoomMode = .fit
     public private(set) var latch = ModifierLatch()
     public private(set) var isRemoteScreenLocked = false
@@ -70,14 +65,6 @@ public final class SessionModel: Identifiable {
     /// Každé připojení i zavření ho zvýší; výsledky starších pokusů se zahodí.
     @ObservationIgnored private var generation = 0
 
-    @ObservationIgnored private var promptCounter = 0
-    @ObservationIgnored private var promptContinuation: CheckedContinuation<PromptResponse, Never>?
-    /// Přihlášení, které uživatel zadal v tomto pokusu a zatím neví, jestli platí.
-    @ObservationIgnored private var entered: [SecretKind: (credentials: Credentials, remember: Bool)] = [:]
-    /// Přihlášení, které už jednou prošlo; jen v paměti, pro obnovení spojení.
-    @ObservationIgnored private var verified: [SecretKind: Credentials] = [:]
-    @ObservationIgnored private var automaticFailure: ConnectionFailure?
-
     @ObservationIgnored private var context = InteractionContext()
     @ObservationIgnored private var keyboard = KeyboardState()
     @ObservationIgnored private var pointer = PointerInterpreter()
@@ -97,16 +84,10 @@ public final class SessionModel: Identifiable {
         id = profile.id
         self.profile = profile
         self.services = services
+        login = LoginBroker(profile: profile, secrets: services.secrets)
         self.pasteboard = pasteboard
         // Windows přepínají aplikace přímo přes Alt+Tab.
         keyboard.optionTabIsCommandTab = profile.kind != .windows
-    }
-
-    public var isBusy: Bool {
-        switch phase {
-        case .connecting, .connected, .reconnecting: true
-        case .idle, .failed, .ended: false
-        }
     }
 
     public var selectedDisplayInfo: RemoteDisplay? { selectedDisplay.flatMap { layout[$0] } }
@@ -117,7 +98,6 @@ public final class SessionModel: Identifiable {
         guard !isBusy else { return }
         generation += 1
         let generation = generation
-        entered = [:]
         notice = nil
         phase = .connecting(nil)
         attempt = Task { [weak self] in
@@ -127,7 +107,6 @@ public final class SessionModel: Identifiable {
                 self.adopt(opened)
             } catch {
                 guard self.generation == generation else { return }
-                self.entered = [:]
                 self.phase = error == .cancelled ? .idle : .failed(error)
             }
         }
@@ -138,9 +117,7 @@ public final class SessionModel: Identifiable {
         generation += 1
         attempt?.cancel()
         attempt = nil
-        answerPrompt(.cancel)
-        entered = [:]
-        verified = [:]
+        login.reset()
         let (session, ssh) = detachSession()
         phase = .idle
         await session?.disconnect()
@@ -153,9 +130,7 @@ public final class SessionModel: Identifiable {
     }
 
     private func open(automatic: Bool, generation: Int) async throws(ConnectionFailure) -> Opened {
-        let prompts = PromptRelay { [weak self] prompt in
-            await self?.resolve(prompt, automatic: automatic, generation: generation) ?? .cancel
-        }
+        let prompts = login.handler(automatic: automatic) { [weak self] in self?.generation == generation }
         var tunnel: SSHConnection?
         let transport: any TransportProvider
         if profile.kind == .demo {
@@ -216,7 +191,7 @@ public final class SessionModel: Identifiable {
         ssh = opened.ssh
         attempt = nil
         info = session.info
-        rememberCredentials()
+        if let failure = login.commit() { notice = failure }
         // Odběr začne dřív, než se čte současný stav, aby mezi tím nic neuteklo.
         let events = session.events()
         let cursors = session.cursor()
@@ -279,14 +254,13 @@ public final class SessionModel: Identifiable {
                 self.phase = .reconnecting(attempt: index + 1)
                 do { try await Task.sleep(for: delay) } catch { return }
                 guard self.generation == generation else { return }
-                self.automaticFailure = nil
                 do throws(ConnectionFailure) {
                     let opened = try await self.open(automatic: true, generation: generation)
                     self.adopt(opened)
                     return
                 } catch {
                     guard self.generation == generation else { return }
-                    last = self.automaticFailure ?? error
+                    last = self.login.automaticFailure ?? error
                     if !Self.isWorthRetrying(last) { break }
                 }
             }
@@ -322,100 +296,6 @@ public final class SessionModel: Identifiable {
             info = nil
         }
         return (session, ssh)
-    }
-
-    // MARK: - Otázky
-
-    private func resolve(_ prompt: SessionPrompt, automatic: Bool, generation: Int) async -> PromptResponse {
-        guard self.generation == generation else { return .cancel }
-        if case .credentials(let request) = prompt {
-            let kind: SecretKind = request.context.isSSH ? .ssh : .screenSharing
-            if request.attempt == 1, let known = knownCredentials(kind) {
-                return .credentials(username: known.username, password: known.password)
-            }
-            if request.attempt > 1 { entered[kind] = nil }
-            if automatic { automaticFailure = .authenticationFailed(detail: request.previousFailure) }
-        }
-        if automatic {
-            if case .hostKey(let challenge) = prompt { automaticFailure = .hostKeyRejected(host: challenge.host) }
-            return .cancel
-        }
-        return await ask(prompt)
-    }
-
-    private func ask(_ prompt: SessionPrompt) async -> PromptResponse {
-        answerPrompt(.cancel)
-        promptCounter += 1
-        let id = promptCounter
-        return await withTaskCancellationHandler {
-            await withCheckedContinuation { continuation in
-                promptContinuation = continuation
-                pendingPrompt = PendingPrompt(id: id, prompt: prompt)
-            }
-        } onCancel: {
-            Task { @MainActor [weak self] in
-                if self?.pendingPrompt?.id == id { self?.answerPrompt(.cancel) }
-            }
-        }
-    }
-
-    /// Odpověď uživatele. `remember` uloží heslo, ale až když ho druhá strana přijme.
-    public func answerPrompt(_ response: PromptResponse, remember: Bool = false) {
-        guard let continuation = promptContinuation, let pending = pendingPrompt else { return }
-        promptContinuation = nil
-        pendingPrompt = nil
-        var response = response
-        switch (pending.prompt, response) {
-        case (.credentials(let request), .credentials(let username, let password)):
-            entered[request.context.isSSH ? .ssh : .screenSharing] = (Credentials(username: username, password: password), remember)
-        case (.hostKey(let challenge), .trustHostKey):
-            // Změněný klíč se nedá odkliknout; nejdřív je potřeba vědomě zapomenout ten starý.
-            if case .changed = challenge.status { response = .cancel }
-        default: break
-        }
-        continuation.resume(returning: response)
-    }
-
-    private func username(for kind: SecretKind) -> String {
-        kind == .ssh ? profile.tunnel?.username ?? "" : profile.username
-    }
-
-    private func knownCredentials(_ kind: SecretKind) -> Credentials? {
-        if let known = verified[kind] { return known }
-        guard profile.kind != .demo, let saved = try? services.secrets.credentials(for: profile.id, kind: kind) else { return nil }
-        // Heslo platí jen pro server a účet, u kterých prošlo.
-        guard let server = saved.server, server == profile.server(for: kind) else { return nil }
-        let expected = username(for: kind)
-        return expected.isEmpty || expected == saved.username ? saved : nil
-    }
-
-    /// Zapomene hesla i v běžící relaci. Další připojení se na ně zeptá.
-    public func forgetCredentials() {
-        verified = [:]
-        for kind in entered.keys { entered[kind]?.remember = false }
-    }
-
-    private func rememberCredentials() {
-        for kind in SecretKind.allCases {
-            if let entry = entered[kind] {
-                var credentials = entry.credentials
-                credentials.server = profile.server(for: kind)
-                verified[kind] = credentials
-                if entry.remember {
-                    do {
-                        try services.secrets.save(credentials, for: profile.id, kind: kind)
-                    } catch {
-                        notice = "Heslo se nepodařilo uložit. \(error.localizedDescription)"
-                    }
-                } else {
-                    // Případné staré heslo právě neprošlo; příště by jen přidalo neúspěšný pokus.
-                    try? services.secrets.delete(for: profile.id, kind: kind)
-                }
-            } else if verified[kind] == nil, let known = knownCredentials(kind) {
-                verified[kind] = known
-            }
-        }
-        entered = [:]
     }
 
     // MARK: - Displeje a zobrazení
@@ -773,7 +653,7 @@ public final class SessionModel: Identifiable {
         renderer.resumeDrawing()
         enqueue { await $0.resume() }
         // Pokusy o obnovení mohly vypršet, zatímco aplikace na pozadí neměla síť.
-        if case .failed(let failure) = phase, Self.isWorthRetrying(failure), !verified.isEmpty {
+        if case .failed(let failure) = phase, Self.isWorthRetrying(failure), login.hasVerified {
             reconnect(after: .connectionLost(detail: ""))
         }
     }
@@ -789,10 +669,4 @@ public final class SessionModel: Identifiable {
         lifecycle = task
         return task
     }
-}
-
-private struct PromptRelay: PromptHandler {
-    let answer: @MainActor @Sendable (SessionPrompt) async -> PromptResponse
-
-    func resolve(_ prompt: SessionPrompt) async -> PromptResponse { await answer(prompt) }
 }
