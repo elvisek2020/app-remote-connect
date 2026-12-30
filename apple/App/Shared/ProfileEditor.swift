@@ -6,6 +6,7 @@ struct ProfileEditor: View {
     @Environment(\.dismiss) private var dismiss
     @State var profile: ConnectionProfile
     let isNew: Bool
+    @State private var asksToForgetKey = false
 
     var body: some View {
         NavigationStack {
@@ -34,7 +35,12 @@ struct ProfileEditor: View {
                         LabeledField("Uživatel SSH", text: tunnel.username, prompt: "Jméno účtu").plainInput()
                         LabeledContent("Port SSH") { TextField("22", value: tunnel.port, format: .number.grouping(.never)).labelsHidden().multilineTextAlignment(.trailing) }
                         if !isNew {
-                            Button("Zapomenout klíč SSH serveru") { app.forgetHostKey(profile) }
+                            Button("Zapomenout klíč SSH serveru") { asksToForgetKey = true }
+                                .confirmationDialog("Zapomenout klíč SSH serveru?", isPresented: $asksToForgetKey) {
+                                    Button("Zapomenout", role: .destructive) { app.forgetHostKey(profile) }
+                                } message: {
+                                    Text("Při dalším připojení ověříš otisk znovu. Pokud je soubor s klíči poškozený, zapomenou se klíče všech serverů.")
+                                }
                         }
                     }
                 }

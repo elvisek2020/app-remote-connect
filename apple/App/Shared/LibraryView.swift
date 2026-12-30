@@ -82,6 +82,7 @@ struct LibraryView: View {
     private func open(_ profile: ConnectionProfile) {
         guard let session = app.session(for: profile.id) else { return }
         #if os(macOS)
+        session.connect()
         openWindow(id: "session", value: session.id)
         #else
         app.presented = session

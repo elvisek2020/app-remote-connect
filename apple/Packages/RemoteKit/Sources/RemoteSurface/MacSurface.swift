@@ -130,6 +130,7 @@ public final class MacSurfaceView: NSView {
     private func press(_ button: PointerButtons, _ event: NSEvent) {
         window?.makeFirstResponder(self)
         buttons.insert(button)
+        session.pressMissingModifiers(Self.modifiers(event.modifierFlags))
         session.setPointerButtons(buttons, at: location(event))
     }
 
@@ -191,6 +192,7 @@ public final class MacSurfaceView: NSView {
             guard let isDown = Self.isDown(key, event.modifierFlags) else { return true }
             if isDown { session.keyDown(key) } else { session.keyUp(key) }
         case .keyDown:
+            session.pressMissingModifiers(Self.modifiers(event.modifierFlags))
             session.keyDown(
                 key, characters: KeyText.printable(event.characters),
                 charactersIgnoringModifiers: KeyText.printable(event.charactersIgnoringModifiers), isRepeat: event.isARepeat

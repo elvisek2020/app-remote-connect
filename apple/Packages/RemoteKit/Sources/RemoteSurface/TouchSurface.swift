@@ -40,6 +40,7 @@ public final class TouchSurfaceView: UIView, UIPointerInteractionDelegate, UIGes
     private var displayLink: CADisplayLink?
     private var touchIDs: [ObjectIdentifier: Int] = [:]
     private var pointerTouch: UITouch?
+    private lazy var pointerInteraction = UIPointerInteraction(delegate: self)
     private var isLive = false
     private var showsKeyboard = false
     private let haptics = UIImpactFeedbackGenerator(style: .light)
@@ -58,7 +59,7 @@ public final class TouchSurfaceView: UIView, UIPointerInteractionDelegate, UIGes
 
         textInput.owner = self
         addSubview(textInput)
-        addInteraction(UIPointerInteraction(delegate: self))
+        addInteraction(pointerInteraction)
         addGestureRecognizer(UIHoverGestureRecognizer(target: self, action: #selector(hover)))
         let scroll = UIPanGestureRecognizer(target: self, action: #selector(scroll))
         scroll.allowedScrollTypesMask = .all
@@ -131,6 +132,7 @@ public final class TouchSurfaceView: UIView, UIPointerInteractionDelegate, UIGes
         self.isLive = isLive
         self.showsKeyboard = showsKeyboard
         guard changed else { return }
+        pointerInteraction.invalidate()
         if isLive { session.setActive(true) }
         // Až po dokončení aktualizace SwiftUI, jinak by změna fokusu měnila stav uprostřed ní.
         Task { [weak self] in
@@ -280,6 +282,7 @@ public final class TouchSurfaceView: UIView, UIPointerInteractionDelegate, UIGes
             if code.modifier == nil { session.synchronizeModifiers(Self.modifiers(key.modifierFlags), capsLock: key.modifierFlags.contains(.alphaShift)) }
             guard code != .capsLock else { continue }
             if isDown {
+                if code.modifier == nil { session.pressMissingModifiers(Self.modifiers(key.modifierFlags)) }
                 session.keyDown(code, characters: KeyText.printable(key.characters), charactersIgnoringModifiers: KeyText.printable(key.charactersIgnoringModifiers))
             } else {
                 session.keyUp(code)

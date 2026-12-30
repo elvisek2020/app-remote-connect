@@ -11,10 +11,13 @@ public enum SecretKind: String, Sendable, CaseIterable {
 public struct Credentials: Codable, Sendable, Equatable {
     public var username: String
     public var password: String
+    /// Server, který heslo přijal. Jinému se nikdy samo nepošle, ani když se profil mezitím změnil.
+    public var server: String?
 
-    public init(username: String, password: String) {
+    public init(username: String, password: String, server: String? = nil) {
         self.username = username
         self.password = password
+        self.server = server
     }
 }
 

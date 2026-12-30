@@ -180,6 +180,22 @@ import Testing
         #expect(try PasteboardArchive.decode(Data()).isEmpty)
     }
 
+    @Test func emptyConfidentialMarkerIsKept() throws {
+        var writer = WireWriter()
+        writer.u32(2)
+        for (name, text) in [("org.nspasteboard.ConcealedType", ""), ("public.utf8-plain-text", "secret")] {
+            writer.u32(UInt32(name.utf8.count))
+            writer.bytes(name.utf8)
+            writer.u32(0)
+            writer.u32(0)
+            writer.u32(UInt32(text.utf8.count))
+            writer.bytes(text.utf8)
+        }
+        let items = try PasteboardArchive.decode(writer.data)
+        #expect(items.first?.representations["org.nspasteboard.ConcealedType"] == Data())
+        #expect(items.first?.text == "secret")
+    }
+
     @Test func multipleItemsAndFlavorsWithTagsAndPromises() throws {
         var writer = WireWriter()
         func counted(_ text: String) {

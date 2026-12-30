@@ -267,7 +267,8 @@ public final class TCPByteStream: ByteStream {
                 .unreachable(detail: String(describing: code))
             case .ETIMEDOUT:
                 .timedOut
-            case .ECONNRESET, .EPIPE, .ENOTCONN, .ECANCELED:
+            // RemoteApps: a reset is a lost network, worth reconnecting after, not an orderly close.
+            case .ECANCELED:
                 .closed
             default:
                 .other(detail: String(describing: code))

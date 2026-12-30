@@ -181,6 +181,13 @@ public final class SessionModel: Identifiable {
             await tunnel?.close()
             throw error
         }
+        // Knihovna uvnitř SSH tunelu šifrování nevyžaduje, jenže tunel může končit až na jiném
+        // počítači a zbytek cesty by byl čitelný. Do téhle chvíle odešlo jen přihlášení.
+        if profile.kind == .macScreenSharing, !session.info.isEncrypted {
+            await session.disconnect()
+            await tunnel?.close()
+            throw .notEncrypted(detail: "")
+        }
         guard self.generation == generation, !Task.isCancelled else {
             await session.disconnect()
             await tunnel?.close()
@@ -364,21 +371,33 @@ public final class SessionModel: Identifiable {
     private func knownCredentials(_ kind: SecretKind) -> Credentials? {
         if let known = verified[kind] { return known }
         guard profile.kind != .demo, let saved = try? services.secrets.credentials(for: profile.id, kind: kind) else { return nil }
-        // Heslo jiného účtu, než jaký je teď v profilu, by jen vyvolalo neúspěšné přihlášení.
+        // Heslo platí jen pro server a účet, u kterých prošlo.
+        guard let server = saved.server, server == profile.server(for: kind) else { return nil }
         let expected = username(for: kind)
         return expected.isEmpty || expected == saved.username ? saved : nil
     }
 
+    /// Zapomene hesla i v běžící relaci. Další připojení se na ně zeptá.
+    public func forgetCredentials() {
+        verified = [:]
+        for kind in entered.keys { entered[kind]?.remember = false }
+    }
+
     private func rememberCredentials() {
         for kind in SecretKind.allCases {
-            if let (credentials, remember) = entered[kind] {
+            if let entry = entered[kind] {
+                var credentials = entry.credentials
+                credentials.server = profile.server(for: kind)
                 verified[kind] = credentials
-                if remember {
-                    do {
+                do {
+                    if entry.remember {
                         try services.secrets.save(credentials, for: profile.id, kind: kind)
-                    } catch {
-                        notice = "Heslo se nepodařilo uložit. \(error.localizedDescription)"
+                    } else {
+                        // Případné staré heslo právě neprošlo; příště by jen přidalo neúspěšný pokus.
+                        try services.secrets.delete(for: profile.id, kind: kind)
                     }
+                } catch {
+                    notice = "Heslo se nepodařilo uložit. \(error.localizedDescription)"
                 }
             } else if verified[kind] == nil, let known = knownCredentials(kind) {
                 verified[kind] = known
@@ -578,8 +597,25 @@ public final class SessionModel: Identifiable {
         sendKeys(keyboard.synchronize(flags: flags))
     }
 
+    /// Doplní modifikátory, které uživatel drží, ale jejich stisk šel jinam: třeba do jiného okna,
+    /// ze kterého se sem přepnul. Bez toho by z Cmd+C bylo na druhé straně písmeno c.
+    public func pressMissingModifiers(_ flags: KeyModifiers) {
+        guard phase == .connected else { return }
+        let held = keyboard.hardwareModifiers
+        let kinds: [(KeyModifiers, KeyCode)] = [(.control, .leftControl), (.option, .leftOption), (.shift, .leftShift), (.command, .leftCommand)]
+        for (kind, key) in kinds where !flags.isDisjoint(with: kind) && held.isDisjoint(with: kind) {
+            // Po Option+Tab stojí na druhé straně místo Option klávesa Command.
+            if kind == .option, held.hasCommand, !flags.hasCommand { continue }
+            sendKeys(keyboard.keyDown(key, source: .hardware))
+        }
+    }
+
     public func insertText(_ text: String) {
         guard phase == .connected else { return }
+        var text = text
+        let active = latch.activeModifiers
+        // Druhá strana bere znak tak, jak přišel, takže Shift z lišty se musí projevit už tady.
+        if active.hasShift, !active.hasControl, !active.hasOption, !active.hasCommand, !active.contains(.function) { text = text.uppercased() }
         for event in KeyTranslator().events(forInsertedText: text, modifiers: keyboard.modifiers) { send(event) }
         consumeOneShots()
     }
@@ -607,6 +643,7 @@ public final class SessionModel: Identifiable {
     public func send(_ shortcut: Shortcut) {
         guard phase == .connected, let session else { return }
         sendKeys(keyboard.releaseAll())
+        updateLatch { $0.releaseAll() }
         for event in shortcut.pressEvents { session.input.send(event) }
         Task {
             try? await Task.sleep(for: Shortcut.holdDuration)

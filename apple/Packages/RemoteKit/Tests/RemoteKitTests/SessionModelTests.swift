@@ -91,7 +91,7 @@ struct SessionModelTests {
         #expect(secrets.credentials(for: profile.id, kind: .screenSharing) == nil)
         model.answerPrompt(.credentials(username: "demo", password: "demo"), remember: true)
         await wait("připojení") { model.phase == .connected }
-        #expect(secrets.credentials(for: profile.id, kind: .screenSharing) == Credentials(username: "demo", password: "demo"))
+        #expect(secrets.credentials(for: profile.id, kind: .screenSharing) == Credentials(username: "demo", password: "demo", server: "mac.local:5900"))
         await model.close()
     }
 
@@ -102,11 +102,91 @@ struct SessionModelTests {
     }
 
     @Test func usesTheSavedPassword() async {
-        secrets.save(Credentials(username: "demo", password: "demo"), for: profile.id, kind: .screenSharing)
+        secrets.save(Credentials(username: "demo", password: "demo", server: "mac.local:5900"), for: profile.id, kind: .screenSharing)
         let model = model(TestBackend())
         model.connect()
         await wait("připojení") { model.phase == .connected }
         #expect(model.pendingPrompt == nil)
+        await model.close()
+    }
+
+    @Test func neverSendsASavedPasswordToAnotherServer() async {
+        // Relace otevřená před úpravou profilu uloží heslo až po ní.
+        let old = await connected(TestBackend(), remember: true)
+        await old.close()
+        var edited = profile
+        edited.host = "jiny.local"
+        let model = model(TestBackend(), profile: edited)
+        model.connect()
+        await wait("otázka") { model.pendingPrompt != nil }
+        await model.close()
+    }
+
+    @Test func aReplacedPasswordThatIsNotSavedRemovesTheOldOne() async {
+        secrets.save(Credentials(username: "demo", password: "staré", server: "mac.local:5900"), for: profile.id, kind: .screenSharing)
+        let model = await connected(TestBackend())
+        #expect(secrets.credentials(for: profile.id, kind: .screenSharing) == nil)
+        await model.close()
+    }
+
+    @Test func forgettingPasswordsReachesTheRunningSession() async {
+        let backend = TestBackend()
+        let model = await connected(backend)
+        model.forgetCredentials()
+        backend.last?.simulateDisconnect(.remoteClosed(detail: nil))
+        await wait("konec") { if case .ended = model.phase { true } else { false } }
+        model.connect()
+        await wait("otázka") { model.pendingPrompt != nil }
+        await model.close()
+    }
+
+    /// Knihovna v tunelu šifrování nevyžaduje, musí ho proto hlídat relace sama.
+    @Test func refusesAnUnencryptedSessionTheLibraryAccepted() async {
+        let backend = LenientBackend()
+        let model = model(backend)
+        model.connect()
+        await wait("odmítnutí") { if case .failed(.notEncrypted) = model.phase { true } else { false } }
+        #expect(backend.session.withLock { $0 }?.state.isDisconnected == true)
+    }
+
+    @Test func aShortcutIsNotMixedWithLatchedModifiers() async {
+        let backend = TestBackend()
+        let model = await connected(backend)
+        model.tapModifier(.option)
+        model.send(ShortcutCatalog.shortcut(withID: "windows.close")!)
+        #expect(model.latch.isEmpty)
+        let w = backend.last?.receivedInput.compactMap { if case .key(let event) = $0, event.key == .w { event } else { nil } }.first
+        #expect(w?.modifiers == .leftCommand)
+        await model.close()
+    }
+
+    @Test func aModifierPressedElsewhereStillCounts() async {
+        let backend = TestBackend()
+        let model = await connected(backend)
+        model.pressMissingModifiers(.command)
+        model.keyDown(.c, characters: "c", charactersIgnoringModifiers: "c")
+        model.pressMissingModifiers(.command)
+        let input = backend.last?.receivedInput ?? []
+        let keys: [KeyEvent] = input.compactMap { if case .key(let event) = $0 { event } else { nil } }
+        #expect(keys.map(\.key) == [.leftCommand, .c])
+        #expect(keys.last?.modifiers.hasCommand == true)
+        // Option+Tab na druhé straně drží Command; Option se nesmí stisknout znovu.
+        model.releaseInput()
+        model.keyDown(.leftOption)
+        model.keyDown(.tab)
+        let count = backend.last?.receivedInput.count
+        model.pressMissingModifiers(.option)
+        #expect(backend.last?.receivedInput.count == count)
+        await model.close()
+    }
+
+    @Test func shiftFromTheBarCapitalisesTheNextLetter() async {
+        let backend = TestBackend()
+        let model = await connected(backend)
+        model.tapModifier(.shift)
+        model.insertText("a")
+        model.insertText("a")
+        #expect(backend.last?.receivedInput.compactMap { if case .text(let text) = $0 { text } else { nil } } == ["A", "a"])
         await model.close()
     }
 
@@ -268,6 +348,24 @@ struct SessionModelTests {
         #expect(server.received.withLock { $0 } == Data("RFB 003.889\n".utf8))
         #expect(secrets.credentials(for: profile.id, kind: .screenSharing) == nil)
         server.stop()
+    }
+}
+
+/// Chová se jako knihovna v SSH tunelu: vrátí i nešifrovanou relaci.
+final class LenientBackend: RemoteDesktopBackend {
+    let session = Mutex<SimulatedSession?>(nil)
+    var descriptor: BackendDescriptor { SimulatedBackend().descriptor }
+    func connect(_ request: ConnectionRequest) async throws(ConnectionFailure) -> any RemoteSession {
+        var scenario = SimulationScenario.standard
+        scenario.phaseDelay = .milliseconds(1)
+        scenario.account = nil
+        scenario.provesServerIdentity = true
+        scenario.encryptsSession = false
+        var request = request
+        request.options.requiresEncryption = false
+        let session = try await SimulatedBackend(scenario: scenario).connectSimulated(request)
+        self.session.withLock { $0 = session }
+        return session
     }
 }
 

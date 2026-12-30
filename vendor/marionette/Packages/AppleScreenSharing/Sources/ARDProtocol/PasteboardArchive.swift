@@ -86,6 +86,9 @@ public enum PasteboardArchive {
                 let dataLength = Int(try reader.u32())
                 if dataLength > 0, dataLength <= maximumFlavorSize, !name.isEmpty, representations[name] == nil {
                     representations[name] = try reader.take(dataLength)
+                } else if dataLength == 0, name.hasPrefix("org.nspasteboard."), representations[name] == nil {
+                    // RemoteApps: a marker (confidential, transient) counts by being there, even empty.
+                    representations[name] = Data()
                 } else {
                     try reader.skip(dataLength)
                 }

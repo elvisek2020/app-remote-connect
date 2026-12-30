@@ -99,6 +99,14 @@ public struct ConnectionProfile: Codable, Sendable, Hashable, Identifiable {
         return copy
     }
 
+    /// Server, kterému patří heslo daného druhu.
+    public func server(for kind: SecretKind) -> String? {
+        switch kind {
+        case .screenSharing: endpoint.description.lowercased()
+        case .ssh: tunnelRoute?.server.description.lowercased()
+        }
+    }
+
     /// Která uložená hesla po úpravě profilu přestala platit. Heslo se nesmí samo poslat jinému
     /// počítači nebo účtu, než pro který ho uživatel zadal.
     public func invalidatedSecrets(comparedTo old: ConnectionProfile) -> [SecretKind] {

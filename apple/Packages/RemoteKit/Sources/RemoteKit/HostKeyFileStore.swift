@@ -7,7 +7,7 @@ import RemoteDesktopTransport
 public actor HostKeyFileStore: HostKeyStore {
     private let file: URL
     private var keys: [String: KnownHostKey]
-    private let isDamaged: Bool
+    private var isDamaged: Bool
 
     public init(file: URL) {
         self.file = file
@@ -42,8 +42,13 @@ public actor HostKeyFileStore: HostKeyStore {
         write()
     }
 
-    public func forget(_ server: Endpoint) {
-        guard !isDamaged else { return }
+    /// Zapomene klíč serveru. Poškozený soubor odloží stranou a začne s prázdným.
+    public func forget(_ server: Endpoint) throws {
+        if isDamaged {
+            let aside = file.deletingPathExtension().appendingPathExtension("damaged-\(UUID().uuidString).json")
+            try FileManager.default.moveItem(at: file, to: aside)
+            isDamaged = false
+        }
         keys[Self.name(server)] = nil
         write()
     }

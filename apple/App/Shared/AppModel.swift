@@ -31,6 +31,7 @@ final class AppModel {
     func session(for id: UUID) -> SessionModel? {
         if let session = sessions[id], session.isBusy || session.profile == profile(id) { return session }
         guard let profile = profile(id) else { return nil }
+        if let old = sessions[id] { Task { await old.close() } }
         let session = SessionModel(
             profile: profile, services: SessionServices(secrets: secrets, hostKeys: hostKeys), pasteboard: pasteboard
         )
@@ -53,6 +54,8 @@ final class AppModel {
             }
             try profiles.save(profile)
         }
+        // Okno s nepřipojenou relací hned přejde na nové údaje.
+        if let session = sessions[profile.id], !session.isBusy { _ = self.session(for: profile.id) }
     }
 
     func delete(_ profile: ConnectionProfile) {
@@ -64,12 +67,15 @@ final class AppModel {
     }
 
     func forgetPasswords(_ profile: ConnectionProfile) {
+        sessions[profile.id]?.forgetCredentials()
         attempt { try secrets.deleteAll(for: profile.id) }
     }
 
     func forgetHostKey(_ profile: ConnectionProfile) {
         guard let server = profile.tunnelRoute?.server else { return }
-        Task { await hostKeys.forget(server) }
+        Task {
+            do { try await hostKeys.forget(server) } catch { errorMessage = error.localizedDescription }
+        }
     }
 
     private func attempt(_ work: () throws -> Void) {

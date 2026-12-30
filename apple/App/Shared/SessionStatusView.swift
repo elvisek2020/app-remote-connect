@@ -5,6 +5,7 @@ import SwiftUI
 /// Co se s připojením děje, když zrovna není vidět živý obraz.
 struct SessionStatusView: View {
     let session: SessionModel
+    let connect: () -> Void
     let close: () -> Void
 
     var body: some View {
@@ -45,7 +46,7 @@ struct SessionStatusView: View {
     private func retry(_ title: String) -> some View {
         HStack {
             Button("Zavřít", action: close)
-            Button(title) { session.connect() }.buttonStyle(.borderedProminent)
+            Button(title, action: connect).buttonStyle(.borderedProminent)
         }
     }
 
@@ -75,6 +76,17 @@ struct DisplayMenu: View {
                     }
                 }
             }
+        }
+    }
+}
+
+extension View {
+    /// Sdělení, které spojení nepřerušilo, ale uživatel o něm má vědět.
+    func noticeAlert(_ session: SessionModel?) -> some View {
+        alert("Upozornění", isPresented: .init(get: { session?.notice != nil }, set: { if !$0 { session?.notice = nil } })) {
+            Button("OK") {}
+        } message: {
+            Text(session?.notice ?? "")
         }
     }
 }

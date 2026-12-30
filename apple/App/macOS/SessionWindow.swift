@@ -7,14 +7,15 @@ struct SessionWindow: View {
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
     let id: UUID
-    @State private var session: SessionModel?
+    /// Vždy ta relace, kterou drží aplikace, aby zavření okna ukončilo právě ji.
+    private var session: SessionModel? { app.sessions[id] }
 
     var body: some View {
         ZStack {
             Color.black
             if let session {
-                MacSurface(session: session)
-                SessionStatusView(session: session) { dismiss() }
+                MacSurface(session: session).id(ObjectIdentifier(session))
+                SessionStatusView(session: session, connect: { app.session(for: id)?.connect() }, close: { dismiss() })
                     .environment(\.colorScheme, .dark)
             }
         }
@@ -23,11 +24,9 @@ struct SessionWindow: View {
         .sheet(item: .constant(session?.pendingPrompt)) { pending in
             if let session { PromptSheet(session: session, prompt: pending.prompt) }
         }
-        .onAppear {
-            guard session == nil, let session = app.session(for: id) else { return }
-            self.session = session
-            session.connect()
-        }
+        .noticeAlert(session)
+        .onAppear { app.session(for: id)?.connect() }
+        .onChange(of: session == nil) { if session == nil { dismiss() } }
         .onDisappear { app.closeSession(id) }
     }
 

@@ -68,13 +68,13 @@ struct HostKeyTests {
     let server = Endpoint(host: "Mac.local", port: 22)
     let key = KnownHostKey(algorithm: "ssh-ed25519", keyData: Data([1, 2, 3]), fingerprint: "SHA256:abc")
 
-    @Test func persistsAndForgets() async {
+    @Test func persistsAndForgets() async throws {
         let file = temporaryDirectory().appending(path: "hosts.json")
         await HostKeyFileStore(file: file).remember(key, for: server)
         let reopened = HostKeyFileStore(file: file)
         #expect(await reopened.knownKey(for: Endpoint(host: "mac.local", port: 22)) == key)
         #expect(await reopened.knownKey(for: Endpoint(host: "mac.local", port: 2222)) == nil)
-        await reopened.forget(server)
+        try await reopened.forget(server)
         #expect(await HostKeyFileStore(file: file).knownKey(for: server) == nil)
     }
 
@@ -87,6 +87,12 @@ struct HostKeyTests {
         #expect(await store.knownKey(for: server) != nil)
         await store.remember(key, for: server)
         #expect(try Data(contentsOf: file) == Data("poškozeno".utf8))
+        // Vědomé zapomenutí úložiště opraví a poškozený soubor nechá stranou.
+        try await store.forget(server)
+        #expect(await store.knownKey(for: server) == nil)
+        await store.remember(key, for: server)
+        #expect(await HostKeyFileStore(file: file).knownKey(for: server) == key)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path).count == 2)
     }
 }
 

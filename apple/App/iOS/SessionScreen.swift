@@ -24,11 +24,12 @@ struct SessionScreen: View {
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { visibleArea = $0 }
                 if session.phase == .connected, isKeyboardShown { KeyBar(session: session) }
             }
-            SessionStatusView(session: session, close: close)
+            SessionStatusView(session: session, connect: session.connect, close: close)
         }
         .environment(\.colorScheme, .dark)
         .statusBarHidden()
         .persistentSystemOverlays(.hidden)
+        .noticeAlert(session)
         .sheet(item: .constant(session.pendingPrompt)) { PromptSheet(session: session, prompt: $0.prompt) }
         .onAppear {
             session.touchMode = SessionModel.TouchMode(rawValue: storedTouchMode)
