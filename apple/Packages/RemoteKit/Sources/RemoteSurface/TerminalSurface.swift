@@ -8,12 +8,22 @@ public struct TerminalSurface {
     let fontSize: Double
     /// Program na serveru chce něco dát do zdejší schránky (OSC 52). Číst ji nesmí.
     let copy: (String) -> Void
+    #if os(iOS)
+    var keyboard: TerminalKeyboard?
+    #endif
 
     public init(session: TerminalModel, fontSize: Double, copy: @escaping (String) -> Void) {
         self.session = session
         self.fontSize = fontSize
         self.copy = copy
     }
+
+    #if os(iOS)
+    public init(session: TerminalModel, fontSize: Double, keyboard: TerminalKeyboard, copy: @escaping (String) -> Void) {
+        self.init(session: session, fontSize: fontSize, copy: copy)
+        self.keyboard = keyboard
+    }
+    #endif
 
     public func makeCoordinator() -> TerminalCoordinator { TerminalCoordinator(session: session, copy: copy) }
 
@@ -28,25 +38,35 @@ public struct TerminalSurface {
         view.optionAsMetaKeyForFunctionalKeys = true
         #else
         view.keyboardAppearance = .dark
+        keyboard?.view = view
         #endif
-        update(view)
+        update(view, coordinator)
         session.attach { [weak view] data in view?.feed(byteArray: ArraySlice(data)) }
         return view
     }
 
-    private func update(_ view: TerminalView) {
+    private func update(_ view: TerminalView, _ coordinator: TerminalCoordinator) {
         if view.font.pointSize != fontSize { view.font = .monospacedSystemFont(ofSize: fontSize, weight: .regular) }
-        // Čtením stavu se SwiftUI přihlásí k jeho změnám: po připojení má terminál rovnou psát.
-        let isLive = session.phase == .connected
-        guard isLive else { return }
-        Task { [weak view] in
-            #if os(macOS)
-            guard let view, let window = view.window, window.firstResponder !== view else { return }
-            window.makeFirstResponder(view)
-            #else
-            guard let view, view.window != nil, !view.isFirstResponder else { return }
-            _ = view.becomeFirstResponder()
+        // Čtením stavu se SwiftUI přihlásí k jeho změnám. Klávesnici si terminál vezme jednou po
+        // připojení; kdo ji pak schová, tomu ji další překreslení nevrátí.
+        switch session.phase {
+        case .connected:
+            guard coordinator.wantsFocus else { return }
+            Task { [weak view, weak coordinator] in
+                guard let view, let coordinator, coordinator.wantsFocus, let window = view.window else { return }
+                #if os(macOS)
+                if window.firstResponder === view || window.makeFirstResponder(view) { coordinator.wantsFocus = false }
+                #else
+                if window.isKeyWindow, view.isFirstResponder || view.becomeFirstResponder() { coordinator.wantsFocus = false }
+                #endif
+            }
+        case .idle, .ended, .failed:
+            coordinator.wantsFocus = true
+            #if os(iOS)
+            // Klávesnice by na ležícím iPhonu zakryla tlačítka se stavem relace.
+            Task { [weak view] in if let view, view.isFirstResponder { _ = view.resignFirstResponder() } }
             #endif
+        default: break
         }
     }
 }
@@ -54,14 +74,27 @@ public struct TerminalSurface {
 #if os(macOS)
 extension TerminalSurface: NSViewRepresentable {
     public func makeNSView(context: Context) -> TerminalView { make(context.coordinator) }
-    public func updateNSView(_ view: TerminalView, context: Context) { update(view) }
+    public func updateNSView(_ view: TerminalView, context: Context) { update(view, context.coordinator) }
     public static func dismantleNSView(_ view: TerminalView, coordinator: TerminalCoordinator) { coordinator.detach(view) }
 }
 #else
 extension TerminalSurface: UIViewRepresentable {
     public func makeUIView(context: Context) -> TerminalView { make(context.coordinator) }
-    public func updateUIView(_ view: TerminalView, context: Context) { update(view) }
+    public func updateUIView(_ view: TerminalView, context: Context) { update(view, context.coordinator) }
     public static func dismantleUIView(_ view: TerminalView, coordinator: TerminalCoordinator) { coordinator.detach(view) }
+}
+#endif
+
+#if os(iOS)
+/// Ovládá softwarovou klávesnici terminálu zvenčí.
+public final class TerminalKeyboard {
+    weak var view: TerminalView?
+
+    public init() {}
+
+    public func hide() { _ = view?.resignFirstResponder() }
+
+    public func show() { _ = view?.becomeFirstResponder() }
 }
 #endif
 
@@ -72,6 +105,8 @@ public final class TerminalCoordinator: TerminalViewDelegate {
 
     private let session: TerminalModel
     private let copy: (String) -> Void
+    /// Má si terminál po připojení vzít klávesnici?
+    var wantsFocus = true
 
     init(session: TerminalModel, copy: @escaping (String) -> Void) {
         self.session = session
@@ -99,13 +134,20 @@ public final class TerminalCoordinator: TerminalViewDelegate {
         copy(text)
     }
 
-    #if os(iOS)
-    /// Odkaz pochází z výstupu serveru: otevírá se jen web.
+    /// Odkaz pochází z výstupu serveru: otevírá se jen web, nikdy místní soubor nebo jiná aplikace.
     public func requestOpenLink(source: TerminalView, request: TerminalLinkRequest) {
-        guard let url = URL(string: request.link), let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme) else { return }
+        guard let url = Self.webLink(request.link) else { return }
+        #if os(macOS)
+        request.openDefault()
+        #else
         UIApplication.shared.open(url)
+        #endif
     }
-    #endif
+
+    static func webLink(_ link: String) -> URL? {
+        guard let url = URL(string: link), let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme) else { return nil }
+        return url
+    }
 
     public func hostCurrentDirectoryUpdate(source: TerminalView, directory: String?) {}
     public func scrolled(source: TerminalView, position: Double) {}

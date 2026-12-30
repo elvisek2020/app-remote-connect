@@ -7,6 +7,17 @@ import SwiftUI
 import Testing
 @testable import RemoteSurface
 
+@MainActor
+struct TerminalLinkTests {
+    @Test func onlyTheWebOpens() {
+        #expect(TerminalCoordinator.webLink("https://example.com/a?b=c") != nil)
+        #expect(TerminalCoordinator.webLink("HTTP://example.com") != nil)
+        for link in ["file:///etc/hosts", "/etc/hosts", "mailto:a@example.com", "x-apple.systempreferences:", "ssh://pi", "javascript:1", ""] {
+            #expect(TerminalCoordinator.webLink(link) == nil, "\(link)")
+        }
+    }
+}
+
 /// Terminál ve skutečném okně proti serveru z testing/ssh/test.sh. Bez něj se přeskočí.
 @MainActor
 @Suite(.enabled(if: ProcessInfo.processInfo.environment["SSH_TEST_PORT"] != nil))

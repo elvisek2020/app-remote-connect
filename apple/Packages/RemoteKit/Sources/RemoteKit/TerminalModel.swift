@@ -31,6 +31,11 @@ public final class TerminalModel: RemoteConnection, Identifiable {
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var size = (columns: 80, rows: 24)
     @ObservationIgnored private var hasBeenConnected = false
+    /// Klíč zařízení po prvním načtení; obnovení spojení pak nezávisí na Klíčence.
+    @ObservationIgnored private var signer: SSHKeySigner?
+    /// Kolik pokusů o obnovení už padlo a kdy naposledy spojení vzniklo.
+    @ObservationIgnored private var usedDelays = 0
+    @ObservationIgnored private var connectedAt = ContinuousClock.now
 
     /// Kam se posílá výstup. Než se obrazovka připojí, čeká tady.
     @ObservationIgnored private var display: ((Data) -> Void)?
@@ -76,6 +81,7 @@ public final class TerminalModel: RemoteConnection, Identifiable {
         guard !isBusy else { return }
         generation += 1
         let generation = generation
+        usedDelays = 0
         notice = nil
         phase = .connecting(.reachingHost)
         attempt = Task { [weak self] in
@@ -104,17 +110,21 @@ public final class TerminalModel: RemoteConnection, Identifiable {
         var connection: SSHConnection
         var shell: SSHShell
         var size: (columns: Int, rows: Int)
+        var notice: String?
     }
 
     private func open(automatic: Bool, generation: Int) async throws(ConnectionFailure) -> Opened {
         let prompts = login.handler(automatic: automatic) { [weak self] in self?.generation == generation }
         var request = SSHLogin(server: profile.endpoint, username: profile.username)
+        var keyFailure: String?
         if profile.usesDeviceKey == true {
             do {
-                request.signer = try services.deviceKeys.key().signer
+                if signer == nil { signer = try services.deviceKeys.key().signer }
             } catch {
-                throw .protocolViolation(detail: error.localizedDescription)
+                // Zbývá přihlášení heslem.
+                keyFailure = "Klíč tohoto zařízení nejde načíst, použilo se heslo. \(error.localizedDescription)"
             }
+            request.signer = signer
         }
         let connection: SSHConnection
         do {
@@ -126,21 +136,26 @@ public final class TerminalModel: RemoteConnection, Identifiable {
         do {
             let shell = try await connection.openShell(columns: size.columns, rows: size.rows)
             guard self.generation == generation, !Task.isCancelled else { throw CancellationError() }
-            return Opened(connection: connection, shell: shell, size: size)
+            return Opened(connection: connection, shell: shell, size: size, notice: keyFailure)
         } catch {
             await connection.close()
             if error is CancellationError || Task.isCancelled { throw .cancelled }
             let detail = (error as? TransportError)?.explanation ?? error.localizedDescription
-            throw error as? TransportError == .timedOut ? .timedOut(phase: .negotiating) : .permissionDenied(detail: detail)
+            switch error as? TransportError {
+            case .timedOut: throw .timedOut(phase: .negotiating)
+            case .closed: throw .unreachable(host: profile.host, detail: detail)
+            default: throw .permissionDenied(detail: detail)
+            }
         }
     }
 
     private func adopt(_ opened: Opened) {
         attempt = nil
         hasBeenConnected = true
+        connectedAt = .now
         connection = opened.connection
         shell = opened.shell
-        if let failure = login.commit() { notice = failure }
+        if let failure = login.commit() ?? opened.notice { notice = failure }
         let shell = opened.shell
         let (stream, continuation) = AsyncStream.makeStream(of: Outgoing.self)
         outgoing = continuation
@@ -177,8 +192,10 @@ public final class TerminalModel: RemoteConnection, Identifiable {
     private func shellEnded(_ ended: SSHShell, _ reason: DisconnectReason) async {
         guard shell === ended else { return }
         let (connection, _) = detachShell()
-        if reason.isRecoverable, !services.reconnectDelays.isEmpty {
-            show(Data(Self.resetSequence.utf8))
+        show(Data(Self.resetSequence.utf8))
+        // Server, který spojení vždycky hned zavře, se nesmí zkoušet donekonečna.
+        if ContinuousClock.now - connectedAt > Self.stableAfter { usedDelays = 0 }
+        if reason.isRecoverable, usedDelays < services.reconnectDelays.count {
             show(Data("\r\n\u{1B}[2mSpojení se přerušilo, obnovuji ho. Programy běžící mimo tmux nebo screen skončily.\u{1B}[0m\r\n".utf8))
             reconnect()
         } else {
@@ -189,16 +206,20 @@ public final class TerminalModel: RemoteConnection, Identifiable {
 
     /// Vrátí terminál do běžného stavu po programu, který se nestihl uklidit: vypne druhou obrazovku,
     /// hlášení myši a vkládání v závorkách a ukáže kurzor.
-    static let resetSequence = "\u{1B}[?1049l\u{1B}[?1000l\u{1B}[?1002l\u{1B}[?1003l\u{1B}[?1006l\u{1B}[?1004l\u{1B}[?2004l\u{1B}[?1l\u{1B}>\u{1B}[=0u\u{1B}[r\u{1B}[0m\u{1B}[?25h\u{1B}[9999;1H"
+    static let resetSequence = "\u{1B}[?1049l\u{1B}[!p\u{1B}[?1000l\u{1B}[?1002l\u{1B}[?1003l\u{1B}[?1006l\u{1B}[?1004l\u{1B}[?2004l\u{1B}[?1l\u{1B}>\u{1B}[=0u\u{1B}[r\u{1B}[0m\u{1B}[?25h\u{1B}[9999;1H"
+
+    /// Po téhle době se spojení bere jako obnovené a pokusy se počítají od začátku.
+    static let stableAfter = Duration.seconds(30)
 
     private func reconnect() {
         generation += 1
         let generation = generation
-        phase = .reconnecting(attempt: 1)
-        attempt = Task { [weak self, delays = services.reconnectDelays] in
+        phase = .reconnecting(attempt: usedDelays + 1)
+        attempt = Task { [weak self, delays = services.reconnectDelays, first = usedDelays] in
             var last = ConnectionFailure.unreachable(host: "", detail: "")
-            for (index, delay) in delays.enumerated() {
+            for (index, delay) in delays.enumerated().dropFirst(first) {
                 guard let self, self.generation == generation else { return }
+                self.usedDelays = index + 1
                 self.phase = .reconnecting(attempt: index + 1)
                 do { try await Task.sleep(for: delay) } catch { return }
                 guard self.generation == generation else { return }
@@ -238,12 +259,16 @@ public final class TerminalModel: RemoteConnection, Identifiable {
         case .hostKeyRejected: .hostKeyRejected(host: host)
         case .authenticationFailed: .authenticationFailed(detail: nil)
         case .cancelled: .cancelled
-        case .failed(let detail): .protocolViolation(detail: detail)
+        // Sem patří i server, který spojení přijme a hned zavře, třeba když se zrovna spouští.
+        case .failed(let detail): .unreachable(host: host, detail: detail)
         }
     }
 
     /// Návrat z pozadí. Pokusy o obnovení mohly vypršet, zatímco aplikace neměla síť.
     public func enterForeground() {
-        if case .failed(let failure) = phase, hasBeenConnected, SessionModel.isWorthRetrying(failure) { reconnect() }
+        if case .failed(let failure) = phase, hasBeenConnected, SessionModel.isWorthRetrying(failure) {
+            usedDelays = 0
+            reconnect()
+        }
     }
 }

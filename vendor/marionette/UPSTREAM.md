@@ -9,6 +9,9 @@ Vynecháno je všechno pod GPL: `App/`, `Packages/SwiftVNCClient` a také `Packa
 V kódu jsou označené slovem `RemoteApps`. Při přechodu na novější verzi je přenes, nebo nabídni autorům.
 
 - `PasteboardArchive.decode` nechává prázdné značky `org.nspasteboard.*`. Bez nich by se heslo ze správce hesel přeneslo jako běžný text. Test `emptyConfidentialMarkerIsKept`.
+- `SSHShell.swift` a `ShellTests.swift` v balíčku SwiftSSH2 jsou naše: interaktivní terminál. `SSHConnection.openShell` ho zpřístupňuje aplikaci.
+- `SSHChannel.read` po konci spojení nejdřív vydá, co už dorazilo, a pozná řádně ukončený kanál (`SSHSession.hidingTransportEnd`). `libssh2` by jinak poslední výstup zahodila. Test `outputBeforeAClosedConnectionIsNotLost`.
+- `SSHChannel.isFreed` je čitelné v celém balíčku a kontroluje se před čtením a zápisem, aby se nesáhlo na uvolněný kanál.
 - `TCPByteStream.map` hlásí přerušené spojení (reset) jako ztrátu sítě, ne jako řádné ukončení, aby se obnovilo samo.
 
 ## Knihovny třetích stran

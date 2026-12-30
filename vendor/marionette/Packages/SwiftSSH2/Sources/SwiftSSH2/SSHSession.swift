@@ -141,7 +141,9 @@ public final class SSHSession: @unchecked Sendable {
 
     private var inbound = Data()
     private var inboundOffset = 0
-    private var transportEnded: SSHError?
+    private(set) var transportEnded: SSHError?
+    /// RemoteApps: see ``hidingTransportEnd(_:)``.
+    private var hidesTransportEnd = false
     private var outbound = Data()
     private var outboundInFlight = 0
     private var outboundContinuation: AsyncStream<Data>.Continuation?
@@ -255,7 +257,7 @@ public final class SSHSession: @unchecked Sendable {
                 let available = session.inbound.count - session.inboundOffset
                 guard available > 0 else {
                     // Zero tells libssh2 the peer hung up.
-                    return session.transportEnded == nil ? -Int(EAGAIN) : 0
+                    return session.transportEnded == nil || session.hidesTransportEnd ? -Int(EAGAIN) : 0
                 }
                 let count = min(available, length)
                 session.inbound.withUnsafeBytes { bytes in
@@ -371,6 +373,14 @@ public final class SSHSession: @unchecked Sendable {
         let stranded = parked
         parked.removeAll()
         for entry in stranded { entry.fail(error) }
+    }
+
+    /// RemoteApps: runs one libssh2 call that finds "nothing more yet" instead of a closed
+    /// connection. Only for calls that finish by themselves; the caller checks ``transportEnded``.
+    func hidingTransportEnd<Value>(_ body: () -> Value) -> Value {
+        hidesTransportEnd = true
+        defer { hidesTransportEnd = false }
+        return body()
     }
 
     // MARK: Running libssh2 calls

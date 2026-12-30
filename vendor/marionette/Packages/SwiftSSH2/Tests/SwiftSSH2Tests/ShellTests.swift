@@ -65,6 +65,26 @@ import Testing
         await session.disconnect()
     }
 
+    @Test(.timeLimit(.minutes(1))) func outputBeforeAClosedConnectionIsNotLost() async throws {
+        let (session, shell) = try await shell(columns: 80, rows: 24)
+        try await shell.write(Data("echo last; exit\n".utf8))
+        // Everything has arrived, then the connection ends before anyone reads.
+        try await Task.sleep(for: .milliseconds(500))
+        session.abort()
+        #expect(try await output(of: shell, until: "never").contains("last\r\n"))
+        #expect(try await shell.read() == nil)
+        await session.disconnect()
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aClosedShellRefusesFurtherCalls() async throws {
+        let (session, shell) = try await shell(columns: 80, rows: 24)
+        await shell.close()
+        await #expect(throws: SSHError.disconnected) { try await shell.resize(columns: 90, rows: 30) }
+        await #expect(throws: SSHError.disconnected) { try await shell.write(Data("x".utf8)) }
+        await #expect(throws: SSHError.disconnected) { _ = try await shell.read() }
+        await session.disconnect()
+    }
+
     @Test(.timeLimit(.minutes(1))) func anEndedShellIsNotALostConnection() async throws {
         let (session, shell) = try await shell(columns: 80, rows: 24)
         try await shell.write(Data("exit\n".utf8))

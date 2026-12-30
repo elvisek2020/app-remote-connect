@@ -1,0 +1,60 @@
+"""SSH server, který se chová hůř než OpenSSH. Přijme každé heslo, chování určuje jméno uživatele:
+stderr   napíše chybu do chybového výstupu a zavře jen kanál
+abrupt   vypíše řádek a hned zavře celé spojení
+refuse   odmítne terminál
+drop     zavře spojení místo odpovědi na žádost o terminál
+flaky    po otevření terminálu spojení vždycky přeruší bez rozloučení
+"""
+import socket
+import threading
+
+import paramiko
+
+KEY = paramiko.RSAKey.generate(2048)
+
+
+class Server(paramiko.ServerInterface):
+    def __init__(self, transport):
+        self.transport = transport
+
+    def get_allowed_auths(self, username):
+        return "password"
+
+    def check_auth_password(self, username, password):
+        self.user = username
+        return paramiko.AUTH_SUCCESSFUL
+
+    def check_channel_request(self, kind, chanid):
+        return paramiko.OPEN_SUCCEEDED
+
+    def check_channel_pty_request(self, *args):
+        if self.user == "drop":
+            self.transport.sock.shutdown(socket.SHUT_RDWR)
+        return self.user != "refuse"
+
+    def check_channel_shell_request(self, channel):
+        threading.Timer(0.1, self.serve, [channel]).start()
+        return True
+
+    def serve(self, channel):
+        if self.user == "stderr":
+            channel.send_stderr(b"ucet je zablokovany\r\n")
+            channel.close()
+        elif self.user == "abrupt":
+            channel.send(b"posledni radek\r\n")
+            channel.close()
+            self.transport.close()
+        elif self.user == "flaky":
+            self.transport.sock.shutdown(socket.SHUT_RDWR)
+
+
+def handle(client):
+    transport = paramiko.Transport(client)
+    transport.add_server_key(KEY)
+    transport.start_server(server=Server(transport))
+
+
+listener = socket.create_server(("0.0.0.0", 2222))
+while True:
+    client, _ = listener.accept()
+    threading.Thread(target=handle, args=[client], daemon=True).start()

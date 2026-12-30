@@ -163,11 +163,22 @@ private struct LabeledField: View {
     }
 }
 
+/// Neplatný text zůstane v poli vidět a port je zatím 0, takže profil nejde uložit.
 private struct PortField: View {
     @Binding var port: UInt16
+    @State private var text: String
+
+    init(port: Binding<UInt16>) {
+        _port = port
+        _text = State(initialValue: String(port.wrappedValue))
+    }
+
+    private static func port(in text: String) -> UInt16 { UInt16(text.trimmingCharacters(in: .whitespaces)) ?? 0 }
 
     var body: some View {
-        TextField("Port", value: $port, format: .number.grouping(.never)).labelsHidden().multilineTextAlignment(.trailing)
+        TextField("Port", text: $text).labelsHidden().multilineTextAlignment(.trailing)
+            .foregroundStyle(port == 0 ? .red : .primary)
+            .onChange(of: text) { port = Self.port(in: text) }
     }
 }
 

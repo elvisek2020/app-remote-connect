@@ -1,6 +1,6 @@
 # RemoteApps
 
-Vlastní klient pro vzdálený přístup na Mac, iPad a iPhone, později i Windows. Pilotní verze umí Sdílení obrazovky macOS (VNC s přihlášením účtem Macu, volitelně přes SSH tunel) a Vzdálenou plochu Windows (RDP s přihlášením NLA). Co přijde dál, je v [docs/PLAN.md](docs/PLAN.md).
+Vlastní klient pro vzdálený přístup na Mac, iPad a iPhone, později i Windows. Pilotní verze umí Sdílení obrazovky macOS (VNC s přihlášením účtem Macu, volitelně přes SSH tunel), Vzdálenou plochu Windows (RDP s přihlášením NLA) a SSH terminál. Co přijde dál, je v [docs/PLAN.md](docs/PLAN.md).
 
 ## Sestavení
 
@@ -36,10 +36,14 @@ Schéma `RemoteApps` spustíš na Macu, v simulátoru i na zařízení. Bez vzd�
 cd apple/Packages/RemoteKit && swift test
 ```
 
-Testy RDP potřebují Docker, server si spustí samy:
+Testy RDP a SSH terminálu potřebují Docker, server si spustí samy:
 
 ```bash
 testing/rdp/app-test.sh
+```
+
+```bash
+testing/ssh/test.sh
 ```
 
 Testy ovládání běží v simulátoru přes schéma `iOSUITests`. Testy převzatých balíčků spustí `vendor/test.sh`.
@@ -53,6 +57,7 @@ Testy ovládání běží v simulátoru přes schéma `iOSUITests`. Testy převz
 | `apple/Packages/RdpBackend` | Relace RDP ve Swiftu |
 | `rdp` | Knihovna RDP v Rustu (`core`), nástroj na zkoušku přihlášení (`spike`) a [upravené knihovny](rdp/vendor/README.md) |
 | `vendor/marionette` | Převzaté balíčky, viz [UPSTREAM.md](vendor/marionette/UPSTREAM.md) |
+| `vendor/swiftterm` | Emulátor terminálu, viz [UPSTREAM.md](vendor/swiftterm/UPSTREAM.md) |
 | `docs` | Zadání a plán |
 
 ## Bezpečnost
@@ -61,4 +66,6 @@ Testy ovládání běží v simulátoru přes schéma `iOSUITests`. Testy převz
 - K Windows se připojí jen přes NLA. Certifikát, který neověří systém, musíš schválit a heslo odejde až potom. Změněný certifikát spojení zablokuje.
 - Hesla jsou jen v Klíčence. Profily v `Application Support/RemoteApps` žádné heslo neobsahují.
 - Změněný klíč SSH serveru spojení zablokuje.
+- SSH klíč zařízení vzniká v něm a jeho tajná část zůstává v Klíčence. Na server patří jen veřejný řádek.
+- Výstup SSH serveru je nedůvěryhodný: smí vložit text do schránky, ale ne z ní číst, a otevřít se z něj dá jen odkaz na web.
 - Porty 5900 a 3389 nevystavuj do internetu. Používej místní síť, VPN nebo SSH tunel.

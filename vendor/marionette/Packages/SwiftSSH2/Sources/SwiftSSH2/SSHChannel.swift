@@ -10,7 +10,8 @@ public final class SSHChannel: SSHTransport, @unchecked Sendable {
     // @unchecked: `isFreed` is only touched on the session's queue.
     let session: SSHSession
     let channel: LibraryPointer
-    private var isFreed = false
+    /// RemoteApps: readable in the module, because a request may still be parked when the channel is freed.
+    private(set) var isFreed = false
 
     init(session: SSHSession, channel: LibraryPointer) {
         self.session = session
@@ -34,15 +35,18 @@ public final class SSHChannel: SSHTransport, @unchecked Sendable {
     /// `waits` false, returns empty data when nothing has arrived yet. `nil` means the stream ended.
     func read(upTo maxLength: Int, stream: Int32, waits: Bool) async throws -> Data? {
         let channel = channel
-        return try await session.perform(abandonable: true) { session -> Step<Data?> in
-            guard session.pointer != nil else { return .failed(.disconnected) }
+        return try await session.perform(abandonable: true) { [self] session -> Step<Data?> in
+            guard session.pointer != nil, !isFreed else { return .failed(.disconnected) }
             var buffer = [CChar](repeating: 0, count: max(1, min(maxLength, 1 << 16)))
-            let count = marionette_ssh2_channel_read(channel.raw, stream, &buffer, buffer.count)
+            // RemoteApps: libssh2 reports a closed connection before it looks at what it has already
+            // received, which would lose the last output and the fact that the channel had ended.
+            let count = session.hidingTransportEnd { marionette_ssh2_channel_read(channel.raw, stream, &buffer, buffer.count) }
             if count > 0 {
                 return .done(buffer.withUnsafeBytes { Data($0.prefix(count)) })
             }
             if count == 0 || count == Int(LIBSSH2_ERROR_EAGAIN) {
                 if libssh2_channel_eof(channel.raw) != 0 { return .done(nil) }
+                if let ended = session.transportEnded { return .failed(ended) }
                 return waits ? .again : .done(Data())
             }
             if count == Int(LIBSSH2_ERROR_CHANNEL_CLOSED) { return .done(nil) }
@@ -74,8 +78,8 @@ public final class SSHChannel: SSHTransport, @unchecked Sendable {
         guard !data.isEmpty else { return }
         let channel = channel
         let progress = Progress()
-        try await session.perform(abandonable: true) { session -> Step<Void> in
-            guard session.pointer != nil else { return .failed(.disconnected) }
+        try await session.perform(abandonable: true) { [self] session -> Step<Void> in
+            guard session.pointer != nil, !isFreed else { return .failed(.disconnected) }
             while progress.offset < data.count {
                 // Do not outrun the link: wait for what is queued to drain.
                 if session.isOutboundCongested { return .again }

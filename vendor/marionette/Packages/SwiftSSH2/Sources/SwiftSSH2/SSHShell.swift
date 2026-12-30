@@ -20,11 +20,11 @@ public final class SSHShell: Sendable {
 
     /// Tells the server the terminal has another size.
     public func resize(columns: Int, rows: Int) async throws {
-        let pointer = channel.channel
+        let channel = channel
         let (columns, rows) = (Int32(clamping: columns), Int32(clamping: rows))
         try await channel.session.perform(abandonable: false) { session -> Step<Void> in
-            guard session.pointer != nil else { return .failed(.disconnected) }
-            switch libssh2_channel_request_pty_size_ex(pointer.raw, columns, rows, 0, 0) {
+            guard session.pointer != nil, !channel.isFreed else { return .failed(.disconnected) }
+            switch libssh2_channel_request_pty_size_ex(channel.channel.raw, columns, rows, 0, 0) {
             case 0: return .done(())
             case LIBSSH2_ERROR_EAGAIN: return .again
             case let code: return .failed(.library(code: code, message: session.lastErrorMessage()))
@@ -52,7 +52,8 @@ extension SSHSession {
             })) { session -> Step<LibraryPointer> in
                 guard let pointer = session.pointer else { return .failed(.disconnected) }
                 if let channel = marionette_ssh2_channel_open_session(pointer) { return .done(LibraryPointer(raw: channel)) }
-                return session.lastError() == LIBSSH2_ERROR_EAGAIN ? .again : .failed(.channelRefused(session.lastErrorMessage()))
+                let code = session.lastError()
+                return code == LIBSSH2_ERROR_EAGAIN ? .again : .failed(session.failure(code, refusedBy: LIBSSH2_ERROR_CHANNEL_FAILURE))
             }
         }
         let channel = SSHChannel(session: self, channel: pointer)
@@ -60,6 +61,9 @@ extension SSHSession {
             // A request the server never answers holds up the whole session, so the caller leaves
             // after the timeout and closes the connection.
             try await cancelling(after: timeout) {
+                // Some servers write an error to the error stream even with a terminal. Unread, it
+                // would also hide the end of the channel.
+                try await self.request(channel) { libssh2_channel_handle_extended_data2(pointer.raw, LIBSSH2_CHANNEL_EXTENDED_DATA_MERGE) }
                 try await self.request(channel) {
                     libssh2_channel_request_pty_ex(
                         pointer.raw, term, UInt32(term.utf8.count), Self.terminalModes, UInt32(Self.terminalModes.count), columns, rows, 0, 0
@@ -76,12 +80,19 @@ extension SSHSession {
 
     private func request(_ channel: SSHChannel, _ call: @escaping @Sendable () -> Int32) async throws {
         try await perform(.finishInBackground({ _ in })) { session -> Step<Void> in
-            guard session.pointer != nil else { return .failed(.disconnected) }
+            // Closing can free the channel while a request the server never answered is still parked.
+            guard session.pointer != nil, !channel.isFreed else { return .failed(.disconnected) }
             switch call() {
             case 0: return .done(())
             case LIBSSH2_ERROR_EAGAIN: return .again
-            default: return .failed(.channelRefused(session.lastErrorMessage()))
+            case let code: return .failed(session.failure(code, refusedBy: LIBSSH2_ERROR_CHANNEL_REQUEST_DENIED))
             }
         }
+    }
+
+    /// Tells a refusal from a connection that ended in the middle of the request.
+    private func failure(_ code: Int32, refusedBy refusal: Int32) -> SSHError {
+        if code == refusal { return .channelRefused(lastErrorMessage()) }
+        return transportEnded ?? .library(code: code, message: lastErrorMessage())
     }
 }

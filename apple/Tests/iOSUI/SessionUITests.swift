@@ -131,8 +131,17 @@ final class TerminalUITests: XCTestCase {
             app.textFields[field].typeText(text)
         }
         let port = app.textFields["Port"]
-        port.doubleTap()
-        port.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 5) + "12222")
+        // V poli je 22. Ťuknutí dá kurzor na iPadu před číslo, na iPhonu za něj.
+        port.coordinate(withNormalizedOffset: CGVector(dx: 0.99, dy: 0.5)).tap()
+        port.typeText("122")
+        if port.value as? String != "12222" {
+            port.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 5) + "12222")
+        }
+        port.typeText("99")
+        XCTAssertFalse(app.buttons["Uložit"].isEnabled, "neplatný port nesmí jít uložit")
+        port.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 2))
+        XCTAssertEqual(port.value as? String, "12222")
+        XCTAssertTrue(app.buttons["Uložit"].isEnabled)
         snapshot("1-ssh")
         app.buttons["Uložit"].tap()
 
@@ -159,11 +168,48 @@ final class TerminalUITests: XCTestCase {
         app.typeText("q")
         app.buttons["Zvětšit písmo"].tap()
         app.buttons["Zvětšit písmo"].tap()
+        // Schovaná klávesnice se po změně písma nesmí sama vrátit, ťuknutí do terminálu ji vrátí.
+        let toggle = app.buttons["Klávesnice"]
+        toggle.tap()
+        XCTAssertTrue(waitForKeys(false, in: app))
+        app.buttons["Zmenšit písmo"].tap()
+        sleep(1)
+        XCTAssertFalse(keysAreShown(in: app))
+        app.buttons["Zvětšit písmo"].tap()
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6)).tap()
+        XCTAssertTrue(waitForKeys(true, in: app), "klávesy se po ťuknutí nevrátily")
+        toggle.tap()
+        XCTAssertTrue(waitForKeys(false, in: app))
+        toggle.tap()
+        XCTAssertTrue(waitForKeys(true, in: app), "klávesy se po stisku tlačítka nevrátily")
         app.typeText("clear; stty size; vim -u DEFAULTS +'set number' /etc/passwd\n")
         sleep(3)
         snapshot("4-vim")
+        app.typeText(":q!\n")
+        sleep(1)
+        app.typeText("exit\n")
+        XCTAssertTrue(app.staticTexts["Terminál skončil"].waitForExistence(timeout: 10))
+        XCTAssertTrue(waitForKeys(false, in: app))
+        snapshot("5-konec")
+        app.buttons["Připojit znovu"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["Připojit znovu"].firstMatch.waitForNonExistence(timeout: 10))
+        XCTAssertTrue(waitForKeys(true, in: app))
         app.buttons["Odpojit"].firstMatch.tap()
         XCTAssertTrue(app.staticTexts["127.0.0.1"].firstMatch.waitForExistence(timeout: 10))
+    }
+
+    /// S hardwarovou klávesnicí zbude na iPadu u okraje jen lišta s Esc a šipkami.
+    private func keysAreShown(in app: XCUIApplication) -> Bool {
+        let keyboard = app.keyboards.firstMatch
+        return keyboard.exists && keyboard.frame.height > 120
+    }
+
+    private func waitForKeys(_ shown: Bool, in app: XCUIApplication) -> Bool {
+        for _ in 0..<20 {
+            if keysAreShown(in: app) == shown { return true }
+            usleep(250_000)
+        }
+        return false
     }
 
     private func snapshot(_ name: String) {

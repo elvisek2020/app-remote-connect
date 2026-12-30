@@ -171,13 +171,17 @@ Může začít kdykoli po etapě 0. Jádro vzniká a testuje se na Macu, na Wind
 - heslo je jen v Credential Manageru;
 - instalační balíček MSIX jde nainstalovat, aktualizovat a odebrat.
 
-### Etapa 6: SSH terminál (M)
+### Etapa 6: SSH terminál (na Apple zařízeních zapojeno, čeká na zkoušku se skutečnými servery)
 
-**Hotovo, když:**
-- přihlášení klíčem ed25519 funguje na Linux, Raspberry Pi i Synology;
-- `vim`, `htop` a `tmux` se správně vykreslují i po změně velikosti okna.
-
-Pozor: balíček SwiftSSH2 umí tunel, ale ne interaktivní terminál. Ten je potřeba dopsat.
+- [x] Interaktivní terminál v balíčku SwiftSSH2, zobrazení přes SwiftTerm na Macu, iPhonu a iPadu
+- [x] Přihlášení heslem i klíčem ed25519, který vznikne v zařízení; změněný klíč serveru spojení zablokuje
+- [x] `vim` a `htop` se proti OpenSSH vykreslují správně i po změně velikosti
+- [x] Obnovení po výpadku a servery, které se nechovají jako OpenSSH (`testing/ssh/rude.py`)
+- [x] Nezávislá kontrola kódu, všech 9 nálezů opraveno
+- [ ] Skutečný Linux, Raspberry Pi a Synology, přihlášení klíčem i heslem
+- [ ] Skutečný iPhone a iPad, `tmux`
+- [ ] Import vlastních klíčů, které už existují jinde
+- [ ] Windows (SSH.NET a xterm.js, spolu s etapou 5)
 
 ### Etapa 7: VNC pro Linux a Raspberry Pi (M)
 

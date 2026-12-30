@@ -361,7 +361,7 @@ public final class SSHConnection: Sendable {
             return try await session.openShell(term: term, columns: columns, rows: rows)
         } catch SSHError.timedOut {
             throw TransportError.timedOut
-        } catch SSHError.transportClosed, SSHError.disconnected {
+        } catch SSHError.transportClosed, SSHError.transportFailed, SSHError.disconnected {
             throw TransportError.closed
         } catch {
             throw TransportError.tunnel(detail: explanation(of: error))

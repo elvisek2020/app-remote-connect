@@ -178,6 +178,97 @@ struct TerminalModelTests {
     }
 }
 
+/// Servery, které se nechovají jako OpenSSH (testing/ssh/rude.py).
+@MainActor
+@Suite(.serialized, .enabled(if: LiveSSH.port != nil))
+struct RudeServerTests {
+    private struct LockedKeychain: DeviceKeyStore {
+        func key() throws -> DeviceKey { throw KeychainError(status: errSecInteractionNotAllowed) }
+    }
+
+    /// Připojí se a počká, až relace skončí nebo selže.
+    private func outcome(
+        of user: String, port: UInt16? = LiveSSH.environment["SSH_TEST_RUDE_PORT"].flatMap(UInt16.init),
+        password: String = "cokoli", deviceKeys: any DeviceKeyStore = InMemoryDeviceKeyStore(), usesKey: Bool = false,
+        until isDone: (TerminalModel) -> Bool = { if case .ended = $0.phase { true } else if case .failed = $0.phase { true } else { false } }
+    ) async -> (model: TerminalModel, text: String) {
+        var profile = ConnectionProfile(kind: .ssh, host: "127.0.0.1", port: port, username: user)
+        profile.usesDeviceKey = usesKey
+        let model = TerminalModel(profile: profile, services: SessionServices(
+            secrets: InMemorySecretStore(), hostKeys: InMemoryHostKeyStore(), deviceKeys: deviceKeys,
+            reconnectDelays: [.milliseconds(20), .milliseconds(50), .milliseconds(100)]
+        ))
+        var text = ""
+        model.attach { text += String(decoding: $0, as: UTF8.self) }
+        model.connect()
+        for _ in 0..<1500 where !isDone(model) {
+            switch model.pendingPrompt?.prompt {
+            case .hostKey: model.answerPrompt(.trustHostKey(remember: true))
+            case .credentials: model.answerPrompt(.credentials(username: user, password: password))
+            default: break
+            }
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        return (model, text)
+    }
+
+    @Test func errorOutputIsShownAndTheSessionEnds() async {
+        let (model, text) = await outcome(of: "stderr")
+        #expect(model.phase == .ended(.remoteClosed(detail: nil)))
+        #expect(text.contains("ucet je zablokovany"))
+    }
+
+    @Test(arguments: 0..<5) func aConnectionClosedRightAfterTheShellIsNotALoss(_: Int) async {
+        let (model, text) = await outcome(of: "abrupt")
+        #expect(model.phase == .ended(.remoteClosed(detail: nil)))
+        #expect(text.contains("posledni radek"))
+        #expect(!text.contains("přerušilo"))
+    }
+
+    @Test func aRefusedTerminalIsNotRetriedButADropIs() async {
+        guard case .failed(.permissionDenied) = await outcome(of: "refuse").model.phase else { Issue.record("odmítnutí"); return }
+        guard case .failed(.unreachable) = await outcome(of: "drop").model.phase else { Issue.record("přerušení"); return }
+    }
+
+    @Test func aServerThatAlwaysDropsIsGivenUp() async {
+        let (model, text) = await outcome(of: "flaky")
+        guard case .ended(.connectionLost) = model.phase else { Issue.record("\(model.phase)"); return }
+        #expect(text.components(separatedBy: "přerušilo").count - 1 == 3)
+    }
+
+    @Test func aServerThatClosesBeforeTheHandshakeCanBeRetried() async throws {
+        let listener = socket(AF_INET, SOCK_STREAM, 0)
+        var address = sockaddr_in()
+        address.sin_family = sa_family_t(AF_INET)
+        address.sin_addr.s_addr = inet_addr("127.0.0.1")
+        var length = socklen_t(MemoryLayout<sockaddr_in>.size)
+        withUnsafeMutablePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                _ = bind(listener, $0, length)
+                _ = getsockname(listener, $0, &length)
+            }
+        }
+        listen(listener, 5)
+        Thread.detachNewThread {
+            while case let client = accept(listener, nil, nil), client >= 0 { close(client) }
+        }
+        defer { close(listener) }
+        let (model, _) = await outcome(of: "tester", port: UInt16(bigEndian: address.sin_port))
+        guard case .failed(let failure) = model.phase else { Issue.record("\(model.phase)"); return }
+        #expect(SessionModel.isWorthRetrying(failure))
+    }
+
+    @Test func anUnreadableDeviceKeyFallsBackToThePassword() async {
+        let (model, _) = await outcome(
+            of: "tester", port: LiveSSH.port, password: LiveSSH.password, deviceKeys: LockedKeychain(), usesKey: true,
+            until: { $0.phase == .connected }
+        )
+        #expect(model.phase == .connected)
+        #expect(model.notice?.hasPrefix("Klíč tohoto zařízení nejde načíst") == true)
+        await model.close()
+    }
+}
+
 struct DeviceKeyTests {
     @Test func survivesStorage() throws {
         let key = DeviceKey()
