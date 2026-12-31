@@ -4,6 +4,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 DATA="${TMPDIR:-/tmp}/remoteapps-device"; WORK="$(mktemp -d)"
+APP="$DATA/Build/Products/Release-iphoneos/RemoteApps.app"
 trap 'rm -rf "$WORK"' EXIT
 
 xcrun devicectl list devices --json-output "$WORK/devices.json" >/dev/null
@@ -40,13 +41,17 @@ fi
 
 echo "==> Sestavuji pro: $name"
 xcodegen generate --quiet
+# Když se od minula změnil jen profil nebo ikony, Xcode je vymění, ale aplikaci znovu nepodepíše. Bez ní začne balíček znovu.
+rm -rf "$APP"
 # Zařízení, které Apple účet ještě nezná, se do něj při sestavení přidá.
 xcodebuild build -project RemoteApps.xcodeproj -scheme RemoteApps -configuration Release -destination "platform=iOS,id=$udid" \
     -derivedDataPath "$DATA" -allowProvisioningUpdates -allowProvisioningDeviceRegistration >"$WORK/build.log" 2>&1 ||
     { grep -E "error: " "$WORK/build.log" | sort -u >&2 || tail -20 "$WORK/build.log" >&2; exit 1; }
 
+codesign --verify --deep --strict "$APP" || { echo "Podpis sestavené aplikace nesedí, nic se nenahrálo." >&2; exit 1; }
+
 echo "==> Nahrávám"
-xcrun devicectl device install app --device "$udid" "$DATA/Build/Products/Release-iphoneos/RemoteApps.app" >"$WORK/install.log" 2>&1 ||
+xcrun devicectl device install app --device "$udid" "$APP" >"$WORK/install.log" 2>&1 ||
     { cat "$WORK/install.log" >&2; exit 1; }
 xcrun devicectl device process launch --device "$udid" --terminate-existing cz.elvisek.remoteapps >"$WORK/launch.log" 2>&1 ||
     { echo "Aplikace je nahraná, ale nespustila se. Odemkni zařízení a otevři ji ručně:" >&2; cat "$WORK/launch.log" >&2; exit 1; }
