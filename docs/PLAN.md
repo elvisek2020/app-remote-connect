@@ -36,7 +36,7 @@ flowchart TB
     UI2 --> SSH
     UI2 --> RDP2
   end
-  SH["shared: formát profilů, testovací vektory, nahrané relace"]
+  SH["Společné: formát profilů a testovací vektory"]
   SH -.-> RK
   SH -.-> CORE
 ```
@@ -48,9 +48,10 @@ flowchart TB
 | Terminál na Apple | SwiftTerm, přesně 1.99.6 | SSH terminál |
 | RDP na Apple | IronRDP v Rustu, připojený jako knihovna; záloha FreeRDP | Relace Windows přímo v okně aplikace |
 | Windows jádro | C#, `net10.0`, bez závislosti na Windows | Přepis přihlášení a obrazu z Marionette; testuje se už na Macu |
-| Windows aplikace | WPF, `net10.0-windows`, vykreslování přes Direct3D 11 | Okna, klávesnice, Credential Manager |
+| Windows logika | C#, `net10.0`, knihovna `RemoteApps.Kit` | Profily, relace, převod kláves, schránka; testuje se už na Macu |
+| Windows aplikace | WPF, `net10.0-windows`, vykreslování přes `WriteableBitmap`; Direct3D 11 jen když by to nestačilo | Okna, klávesnice, Credential Manager |
 | Terminál na Windows | SSH.NET a xterm.js ve WebView2 | SSH terminál a tunel pro VNC |
-| `shared/` | JSON schéma a binární vzorky | Obě jádra musí projít stejnými testy |
+| Společné testy | Vzorky a vektory vytvořené Swiftem, zkušební Mac `testing/mac` | Obě jádra musí projít stejnými testy |
 
 ### Proč ne jiná varianta
 
@@ -150,19 +151,26 @@ Vlastní ovládání, ne zmenšený iPad.
 
 **Záloha:** když by výkon nestačil ani s H.264, použijeme FreeRDP. Kerberos by se musel sestavovat zvlášť a kvůli častým bezpečnostním opravám se musí pravidelně aktualizovat.
 
-### Etapa 4: jádro pro Windows a první obraz (L)
+### Etapa 4: jádro pro Windows a první obraz (hotovo až na skutečné PC)
 
-Může začít kdykoli po etapě 0. Jádro vzniká a testuje se na Macu, na Windows se hned ověří obraz.
+Jádro `windows/src/Rfb.Core` je přepis z Marionette. Umí jen přihlášení typem 36 a šifrovanou relaci ve standardním režimu.
 
-**Hotovo, když:**
-- C# jádro projde stejnými testovacími vektory jako Swift a z téže nahrané relace vytvoří shodné pixely;
-- 100 přihlášení po sobě uspěje, každé do 2 s;
-- hodina fuzzingu proběhne bez pádu;
-- na skutečném x64 PC je vidět živá plocha Macu a umělé 5K snímky běží aspoň 30 fps.
+- [x] Stejné testovací vektory jako ve Swiftu; dekodér dává ve 401 případech shodné pixely i chyby
+- [x] Celé relace proti zkušebnímu Macu ve Swiftu (`testing/mac/test.sh`), včetně falešného Macu, chybějícího šifrování a výpadků
+- [x] 100 přihlášení po sobě, nejdelší 0,2 s (zkušební Mac počítá jen 1 000 kol PBKDF2, skutečný asi 156 000)
+- [x] Nezávislá kontrola kódu, všech 13 nálezů opraveno
+- [ ] Hodina fuzzingu (zatím 90 s bez problému, `rfb-cli fuzz`)
+- [ ] Skutečné x64 PC: živá plocha Macu, umělé 5K snímky aspoň 30 fps (`rfb-cli bench`; na Macu s M4 25 až 244 fps podle obsahu)
 
 **Záloha:** pokud bude dekodér v C# pomalý, použijeme jen pro něj malou knihovnu v Rustu z projektu zdesk (MIT).
 
-### Etapa 5: aplikace pro Windows (L)
+### Etapa 5: aplikace pro Windows (první verze, čeká na zkoušku na skutečných Windows)
+
+- [x] Knihovna připojení, úprava, přihlášení, relace s obrazem, klávesnicí, myší a schránkou, ukázkový Mac
+- [x] `windows/build.sh` sestaví na Macu jeden soubor `RemoteApps.exe`
+- [x] Průchod ve Wine: přihlášení ke zkušebnímu Macu, obraz, Ctrl+C jako ⌘C, Alt+Tab jako ⌘Tab, schránka, uložené heslo
+- [ ] Zkouška na skutečných Windows
+- [ ] SSH tunel, ikona, instalační balíček MSIX a podpis
 
 **Hotovo, když:**
 - platí cíle pro obraz a odezvu z etapy 1, měřené na skutečném PC, ne ve virtuálu;
@@ -203,9 +211,8 @@ Jen to, co bude po několika týdnech používání skutečně chybět: zachytá
 apple/            project.yml, App/{Shared,iOS,macOS}, Packages/
 rdp/              knihovna RDP v Rustu (core), zkušební nástroj (spike)
 vendor/marionette/  9 balíčků, NOTICE, licence, vlastní úpravy v patches/
-windows/          Rfb.Core, Rfb.Cli, RemoteApp.Win, tests
-shared/           profile.schema.json, vectors/
-testing/          compose.yml pro VNC, SSH a RDP servery, postup testů na Macu
+windows/          Rfb.Core (jádro), Rfb.Cli (zkoušky), RemoteApps.Kit (logika), RemoteApps.Win (okna), tests
+testing/          zkušební Mac, SSH a RDP servery, Wine pro okna Windows
 docs/             PRD, tento plán
 ```
 
@@ -215,7 +222,7 @@ Kontrola v CI: sestavení selže, pokud se do aplikace dostane kód pod GPL. Nes
 
 | Položka | Stav a doporučení |
 |---|---|
-| Xcode 27.3, .NET 11, xcodegen | Nainstalováno. Testy pro `net10.0` budou potřebovat i runtime .NET 10. |
+| Xcode 27.3, .NET 11, xcodegen | Nainstalováno. Stačí i pro `net10.0` a WPF: testy běží na runtime 11 (`RollForward`) a `.exe` v sobě nese vlastní .NET 10. |
 | Rust | Nainstalovaný 1.101 v `~/.cargo` a `~/.rustup`, profil shellu beze změny |
 | Apple účet | Xcode ukazuje bezplatný tým: aplikace na iPhonu a iPadu se musí každých 7 dní znovu nainstalovat. Placený účet (99 USD ročně) až při denním používání. |
 | Podpis pro Windows | Vlastní certifikát a MSIX; instalace vyžaduje práva správce. Azure Artifact Signing není pro jednotlivce z ČR dostupný. |

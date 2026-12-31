@@ -1,0 +1,10 @@
+<Application x:Class="RemoteApps.Win.App"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             ThemeMode="System"
+             ShutdownMode="OnLastWindowClose">
+    <Application.Resources>
+        <!-- Windows 11 má novější písmo, Windows 10 jen starší se stejnými kódy ikon. -->
+        <FontFamily x:Key="Icons">Segoe Fluent Icons, Segoe MDL2 Assets</FontFamily>
+    </Application.Resources>
+</Application>

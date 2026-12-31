@@ -1,6 +1,6 @@
 # RemoteApps
 
-Vlastní klient pro vzdálený přístup na Mac, iPad a iPhone, později i Windows. Pilotní verze umí Sdílení obrazovky macOS (VNC s přihlášením účtem Macu, volitelně přes SSH tunel), Vzdálenou plochu Windows (RDP s přihlášením NLA) a SSH terminál. Co přijde dál, je v [docs/PLAN.md](docs/PLAN.md).
+Vlastní klient pro vzdálený přístup na Mac, iPad, iPhone a Windows. Aplikace pro Windows zatím umí jen připojení k Macu, víc je v [windows/README.md](windows/README.md). Pilotní verze pro Apple umí Sdílení obrazovky macOS (VNC s přihlášením účtem Macu, volitelně přes SSH tunel), Vzdálenou plochu Windows (RDP s přihlášením NLA) a SSH terminál. Co přijde dál, je v [docs/PLAN.md](docs/PLAN.md).
 
 ## Sestavení
 
@@ -56,6 +56,8 @@ Testy ovládání běží v simulátoru přes schéma `iOSUITests`. Testy převz
 | `apple/Packages/RemoteKit` | Profily, hesla, relace, vstup (`RemoteKit`) a plocha s obrazem (`RemoteSurface`) |
 | `apple/Packages/RdpBackend` | Relace RDP ve Swiftu |
 | `rdp` | Knihovna RDP v Rustu (`core`), nástroj na zkoušku přihlášení (`spike`) a [upravené knihovny](rdp/vendor/README.md) |
+| `windows` | Aplikace pro Windows v C#, viz [README](windows/README.md) |
+| `testing` | Zkušební servery: Mac, SSH, RDP, a Wine pro okna Windows |
 | `vendor/marionette` | Převzaté balíčky, viz [UPSTREAM.md](vendor/marionette/UPSTREAM.md) |
 | `vendor/swiftterm` | Emulátor terminálu, viz [UPSTREAM.md](vendor/swiftterm/UPSTREAM.md) |
 | `docs` | Zadání a plán |
@@ -64,7 +66,7 @@ Testy ovládání běží v simulátoru přes schéma `iOSUITests`. Testy převz
 
 - K Macu se aplikace připojí jen přihlášením, při kterém Mac prokáže znalost hesla (SRP), a jen šifrovaně. Slabší přihlášení odmítne.
 - K Windows se připojí jen přes NLA. Certifikát, který neověří systém, musíš schválit a heslo odejde až potom. Změněný certifikát spojení zablokuje.
-- Hesla jsou jen v Klíčence. Profily v `Application Support/RemoteApps` žádné heslo neobsahují.
+- Hesla jsou jen v Klíčence, ve Windows ve Správci přihlašovacích údajů. Profily v `Application Support/RemoteApps` žádné heslo neobsahují.
 - Změněný klíč SSH serveru spojení zablokuje.
 - SSH klíč zařízení vzniká v něm a jeho tajná část zůstává v Klíčence. Na server patří jen veřejný řádek.
 - Importovaný SSH klíč je jen v Klíčence zařízení a jinam se nepřenáší. Klíč chráněný heslem zůstává zašifrovaný i v ní; heslo k němu se uloží, jen když to povolíš.

@@ -240,6 +240,9 @@ final class ScriptedMac: Sendable {
         /// The folder under a viewer's drag when it is let go, which the Mac then names. `nil` for
         /// something that takes no files (an app's window, the Dock): the Mac says nothing at all.
         var dropFolder: String? = "/Users/tester/Desktop"
+        /// RemoteApps: sees every session message first; true means it answered instead of the
+        /// script. Then the picture is its own as well (`StandInServer.swift`).
+        var takesOver: (@Sendable (ScriptedMac, Received) -> Bool)?
     }
 
     /// What a Mac does with virtual displays and media offers. The defaults are what a Mac on
@@ -292,6 +295,8 @@ final class ScriptedMac: Sendable {
         case encryption(command: UInt16)
         case framed(type: UInt8, length: Int)
         case pasteboardFetch(token: UInt32)
+        /// RemoteApps: the viewer's own pasteboard (`0x1f`).
+        case pasteboard(PasteboardData)
         /// An event message (scroll, gesture): its kind and the whole message as sent.
         case event(kind: UInt16, message: Data)
         /// The requested mode of each virtual display, and whether they may be resized live.
@@ -369,7 +374,7 @@ final class ScriptedMac: Sendable {
         (outbox, outboxContinuation) = AsyncStream.makeStream(of: Data.self)
         (jobs, jobsContinuation) = AsyncStream.makeStream(of: (@Sendable () async -> Void).self)
         var picture = [UInt8](repeating: 0, count: options.width * options.height * 4)
-        for y in 0..<options.height {
+        for y in 0..<(options.takesOver == nil ? options.height : 0) { // RemoteApps
             for x in 0..<options.width {
                 picture.replaceSubrange(((y * options.width + x) * 4)..<((y * options.width + x) * 4 + 4), with: Self.pixel(x: x, y: y, generation: 0))
             }
@@ -649,6 +654,14 @@ final class ScriptedMac: Sendable {
         case ClientMessageType.pasteboardFetch:
             try reader.skip(3)
             return .pasteboardFetch(token: try reader.u32())
+        case ClientMessageType.pasteboardData: // RemoteApps
+            try reader.skip(3)
+            let token = try reader.u32()
+            let inflatedLength = try reader.u32()
+            return .pasteboard(PasteboardData(
+                isPromisesOnly: false, token: token, uncompressedLength: inflatedLength,
+                compressed: try reader.take(Int(try reader.u32()))
+            ))
         case ClientMessageType.setDisplay:
             let all = try reader.u8() != 0
             try reader.skip(2)
@@ -1126,6 +1139,7 @@ final class ScriptedMac: Sendable {
                     $0.messages.append(message)
                     if let sealed { $0.sealedInput.append(sealed) }
                 }
+                if options.takesOver?(self, message) == true { continue } // RemoteApps
                 switch message {
                 case .drag(let token, let names):
                     // An empty one calls the drag off: the release that follows drops nothing.

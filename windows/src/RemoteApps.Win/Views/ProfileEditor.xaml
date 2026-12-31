@@ -1,0 +1,44 @@
+<Window x:Class="RemoteApps.Win.Views.ProfileEditor"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Width="480" SizeToContent="Height" ResizeMode="NoResize" ShowInTaskbar="False" UseLayoutRounding="True" WindowStartupLocation="CenterOwner">
+    <StackPanel Margin="20,12,20,20">
+        <Label Content="_Adresa" Target="{Binding ElementName=Host}" Padding="0,0,0,4" />
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="90" />
+            </Grid.ColumnDefinitions>
+            <TextBox x:Name="Host" TextChanged="OnChanged" AutomationProperties.HelpText="Například mac.local nebo 192.168.1.10" />
+            <Label Grid.Column="1" Content="P_ort" Target="{Binding ElementName=Port}" Padding="12,0,8,0" VerticalAlignment="Center" />
+            <TextBox x:Name="Port" Grid.Column="2" TextChanged="OnChanged" MaxLength="5" />
+        </Grid>
+        <TextBlock x:Name="AddressHint" Text="Například mac.local nebo 192.168.1.10" FontSize="12" Margin="0,4,0,0" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+        <TextBlock x:Name="PortProblem" Text="Port musí být číslo od 1 do 65535." FontSize="12" Margin="0,4,0,0" Visibility="Collapsed"
+                   Foreground="{DynamicResource SystemFillColorCriticalBrush}" AutomationProperties.LiveSetting="Polite" />
+
+        <Label Content="_Název (volitelný)" Target="{Binding ElementName=ProfileName}" Padding="0,12,0,4" />
+        <TextBox x:Name="ProfileName" TextChanged="OnChanged" />
+
+        <Label Content="_Uživatel na Macu" Target="{Binding ElementName=Username}" Padding="0,12,0,4" />
+        <TextBox x:Name="Username" TextChanged="OnChanged" AutomationProperties.HelpText="Jméno účtu" />
+
+        <CheckBox x:Name="SharesClipboard" Content="_Společná textová schránka" Margin="0,16,0,0" />
+
+        <StackPanel x:Name="TunnelSection" Visibility="Collapsed" Margin="0,8,0,0">
+            <CheckBox x:Name="UsesTunnel" Content="Připojit přes SSH _tunel" />
+            <TextBlock TextWrapping="Wrap" FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                       Text="SSH tunel zatím umí jen aplikace pro Mac, iPad a iPhone. Když ho vypneš, připojí se Windows na adresu Macu přímo, třeba přes VPN." />
+        </StackPanel>
+
+        <TextBlock TextWrapping="Wrap" FontSize="12" Margin="0,16,0,0" Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                   Text="Na Macu zapni Nastavení › Obecné › Sdílení › Sdílení obrazovky. Kvůli kritické chybě CVE-2026-65400 potřebuje aspoň macOS 26.6.1, 15.7.9 nebo 14.8.9." />
+
+        <DockPanel Margin="0,20,0,0" LastChildFill="False">
+            <Button x:Name="ForgetButton" Content="Zapomenout uložené _heslo" Click="OnForget" />
+            <Button DockPanel.Dock="Right" Content="Zrušit" IsCancel="True" MinWidth="80" Margin="8,0,0,0" />
+            <Button x:Name="SaveButton" DockPanel.Dock="Right" Content="Uložit" IsDefault="True" Click="OnSave" MinWidth="80" Style="{DynamicResource AccentButtonStyle}" />
+        </DockPanel>
+    </StackPanel>
+</Window>

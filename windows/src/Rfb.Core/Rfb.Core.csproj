@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <!-- I v ladicím sestavení: neoptimalizovaná aritmetika přihlášení a dekodér jsou desetkrát pomalejší. -->
+    <Optimize>true</Optimize>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Rfb.Core.Tests" />
+    <InternalsVisibleTo Include="rfb-cli" />
+    <EmbeddedResource Include="Keyboard/MacKeyboardLayouts.txt" LogicalName="MacKeyboardLayouts.txt" />
+  </ItemGroup>
+</Project>

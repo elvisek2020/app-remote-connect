@@ -18,3 +18,4 @@ target/
 rdp/**/*.png
 rdp/**/certifikaty.txt
 __pycache__/
+windows/out/

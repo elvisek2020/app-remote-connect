@@ -18,6 +18,8 @@ V kódu jsou označené slovem `RemoteApps`. Při přechodu na novější verzi 
 - `SSHChannel.isFreed` je čitelné v celém balíčku a kontroluje se před čtením a zápisem, aby se nesáhlo na uvolněný kanál.
 - `TCPByteStream.map` hlásí přerušené spojení (reset) jako ztrátu sítě, ne jako řádné ukončení, aby se obnovilo samo.
 
+- V testech balíčku AppleScreenSharing je naše `StandInServer.swift`: zpřístupní `ScriptedMac` přes TCP pro klienta ve Windows (`testing/mac/serve.sh`). `ScriptedMac.swift` kvůli tomu zná schránku od klienta a volbu `takesOver`; bez ní se chová jako dřív.
+
 ## Knihovny třetích stran
 
 OpenSSL, libsrtp a libssh2 stahuje `vendor/bootstrap.sh` v pevně daných commitech.
