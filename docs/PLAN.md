@@ -98,13 +98,13 @@ Každá etapa končí něčím, co jde spustit. Velikost je relativní.
 
 ### Etapa 0: základ (hotovo až na zkoušku se skutečným Macem)
 
-- [x] Lokální git repozitář, převzatých 9 balíčků, sestavení jedním skriptem
+- [x] Git repozitář, převzatých 9 balíčků, sestavení jedním skriptem
 - [x] Testy balíčků na tomto Macu. Jediný neprojde kvůli síti: čeká na adresu, která mlčí, ale místní síť ji hned odmítne.
 - [x] Jádro `RemoteKit`: profily, Klíčenka, klíče SSH serverů, relace, obnovení spojení, schránka
 - [x] Aplikace se spustí na Macu a v simulátorech iPhonu a iPadu, ovládání ověřené na zkušebním Macu (`testing/mac/ui-test.sh`)
 - [ ] Přihlášení ke skutečnému Macu 20× z 20, medián do 2 s
 - [ ] Špatné heslo skončí chybou do 3 s a v logu Macu není pokus o typ 30
-- [ ] Spuštění na skutečném iPhonu a iPadu
+- [ ] Spuštění na skutečném iPhonu a iPadu podle [ZKOUSKA-IPAD.md](ZKOUSKA-IPAD.md); podepsané sestavení a skript na nahrání jsou hotové
 - [ ] Chování Macu, který spí, nemá monitor nebo po restartu čeká na FileVault
 
 ### Etapa 1: Mac (L)
@@ -235,7 +235,7 @@ Kontrola v CI: sestavení selže, pokud se do aplikace dostane kód pod GPL. Nes
 |---|---|
 | Xcode 27.3, .NET 11, xcodegen | Nainstalováno. Stačí i pro `net10.0` a WPF: testy běží na runtime 11 (`RollForward`) a `.exe` v sobě nese vlastní .NET 10. |
 | Rust | Nainstalovaný 1.101 v `~/.cargo` a `~/.rustup`, profil shellu beze změny |
-| Apple účet | Xcode ukazuje bezplatný tým: aplikace na iPhonu a iPadu se musí každých 7 dní znovu nainstalovat. Placený účet (99 USD ročně) až při denním používání. |
+| Apple účet | Podpis pro iPhone a iPad platí rok, pak stačí aplikaci znovu nahrát (`apple/install.sh`). |
 | Podpis pro Windows | Vlastní certifikát a MSIX; instalace vyžaduje práva správce. Azure Artifact Signing není pro jednotlivce z ČR dostupný. |
 | Windows pro testy | Virtuál VMware Fusion 26H2 na běžné zkoušení, skutečné x64 PC na měření výkonu |
 | Mac pro testy | Virtuál s macOS 27.3 (zhruba 36 GB) a skutečný Mac pro 5K a více monitorů. Se 16 GB RAM spouštět jen jeden virtuál najednou. |

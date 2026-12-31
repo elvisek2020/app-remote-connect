@@ -30,6 +30,12 @@ cd apple && xcodegen generate && open RemoteApps.xcodeproj
 
 Schéma `RemoteApps` spustíš na Macu, v simulátoru i na zařízení.
 
+Do připojeného iPadu nebo iPhonu nahraje aplikaci tenhle skript, příprava zařízení a seznam ke zkoušce jsou v [docs/ZKOUSKA-IPAD.md](docs/ZKOUSKA-IPAD.md):
+
+```bash
+apple/install.sh
+```
+
 ## Testy
 
 ```bash
@@ -66,7 +72,7 @@ Testy převzatých balíčků spustí `vendor/test.sh`.
 | `testing` | Zkušební servery: Mac, SSH, RDP, testy stránky terminálu a Wine pro okna Windows |
 | `vendor/marionette` | Převzaté balíčky, viz [UPSTREAM.md](vendor/marionette/UPSTREAM.md) |
 | `vendor/swiftterm` | Emulátor terminálu, viz [UPSTREAM.md](vendor/swiftterm/UPSTREAM.md) |
-| `docs` | Zadání a plán |
+| `docs` | Zadání, plán a zkouška na iPadu |
 
 ## Bezpečnost
 

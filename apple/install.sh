@@ -1,0 +1,46 @@
+#!/bin/bash
+# Sestaví podepsanou aplikaci, nahraje ji do připojeného iPadu nebo iPhonu a spustí ji.
+#   install.sh [část názvu zařízení]   název je potřeba, jen když je zařízení víc
+set -euo pipefail
+cd "$(dirname "$0")"
+DATA="${TMPDIR:-/tmp}/remoteapps-device"; WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+
+xcrun devicectl list devices --json-output "$WORK/devices.json" >/dev/null
+device="$(python3 -I - "$WORK/devices.json" "${1:-}" <<'PYTHON'
+import json, sys
+path, wanted = sys.argv[1:]
+found = []
+for device in json.load(open(path))["result"]["devices"]:
+    about = device["properties"]
+    hardware = about["hardware"]
+    if hardware.get("productFamily") in ("iPad", "iPhone") and hardware.get("reality") != "simulated":
+        found.append((about["state"]["name"], hardware["udid"], about["connection"].get("pairingState")))
+matching = [device for device in found if wanted.casefold() in device[0].casefold()]
+if not matching:
+    names = ", ".join(name for name, _, _ in found)
+    sys.exit(f"Zařízení „{wanted}“ nevidím. Vidím: {names}" if names else
+             "Žádný iPad ani iPhone nevidím. Připoj ho kabelem, odemkni ho a potvrď na něm důvěru tomuto počítači.")
+if len(matching) > 1:
+    sys.exit("Zařízení je víc, přidej část názvu: " + ", ".join(name for name, _, _ in matching))
+name, udid, pairing = matching[0]
+if pairing != "paired":
+    sys.exit(f"{name} není s tímto Macem spárovaný. Odemkni ho a potvrď na něm důvěru tomuto počítači.")
+print(udid, name)
+PYTHON
+)"
+udid="${device%% *}"; name="${device#* }"
+
+echo "==> Sestavuji pro: $name"
+xcodegen generate --quiet
+# Zařízení, které Apple účet ještě nezná, se do něj při sestavení přidá.
+xcodebuild build -project RemoteApps.xcodeproj -scheme RemoteApps -configuration Release -destination "platform=iOS,id=$udid" \
+    -derivedDataPath "$DATA" -allowProvisioningUpdates -allowProvisioningDeviceRegistration >"$WORK/build.log" 2>&1 ||
+    { grep -E "error: " "$WORK/build.log" | sort -u >&2 || tail -20 "$WORK/build.log" >&2; exit 1; }
+
+echo "==> Nahrávám"
+xcrun devicectl device install app --device "$udid" "$DATA/Build/Products/Release-iphoneos/RemoteApps.app" >"$WORK/install.log" 2>&1 ||
+    { cat "$WORK/install.log" >&2; exit 1; }
+xcrun devicectl device process launch --device "$udid" --terminate-existing cz.elvisek.remoteapps >"$WORK/launch.log" 2>&1 ||
+    { echo "Aplikace je nahraná, ale nespustila se. Odemkni zařízení a otevři ji ručně:" >&2; cat "$WORK/launch.log" >&2; exit 1; }
+echo "RemoteApps běží na: $name"
