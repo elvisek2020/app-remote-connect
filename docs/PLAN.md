@@ -105,7 +105,7 @@ Každá etapa končí něčím, co jde spustit. Velikost je relativní.
 - [ ] Přihlášení ke skutečnému Macu 20× z 20, medián do 2 s
 - [ ] Špatné heslo skončí chybou do 3 s a v logu Macu není pokus o typ 30
 - [x] Skutečný iPad: ovládání Macu, schránka, obnovení spojení, Vysoký výkon a SSH, viz [ZKOUSKA-IPAD.md](ZKOUSKA-IPAD.md) (potvrzeno 31. 12. 2026)
-- [ ] Skutečný iPhone
+- [x] Skutečný iPhone: ovládání Macu a SSH (potvrzeno 31. 12. 2026)
 - [ ] Chování Macu, který spí, nemá monitor nebo po restartu čeká na FileVault
 
 ### Etapa 1: Mac (L)
@@ -194,7 +194,7 @@ Jádro `windows/src/Rfb.Core` je přepis z Marionette. Umí jen přihlášení t
 - [x] Skutečný server (potvrzeno 30. 12. 2026)
 - [ ] Projít zvlášť Raspberry Pi a Synology, klíčem i heslem
 - [x] Skutečný iPad, `tmux` (potvrzeno 31. 12. 2026)
-- [ ] Skutečný iPhone
+- [x] Skutečný iPhone (potvrzeno 31. 12. 2026)
 - [x] Import vlastních klíčů Ed25519, RSA a ECDSA (OpenSSH, PEM, PKCS#8, i chráněné heslem), ze souboru nebo schránky; nezávislá kontrola, všechny nálezy opravené
 - [ ] Podle potřeby: klíče i pro SSH tunel k Macu, bezpečnostní klíče (YubiKey), soubory PuTTY
 - [x] Aplikace pro Windows: terminál i import klíčů, 143 testů proti OpenSSH v Dockeru, stránka terminálu vyzkoušená v Chromu
@@ -214,9 +214,22 @@ Místo ovladače Microsoftu používáme stejnou knihovnu jako na Apple zaříze
 - [x] Nezávislá kontrola SSH, RDP a oken, všech 9 potvrzených nálezů opraveno
 - [ ] Skutečné Windows proti skutečným Windows podle `windows/README.md`
 
+### Etapa S: knihovna, přenos a synchronizace (hotovo až na přenos se skutečnými Windows)
+
+- [x] Složky s názvem, ikonou a barvou ve všech aplikacích
+- [x] Export a import připojení včetně hesel a SSH klíčů, stejný soubor pro Apple i Windows ([FORMAT.md](FORMAT.md), vzorek v `testing/export`)
+- [x] Přenos ověřený v obou směrech i zpět: 22 knihoven, 600 dvojic náhodných importů a 821 poškozených nebo podvržených souborů
+- [x] Synchronizace iPhonu, iPadu a Macu přes Klíčenku na iCloudu, zapíná se na každém zařízení zvlášť
+- [x] Úvodní obrázek, stejně velká tlačítka na hlavní stránce i na kartě po konci relace, nižší lišta nad klávesnicí na iPhonu
+- [x] Synchronizace mezi skutečným iPhonem a iPadem, stažení připojení a složky do skutečného Macu (31. 12. 2026)
+- [ ] Zbylé body synchronizace podle [ZKOUSKA-IPAD.md](ZKOUSKA-IPAD.md)
+- [ ] Přenos mezi skutečnými Windows a iPhonem
+
+**Proč Klíčenka, a ne úložiště iCloudu:** osobnímu týmu zdarma Apple oprávnění pro iCloud nepovolí. Položky v Klíčence na iCloudu ho nepotřebují a jsou šifrované mezi zařízeními. Klíč zařízení, schválené klíče serverů a certifikáty se nepřenášejí nikdy.
+
 ### Etapa 9: volitelné doplňky
 
-Jen to, co bude po několika týdnech používání skutečně chybět: zachytávání systémových zkratek na Macu, sdílená složka s profily, typ 33, SSH agent, zvuk, přenos souborů.
+Jen to, co bude po několika týdnech používání skutečně chybět: zachytávání systémových zkratek na Macu, typ 33, SSH agent, zvuk, přenos souborů.
 
 ## 5. Struktura repozitáře
 
@@ -237,7 +250,7 @@ Kontrola v CI: sestavení selže, pokud se do aplikace dostane kód pod GPL. Nes
 |---|---|
 | Xcode 27.3, .NET 11, xcodegen | Nainstalováno. Stačí i pro `net10.0` a WPF: testy běží na runtime 11 (`RollForward`) a `.exe` v sobě nese vlastní .NET 10. |
 | Rust | Nainstalovaný 1.101 v `~/.cargo` a `~/.rustup`, profil shellu beze změny |
-| Apple účet | Podpis pro iPhone a iPad platí rok, pak stačí aplikaci znovu nahrát (`apple/install.sh`). |
+| Apple účet | Osobní tým zdarma, bez oprávnění pro iCloud. Podpis pro iPhone a iPad platí rok, pak stačí aplikaci znovu nahrát (`apple/install.sh`). |
 | Podpis pro Windows | Vlastní certifikát a MSIX; instalace vyžaduje práva správce. Azure Artifact Signing není pro jednotlivce z ČR dostupný. |
 | Windows pro testy | Virtuál VMware Fusion 26H2 na běžné zkoušení, skutečné x64 PC na měření výkonu |
 | Mac pro testy | Virtuál s macOS 27.3 (zhruba 36 GB) a skutečný Mac pro 5K a více monitorů. Se 16 GB RAM spouštět jen jeden virtuál najednou. |
@@ -272,9 +285,9 @@ Kontrola v CI: sestavení selže, pokud se do aplikace dostane kód pod GPL. Nes
 
 **Ověřeno spuštěním:** sestavení a testy balíčků, vlastní testy, ovládání zkušebního Macu v simulátorech.
 
-**Ověřeno na skutečném iPadu:** ovládání Macu a SSH terminál.
+**Ověřeno na skutečném iPadu a iPhonu:** ovládání Macu a SSH terminál.
 
-**Neověřeno:** běh na skutečném iPhonu, RDP na skutečném iPhonu a iPadu. Odezva a fps jsou cíle, ne naměřené hodnoty.
+**Neověřeno:** RDP na skutečném iPhonu a iPadu. Odezva a fps jsou cíle, ne naměřené hodnoty.
 
 ## Hlavní zdroje
 

@@ -545,10 +545,17 @@ public final class SessionModel: RemoteConnection, Identifiable {
     }
 
     /// Klávesa z lišty: stisk a uvolnění s modifikátory, které jsou právě zapnuté.
-    public func tapKey(_ key: KeyCode) {
+    ///
+    /// - Parameter isRepeat: Klávesa je pořád držená, takže modifikátor pro další klávesu platí dál, dokud ji uživatel
+    ///   nepustí (`releaseHeldKey`).
+    public func tapKey(_ key: KeyCode, isRepeat: Bool = false) {
         guard phase == .connected else { return }
         for event in KeyTranslator().stroke(key, modifiers: keyboard.modifiers) { send(event) }
-        consumeOneShots()
+        if !isRepeat { consumeOneShots() }
+    }
+
+    public func releaseHeldKey() {
+        if phase == .connected { consumeOneShots() }
     }
 
     public func tapModifier(_ modifier: ModifierLatch.Modifier) {

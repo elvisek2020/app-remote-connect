@@ -1,11 +1,6 @@
 import Foundation
 import Observation
 
-public enum ProfileStoreError: Error, Equatable {
-    /// Soubor zapsala novější verze aplikace.
-    case newerSchema(Int)
-}
-
 /// Profily na disku, jeden soubor JSON na profil. Poškozený nebo novější soubor zůstane beze změny
 /// a ostatní se načtou.
 @MainActor
@@ -15,10 +10,12 @@ public final class ProfileStore {
     /// Názvy souborů, které se nepodařilo přečíst.
     public private(set) var unreadableFiles: [String] = []
 
-    private let directory: URL
+    @ObservationIgnored let files: ItemFiles<ConnectionProfile>
+    @ObservationIgnored var onEvent: ((StoreEvent) -> Void)?
+    @ObservationIgnored private var isInBatch = false
 
     public init(directory: URL) {
-        self.directory = directory
+        files = ItemFiles(directory: directory)
         reload()
     }
 
@@ -29,52 +26,48 @@ public final class ProfileStore {
     public subscript(id: UUID) -> ConnectionProfile? { profiles.first { $0.id == id } }
 
     public func reload() {
-        var loaded: [ConnectionProfile] = []
-        var unreadable: [String] = []
-        let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
-        for file in files where file.pathExtension == "json" {
-            do {
-                let profile = try Self.decode(Data(contentsOf: file))
-                // Jméno souboru je klíč: kopie pod jiným jménem by přepisovala originál.
-                guard file.deletingPathExtension().lastPathComponent == profile.id.uuidString else {
-                    unreadable.append(file.lastPathComponent)
-                    continue
-                }
-                loaded.append(profile)
-            } catch {
-                unreadable.append(file.lastPathComponent)
-            }
-        }
-        profiles = Self.sorted(loaded)
-        unreadableFiles = unreadable.sorted()
+        (profiles, unreadableFiles) = files.load()
+        onEvent?(.changed)
     }
 
-    public func save(_ profile: ConnectionProfile) throws {
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        try encoder.encode(profile).write(to: url(for: profile.id), options: .atomic)
-        profiles = Self.sorted(profiles.filter { $0.id != profile.id } + [profile])
+    /// Soubor, který tahle verze nedokáže přečíst, nepřepíše a vyhodí `ProfileStoreError`.
+    public func save(_ profile: ConnectionProfile) throws { try write(profile, modified: nil) }
+
+    /// Uloží úpravu a uklidí hesla, která k ní nepatří. V tomhle pořadí, protože nepovedené uložení nesmí o heslo připravit
+    /// ani ostatní zařízení, kdežto neuklizené heslo ničemu nevadí: jinému serveru se nepošle.
+    public func save(_ profile: ConnectionProfile, discardingFrom secrets: any SecretStore) throws {
+        let old = self[profile.id]
+        try save(profile)
+        if let old { try? secrets.discardInvalidated(from: old, to: profile) }
     }
+
+    func write(_ profile: ConnectionProfile, modified: Date?) throws {
+        try files.write(profile, modified: modified)
+        profiles = profiles.filter { $0.id != profile.id } + [profile]
+        if !isInBatch { finish() }
+    }
+
+    /// Víc uložení najednou: seřadí a ohlásí je až nakonec.
+    func together(_ work: () -> Void) {
+        isInBatch = true
+        work()
+        isInBatch = false
+        finish()
+    }
+
+    private func finish() {
+        profiles = ItemFiles.sorted(profiles)
+        onEvent?(.changed)
+    }
+
+    /// Čemu patří soubory, které nejde přečíst. Do takových se nesmí zapisovat.
+    var unreadableIDs: Set<UUID> { ItemFiles<ConnectionProfile>.ids(of: unreadableFiles) }
 
     public func delete(_ id: UUID) throws {
-        try FileManager.default.removeItem(at: url(for: id))
+        onEvent?(.deleting(id))
+        try files.remove(id)
         profiles.removeAll { $0.id == id }
     }
 
-    static func decode(_ data: Data) throws -> ConnectionProfile {
-        struct Header: Decodable { var schema: Int }
-        let schema = try JSONDecoder().decode(Header.self, from: data).schema
-        guard schema <= ConnectionProfile.currentSchema else { throw ProfileStoreError.newerSchema(schema) }
-        return try JSONDecoder().decode(ConnectionProfile.self, from: data)
-    }
-
-    private static func sorted(_ profiles: [ConnectionProfile]) -> [ConnectionProfile] {
-        profiles.sorted {
-            let order = $0.displayName.localizedStandardCompare($1.displayName)
-            return order == .orderedSame ? $0.id.uuidString < $1.id.uuidString : order == .orderedAscending
-        }
-    }
-
-    private func url(for id: UUID) -> URL { directory.appending(path: "\(id.uuidString).json") }
+    static func decode(_ data: Data) throws -> ConnectionProfile { try ItemFiles.decode(data) }
 }

@@ -18,6 +18,36 @@ public static class SshKeys
         return $"{algorithm} {Convert.ToBase64String(publicKey)} {(safe.Length == 0 ? "RemoteApps" : safe)}";
     }
 
+    /// <summary>
+    /// Soubor s klíčem se stejným obsahem, ale s Base64 v řádcích po 64 znacích; hlavičky nemění. Delší řádky OpenSSL odmítá
+    /// u starých klíčů s hlavičkou Proc-Type, ostatním formátům délka nevadí. Dřívější verze ukládala řádky po 70 znacích.
+    /// </summary>
+    public static byte[] Rewrapped(byte[] file)
+    {
+        const string Alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=";
+        if (!file.AsSpan().StartsWith("-----BEGIN "u8)) return file;
+        List<string> lines = [];
+        var base64 = new StringBuilder();
+        void Flush()
+        {
+            lines.AddRange(base64.ToString().Chunk(64).Select(chunk => new string(chunk)));
+            base64.Clear();
+        }
+        // Latin-1 zachová každý bajt, i kdyby v hlavičce bylo cokoli.
+        foreach (var line in Encoding.Latin1.GetString(file).Split('\n'))
+        {
+            if (line.Length > 0 && line.AsSpan().IndexOfAnyExcept(Alphabet) < 0)
+            {
+                base64.Append(line);
+                continue;
+            }
+            Flush();
+            lines.Add(line);
+        }
+        Flush();
+        return Encoding.Latin1.GetBytes(string.Join('\n', lines));
+    }
+
     public static string Fingerprint(this SshKeyInfo key) => Fingerprint(key.PublicKey);
     public static string AuthorizedKeysLine(this SshKeyInfo key) => AuthorizedKeysLine(key.Algorithm, key.PublicKey, key.Name);
 

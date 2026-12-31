@@ -28,6 +28,11 @@
                 <Label Content="_Název (volitelný)" Target="{Binding ElementName=ProfileName}" Padding="0,12,0,4" />
                 <TextBox x:Name="ProfileName" TextChanged="OnChanged" />
 
+                <StackPanel x:Name="FolderSection">
+                    <Label Content="S_ložka" Target="{Binding ElementName=FolderChoice}" Padding="0,12,0,4" />
+                    <ComboBox x:Name="FolderChoice" DisplayMemberPath="Title" />
+                </StackPanel>
+
                 <Label x:Name="UsernameLabel" Target="{Binding ElementName=Username}" Padding="0,12,0,4" />
                 <TextBox x:Name="Username" TextChanged="OnChanged" />
                 <TextBlock x:Name="UsernameHint" FontSize="12" Margin="0,4,0,0" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />

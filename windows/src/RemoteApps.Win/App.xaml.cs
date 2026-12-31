@@ -9,7 +9,7 @@ using Rfb.Core.Desktop;
 
 namespace RemoteApps.Win;
 
-/// <summary>Profily, otevřená připojení a úložiště společné pro celou aplikaci.</summary>
+/// <summary>Profily, složky, otevřená připojení a úložiště společné pro celou aplikaci.</summary>
 public partial class App : Application
 {
     private readonly Dictionary<Guid, ConnectionWindow> _windows = [];
@@ -22,6 +22,7 @@ public partial class App : Application
 
     internal static new App Current => (App)Application.Current;
     internal ProfileStore Profiles { get; private set; } = null!;
+    internal FolderStore Folders { get; private set; } = null!;
     internal DpapiSshKeyStore Keys { get; } = new(DpapiSshKeyStore.DefaultDirectory);
 
     internal Settings Settings
@@ -56,7 +57,9 @@ public partial class App : Application
             ErrorLog.Write(failure.Exception);
             failure.SetObserved();
         };
+        Theme.Follow(Resources);
         Profiles = new(ProfileStore.DefaultDirectory, _secrets);
+        Folders = new(FolderStore.DefaultDirectory);
         _clipboard = new();
         new LibraryWindow().Show();
     }
@@ -123,6 +126,27 @@ public partial class App : Application
         if (Profiles.Find(id) is { } profile && profile.Keyboard != mapping) Attempt(owner, () => Profiles.Save(profile with { Keyboard = mapping }));
     }
 
+    // Složky
+
+    /// <summary>Smaže jen složku, připojení v ní zůstanou bez složky.</summary>
+    internal void Delete(Window owner, Folder folder) => Attempt(owner, () =>
+    {
+        Folders.Delete(folder.Id);
+        // Kdyby se některé nepodařilo uložit, neexistující složka znamená totéž.
+        Profiles.Together(() =>
+        {
+            foreach (var profile in Profiles.Profiles.Where(profile => profile.Folder == folder.Id).ToList()) Profiles.Save(profile with { Folder = null });
+        });
+    });
+
+    // Export a import
+
+    internal Task<(byte[] File, IReadOnlyList<string> Missing)> ExportAsync(bool includesSecrets, string password) =>
+        ExportContent.ExportAsync(Profiles, Folders, _secrets, Keys, includesSecrets, password);
+
+    internal Task<ImportPlan> OpenImportAsync(ExportFile file, string password, CancellationToken cancellation) =>
+        ImportPlan.OpenAsync(file, password, SshKeyFiles.Check, Profiles, Folders, _secrets, Keys, cancellation);
+
     // Klíče SSH
 
     internal IReadOnlyList<ConnectionProfile> ProfilesUsing(SshKeyInfo key) => [.. Profiles.Profiles.Where(profile => profile.ImportedKey == key.Id)];
@@ -158,16 +182,20 @@ public partial class App : Application
     /// <summary>Otevře okno připojení, nebo ukáže to, které už pro profil je.</summary>
     internal void Open(ConnectionProfile profile)
     {
-        if (!_windows.TryGetValue(profile.Id, out var window))
+        // Import mohl změnit druh připojení a okno umí jen ten svůj. Běžící relaci ale nezavře.
+        if (!_windows.TryGetValue(profile.Id, out var window) || window.Profile.Kind != profile.Kind && !window.IsBusy)
         {
-            window = profile.Kind == ProfileKind.Ssh ? new TerminalWindow(profile) : new SessionWindow(profile);
-            _windows[profile.Id] = window;
-            window.Closed += (_, _) =>
+            var old = window;
+            ConnectionWindow opened = profile.Kind == ProfileKind.Ssh ? new TerminalWindow(profile) : new SessionWindow(profile);
+            _windows[profile.Id] = window = opened;
+            opened.Closed += (_, _) =>
             {
-                _windows.Remove(profile.Id);
+                if (_windows.GetValueOrDefault(profile.Id) == opened) _windows.Remove(profile.Id);
                 SessionsChanged?.Invoke();
             };
-            window.Show();
+            opened.Show();
+            // Až po otevření nového: zavřením posledního okna by skončila aplikace.
+            old?.Close();
         }
         if (window.WindowState == WindowState.Minimized) SystemCommands.RestoreWindow(window);
         window.Activate();

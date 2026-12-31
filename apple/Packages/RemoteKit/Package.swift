@@ -19,12 +19,22 @@ let package = Package(
         .package(path: "\(vendor)/AppleScreenSharing"),
         .package(path: "../RdpBackend"),
         .package(path: "\(vendor)/SwiftSSH2"),
+        .package(path: "\(vendor)/COpenSSL"),
         .package(path: "../../../vendor/swiftterm"),
     ],
     targets: [
+        // Ověří, že soukromá část SSH klíče patří k veřejné.
+        .target(
+            name: "KeyPairCheck",
+            dependencies: [
+                .product(name: "SwiftSSH2", package: "SwiftSSH2"),
+                .product(name: "COpenSSL", package: "COpenSSL"),
+            ]
+        ),
         .target(
             name: "RemoteKit",
             dependencies: [
+                "KeyPairCheck",
                 .product(name: "RemoteDesktopCore", package: "RemoteDesktopCore"),
                 .product(name: "RemoteDesktopInteraction", package: "RemoteDesktopInteraction"),
                 .product(name: "RemoteDesktopRender", package: "RemoteDesktopMedia"),

@@ -2,6 +2,8 @@
 
 Připojí se k Macu přes Sdílení obrazovky, k jinému počítači s Windows přes Vzdálenou plochu (RDP) a k serverům přes SSH terminál. Všechno běží přímo v okně aplikace. SSH tunel k Macu zatím umí jen aplikace pro Mac, iPad a iPhone.
 
+Připojení jdou roztřídit do složek s vlastní ikonou a barvou a přenést mezi zařízeními jedním souborem `.remoteapps`, zašifrovaným heslem. V něm můžou být i hesla a SSH klíče. Formát složek i souboru je společný s aplikací pro Apple a popisuje ho [docs/FORMAT.md](../docs/FORMAT.md). Heslo k SSH tunelu Macu se do Windows neimportuje, protože ho tahle aplikace nemá k čemu použít.
+
 ## Sestavení
 
 Potřebuješ .NET SDK 11 a pro knihovnu RDP spuštěný Docker; funguje i na Macu. Výsledek je jeden soubor `windows/out/RemoteApps.exe` (Windows 10 a 11, x64).
@@ -54,18 +56,26 @@ node testing/terminal/test.mjs
 |---|---|
 | `src/Rfb.Core` | Protokol Sdílení obrazovky, přepis z Marionette (Apache-2.0) |
 | `src/Rfb.Cli` | `rfb-cli`: snímek obrazovky, opakovaná přihlášení, měření rychlosti, fuzzing |
-| `src/RemoteApps.Kit` | Profily, hesla, relace, klávesnice, schránka; bez závislosti na Windows |
+| `src/RemoteApps.Kit` | Profily, složky, export a import, hesla, relace, klávesnice, schránka; bez závislosti na Windows |
 | `src/RemoteApps.Ssh` | SSH spojení a klíče nad SSH.NET |
 | `src/RemoteApps.Rdp` | RDP relace nad knihovnou `remote_rdp.dll` ze složky `rdp` |
 | `src/RemoteApps.Win` | Okna (WPF), terminál (xterm.js) a volání Windows |
 
 Výstupy sestavení jsou v `windows/artifacts.nosync`, protože složky s příponou `.nosync` iCloud vynechává.
 
-Profily a otisky serverů jsou v `%LOCALAPPDATA%\RemoteApps`, SSH klíče tamtéž v `Keys` zašifrované pro účet Windows (DPAPI), hesla ve Správci přihlašovacích údajů.
+Profily, složky a otisky serverů jsou v `%LOCALAPPDATA%\RemoteApps`, SSH klíče tamtéž v `Keys` zašifrované pro účet Windows (DPAPI), hesla ve Správci přihlašovacích údajů.
 
 ## Zkouška na skutečných Windows
 
 Na skutečných Windows funguje připojení ke skutečnému Macu i SSH terminál včetně české diakritiky (31. 12. 2026). RDP je zatím vyzkoušené jen na Macu proti zkušebním serverům. Aplikace není podepsaná, takže Windows při prvním spuštění nejspíš varují.
+
+**Hlavní okno, složky a přenos**
+
+1. **Hlavní stránka:** bez připojení obrázek a tři stejně velká tlačítka, s připojeními pruh s obrázkem nad seznamem, který se v nízkém okně schová. Vyzkoušet i zmenšení okna a měřítko 150 %.
+2. **Složky:** založit, změnit ikonu a barvu, sbalit (Enter, mezerník, šipky vlevo a vpravo), přesunout připojení místní nabídkou, smazat složku. Připojení zůstanou.
+3. **Ikony a barvy:** ve Windows 10 i 11 se místo žádné ikony neukáže čtvereček. Barvy se změní hned po přepnutí světlého a tmavého režimu.
+4. **Export a import:** přenést připojení s hesly a klíčem na druhé zařízení, i mezi Windows a Macem, a připojit se bez zadávání hesla. Souhrn a výsledek se překreslí hned. Po importu do prázdné aplikace fungují v seznamu hned šipky a Enter.
+5. **Čtečka obrazovky:** přečte záhlaví složky i s tím, jestli je sbalená, a názvy ikon a barev.
 
 **SSH terminál**
 

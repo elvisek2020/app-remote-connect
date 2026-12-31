@@ -60,6 +60,11 @@ public abstract class ConnectionWindow : Window
         if (IsBusy) return;
         if (App.Current.Find(Profile.Id) is { } latest && latest != Profile)
         {
+            if (latest.Kind != Profile.Kind)
+            {
+                App.Current.Open(latest);
+                return;
+            }
             Release();
             Use(latest);
         }

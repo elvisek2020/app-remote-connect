@@ -32,7 +32,7 @@
 
         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,20,0,0">
             <Button x:Name="ImportButton" Content="Importovat" IsDefault="True" IsEnabled="False" Click="OnImport" MinWidth="100" Style="{DynamicResource AccentButtonStyle}" />
-            <Button x:Name="CancelButton" Content="Zrušit" IsCancel="True" MinWidth="80" Margin="8,0,0,0" />
+            <Button x:Name="CancelButton" Content="Zrušit" IsCancel="True" MinWidth="100" Margin="8,0,0,0" />
         </StackPanel>
     </StackPanel>
 </Window>

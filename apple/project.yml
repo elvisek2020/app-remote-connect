@@ -39,6 +39,19 @@ targets:
         CFBundleVersion: "1"
         CFBundleDevelopmentRegion: cs
         NSLocalNetworkUsageDescription: "RemoteApps se přes místní síť připojuje k tvým počítačům."
+        NSFaceIDUsageDescription: "Před exportem hesel a SSH klíčů se ověří, že jsi to ty."
+        UTExportedTypeDeclarations:
+          - UTTypeIdentifier: cz.elvisek.remoteapps.export
+            UTTypeDescription: Připojení RemoteApps
+            UTTypeConformsTo: [public.data]
+            UTTypeTagSpecification: {public.filename-extension: [remoteapps]}
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: Připojení RemoteApps
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Owner
+            LSItemContentTypes: [cz.elvisek.remoteapps.export]
+        # Soubor se čte tam, kde leží; systém tak nedělá kopii v aplikaci.
+        LSSupportsOpeningDocumentsInPlace: true
         UILaunchScreen: {}
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
@@ -55,10 +68,14 @@ targets:
         TARGETED_DEVICE_FAMILY: "1,2"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         GENERATE_INFOPLIST_FILE: NO
+        CODE_SIGN_ENTITLEMENTS: $(APP_ENTITLEMENTS)
   RemoteAppsUITests:
     type: bundle.ui-testing
     platform: iOS
-    sources: [Tests/iOSUI]
+    sources:
+      - Tests/iOSUI
+      - path: ../testing/export/sample.remoteapps
+        buildPhase: resources
     dependencies:
       - target: RemoteApps
     settings:

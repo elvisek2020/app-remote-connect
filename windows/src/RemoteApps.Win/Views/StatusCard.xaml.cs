@@ -162,7 +162,7 @@ public partial class StatusCard : UserControl
 
     private void OnLoginNameChanged(object sender, TextChangedEventArgs e) => ValidateLogin();
     private void OnLoginPasswordChanged(object sender, RoutedEventArgs e) => ValidateLogin();
-    private void ValidateLogin() => LoginButton.IsEnabled = LoginName.Text.Trim().Length > 0 && HasText(LoginPassword);
+    private void ValidateLogin() => LoginButton.IsEnabled = LoginName.Text.Trimmed().Length > 0 && HasText(LoginPassword);
 
     /// <summary>Délka místo textu: ten by při každém stisku nechal v paměti další kopii hesla.</summary>
     private static bool HasText(PasswordBox box)
@@ -174,7 +174,7 @@ public partial class StatusCard : UserControl
     private void OnLogin(object sender, RoutedEventArgs e)
     {
         if (_prompt is not SessionPrompt.Login prompt) return;
-        var credentials = new Credentials(LoginName.Text.Trim(), LoginPassword.Password);
+        var credentials = new Credentials(LoginName.Text.Trimmed(), LoginPassword.Password);
         LoginPassword.Clear();
         _connection?.Login.Answer(prompt, credentials, LoginRemember.IsChecked == true);
     }

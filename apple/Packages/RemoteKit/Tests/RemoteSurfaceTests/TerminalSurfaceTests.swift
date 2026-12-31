@@ -18,6 +18,15 @@ struct TerminalLinkTests {
     }
 }
 
+@MainActor
+struct TerminalKeyTests {
+    @Test func onlyArrowsTakeControlAsASequence() {
+        let expected: [(TerminalKey, String)] = [(.up, "A"), (.down, "B"), (.right, "C"), (.left, "D")]
+        for (key, letter) in expected { #expect(key.controlSequence == Array("\u{1B}[1;5\(letter)".utf8)) }
+        for key in [TerminalKey.escape, .tab, .function(1), .text("/")] { #expect(key.controlSequence == nil) }
+    }
+}
+
 /// Terminál ve skutečném okně proti serveru z testing/ssh/test.sh. Bez něj se přeskočí.
 @MainActor
 @Suite(.enabled(if: ProcessInfo.processInfo.environment["SSH_TEST_PORT"] != nil))

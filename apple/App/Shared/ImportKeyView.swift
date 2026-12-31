@@ -65,7 +65,9 @@ struct ImportKeyView: View {
                 }
             }
         } footer: {
-            Text("Vyber soukromý klíč, na Macu bývá ve složce ~/.ssh a jmenuje se třeba id_ed25519. Do iPhonu nebo iPadu ho pošli přes AirDrop, ne e-mailem. Aplikace ho uloží jen do Klíčenky tohoto zařízení.")
+            Text("Vyber soukromý klíč, na Macu bývá ve složce ~/.ssh a jmenuje se třeba id_ed25519. Do iPhonu nebo iPadu ho pošli přes AirDrop, ne e-mailem. " + (app.syncsSecrets
+                ? "Aplikace ho uloží do Klíčenky tohoto zařízení a přes Klíčenku na iCloudu ho pošle i na tvoje ostatní."
+                : "Aplikace ho uloží jen do Klíčenky tohoto zařízení."))
         }
     }
 

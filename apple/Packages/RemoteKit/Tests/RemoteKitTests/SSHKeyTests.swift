@@ -57,6 +57,51 @@ enum KeyFactory {
         let fingerprint = try run("/usr/bin/ssh-keygen", ["-lf", path + ".pub"]).split(separator: " ")[1]
         return (try Data(contentsOf: URL(filePath: path)), try String(contentsOfFile: path + ".pub", encoding: .utf8), String(fingerprint))
     }
+
+    /// Soubor OpenSSH, ve kterém je všude veřejný klíč z `shown`, ale soukromá část z `real`.
+    ///
+    /// - Parameter keepsHeader: V nešifrovaném začátku zůstane veřejný klíč z `real`.
+    static func forged(_ sample: Sample, passphrase: String = "", keepsHeader: Bool = false) throws -> (file: Data, shown: (file: Data, publicKey: Data), real: Data) {
+        func field(_ data: Data) -> Data { withUnsafeBytes(of: UInt32(data.count).bigEndian) { Data($0) } + data }
+        func fields(_ data: Data) -> [Data] {
+            var rest = data, found: [Data] = []
+            while rest.count >= 4 {
+                let length = rest.prefix(4).reduce(0) { $0 << 8 | Int($1) }
+                guard length <= rest.count - 4 else { break }
+                found.append(Data(rest.dropFirst(4).prefix(length)))
+                rest = rest.dropFirst(4 + length)
+            }
+            return found
+        }
+        func parts(_ file: Data) -> (header: Data, publicKey: Data, secret: [Data]) {
+            let data = Data(base64Encoded: String(decoding: file, as: UTF8.self).split(separator: "\n").dropFirst().dropLast().joined())!
+            // Začátek, tři prázdná nastavení šifry a počet klíčů.
+            let header = data.prefix(15 + 8 + 8 + 4 + 4), rest = fields(data.dropFirst(header.count))
+            return (header, rest[0], fields(rest[1].dropFirst(8)))
+        }
+        let shown = try make(sample).file, real = try make(sample).file
+        let (header, publicKey, theirs) = parts(shown), (_, realPublicKey, mine) = parts(real)
+        var secret = theirs
+        switch sample.arguments[1] {
+        // Tajný klíč Ed25519 je semínko a za ním znovu veřejný klíč.
+        case "ed25519": secret[2] = mine[2].prefix(32) + theirs[1]
+        case "ecdsa": secret[3] = mine[3]
+        default: secret.replaceSubrange(3...6, with: mine[3...6])
+        }
+        var body = Data(count: 8) + secret.prefix(sample.arguments[1] == "ed25519" ? 4 : sample.arguments[1] == "ecdsa" ? 5 : 8).map(field).reduce(Data(), +)
+        for number in UInt8(0)..<UInt8((8 - body.count % 8) % 8) { body.append(number + 1) }
+        let bytes = header + field(keepsHeader ? realPublicKey : publicKey) + field(body)
+        var file = Data("-----BEGIN OPENSSH PRIVATE KEY-----\n\(bytes.base64EncodedString(options: [.lineLength64Characters, .endLineWithLineFeed]))\n-----END OPENSSH PRIVATE KEY-----\n".utf8)
+        if !passphrase.isEmpty {
+            let path = FileManager.default.temporaryDirectory.appending(path: "ra-padelek-\(UUID().uuidString)")
+            defer { try? FileManager.default.removeItem(at: path) }
+            try file.write(to: path)
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: path.path)
+            try run("/usr/bin/ssh-keygen", ["-q", "-p", "-P", "", "-N", passphrase, "-f", path.path])
+            file = try Data(contentsOf: path)
+        }
+        return (file, (shown, publicKey), realPublicKey)
+    }
 }
 
 struct SSHKeyFileTests {
@@ -78,6 +123,23 @@ struct SSHKeyFileTests {
         #expect(unsaved.passphrase == nil && unsaved.info.asksForPassphrase)
     }
 
+    /// K veřejnému klíči jiného člověka stačí přidat vlastní soukromý. Takový soubor by se nepřihlásil a zabral by místo
+    /// pravému klíči.
+    @Test(arguments: [0, 4, 10, 12]) func refusesAForeignPublicKey(_ index: Int) async throws {
+        let sample = KeyFactory.samples[index], forged = try KeyFactory.forged(sample)
+        let file = try SSHKeyFile(forged.file)
+        #expect(file.openPublicKey == forged.shown.publicKey)
+        await #expect(throws: SSHKeyImportError.damaged) { _ = try await file.unlocked(name: "", passphrase: nil, savesPassphrase: false) }
+        let half = try SSHKeyFile(KeyFactory.forged(sample, keepsHeader: true).file)
+        await #expect(throws: SSHKeyImportError.damaged) { _ = try await half.unlocked(name: "", passphrase: nil, savesPassphrase: false) }
+    }
+
+    @Test func refusesAForeignPublicKeyBehindAPassphrase() async throws {
+        let file = try SSHKeyFile(KeyFactory.forged(KeyFactory.samples[0], passphrase: "heslo").file)
+        #expect(file.isEncrypted)
+        await #expect(throws: SSHKeyImportError.damaged) { _ = try await file.unlocked(name: "", passphrase: "heslo", savesPassphrase: true) }
+    }
+
     /// Co se s textem stane při kopírování, posílání a ukládání na Windows.
     @Test(arguments: [KeyFactory.samples[0], KeyFactory.samples[7]]) func survivesCopying(_ sample: KeyFactory.Sample) async throws {
         let (data, _, fingerprint) = try KeyFactory.make(sample)
@@ -86,6 +148,8 @@ struct SSHKeyFileTests {
             text.replacingOccurrences(of: "\n", with: "\r\n"), text.trimmingCharacters(in: .newlines), "\u{FEFF}" + text,
             // Klíč uložený na jednom řádku, třeba v proměnné prostředí.
             text.contains("OPENSSH") ? text.replacingOccurrences(of: "([^-])\n([^-])", with: "$1$2", options: .regularExpression) : text,
+            // Z konců řádků jsou mezery, jak je nechá vložení do jednořádkového pole.
+            text.replacingOccurrences(of: "([A-Za-z0-9+/]{64})\n(?=[A-Za-z0-9+/])", with: "$1 ", options: .regularExpression),
             "Tady je klíč:\n\n" + text + "\nMěj se", text.split(separator: "\n", omittingEmptySubsequences: false).map { "  \($0) " }.joined(separator: "\n"),
         ] {
             let key = try await SSHKeyFile(Data(damaged.utf8)).unlocked(name: "", passphrase: sample.passphrase, savesPassphrase: false)
@@ -105,7 +169,9 @@ struct SSHKeyFileTests {
         }
         #expect(throws: SSHKeyImportError.damaged) { try SSHKeyFile(Data("-----BEGIN OPENSSH PRIVATE KEY-----\nAAAA\n-----END OPENSSH PRIVATE KEY-----".utf8)) }
         #expect(throws: SSHKeyImportError.unsupported) { try SSHKeyFile(Data("-----BEGIN DSA PRIVATE KEY-----\nAAAA\n-----END DSA PRIVATE KEY-----".utf8)) }
-        let rubbish = try SSHKeyFile(Data("-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----".utf8))
+        #expect(throws: SSHKeyImportError.damaged) { try SSHKeyFile(Data("-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----".utf8)) }
+        // Začátek je v pořádku, ale klíč to není.
+        let rubbish = try SSHKeyFile(Data("-----BEGIN PRIVATE KEY-----\nMAMCAQA=\n-----END PRIVATE KEY-----".utf8))
         await #expect(throws: SSHKeyImportError.unsupported) { _ = try await rubbish.unlocked(name: "", passphrase: nil, savesPassphrase: false) }
         // Klíč z YubiKey bez zařízení vyrobit nejde, stačí jeho hlavička.
         func field(_ text: String) -> Data { withUnsafeBytes(of: UInt32(text.utf8.count).bigEndian) { Data($0) } + Data(text.utf8) }
@@ -124,6 +190,52 @@ struct SSHKeyFileTests {
             check("ssh-ed25519", cipher: "aes256-ctr", kdf: "bcrypt", options: options, throws: .damaged)
         }
         check("ssh-ed25519", cipher: "aes256-ctr", kdf: "bcrypt", options: field("sůl") + number(100_000), throws: .tooSlow)
+        check("ssh-ed25519", cipher: "aes256-ctr", kdf: "bcrypt", options: field("sůl") + number(1001), throws: .tooSlow)
+        // Takový klíč by se uložil a nikdy neotevřel.
+        for cipher in ["chacha20-poly1305@openssh.com", "aes256-ctr-novější", "budoucí"] {
+            check("ssh-ed25519", cipher: cipher, kdf: "bcrypt", options: field("sůl") + number(16), throws: .cipher)
+        }
+    }
+
+    @Test(arguments: ["3des-cbc", "aes128-cbc", "aes192-cbc", "aes256-cbc", "aes192-ctr", "aes256-ctr", "aes128-gcm@openssh.com"])
+    func opensEveryCipherItAccepts(_ cipher: String) async throws {
+        let (data, _, fingerprint) = try KeyFactory.make(.init(arguments: ["-t", "ed25519", "-Z", cipher], passphrase: "heslo"))
+        #expect(try await SSHKeyFile(data).unlocked(name: "", passphrase: "heslo", savesPassphrase: false).info.fingerprint == fingerprint)
+    }
+
+    @Test func refusesACipherItCannotOpen() throws {
+        let file = try KeyFactory.make(.init(arguments: ["-t", "ed25519", "-Z", "chacha20-poly1305@openssh.com"], passphrase: "heslo")).file
+        #expect(throws: SSHKeyImportError.cipher) { try SSHKeyFile(file) }
+    }
+
+    /// Aplikace pro Windows ukládala řádky dlouhé 70 znaků a takový starý PEM knihovna neotevře.
+    @Test func rewrapsLongLines() async throws {
+        let (data, _, fingerprint) = try KeyFactory.make(KeyFactory.samples[7])
+        let lines = String(decoding: data, as: UTF8.self).split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        let blank = try #require(lines.firstIndex(of: "")), end = try #require(lines.firstIndex { $0.hasPrefix("-----END") })
+        let base64 = lines[(blank + 1)..<end].joined()
+        let long = stride(from: 0, to: base64.count, by: 70).map { String(base64.dropFirst($0).prefix(70)) }
+        let file = try SSHKeyFile(Data((lines[...blank] + long + lines[end...]).joined(separator: "\n").utf8))
+        #expect(file.contents == data)
+        #expect(try await file.unlocked(name: "", passphrase: "heslo", savesPassphrase: false).info.fingerprint == fingerprint)
+    }
+
+    /// Klíč se zkráceným bodem by žádný server nepřijal.
+    @Test(arguments: ["prime256v1", "secp384r1", "secp521r1"]) func refusesACompressedPoint(_ curve: String) async throws {
+        let path = FileManager.default.temporaryDirectory.appending(path: "ra-krivka-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: path) }
+        try Data(KeyFactory.run("/usr/bin/openssl", ["ecparam", "-name", curve, "-genkey", "-noout"]).utf8).write(to: path)
+        #expect(throws: Never.self) { try KeyFactory.run("/usr/bin/openssl", ["ec", "-in", path.path, "-conv_form", "compressed", "-out", path.path + ".kratky"]) }
+        let short = URL(filePath: path.path + ".kratky")
+        defer { try? FileManager.default.removeItem(at: short) }
+        let file = try SSHKeyFile(Data(contentsOf: short))
+        await #expect(throws: SSHKeyImportError.compressedPoint) { _ = try await file.unlocked(name: "", passphrase: nil, savesPassphrase: false) }
+        // Rada z hlášky pomůže.
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: short.path)
+        try KeyFactory.run("/usr/bin/ssh-keygen", ["-q", "-p", "-P", "", "-N", "", "-f", short.path])
+        let fixed = try await SSHKeyFile(Data(contentsOf: short)).unlocked(name: "", passphrase: nil, savesPassphrase: false)
+        let line = try KeyFactory.run("/usr/bin/ssh-keygen", ["-y", "-f", short.path])
+        #expect(line.split(whereSeparator: \.isWhitespace)[1] == fixed.info.publicKey.base64EncodedString())
     }
 
     /// Knihovna by klíč na cizí křivce vydávala za nistp256.

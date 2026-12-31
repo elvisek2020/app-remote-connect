@@ -103,6 +103,29 @@ internal static class KeyFactory
         return $"ssh-ed25519 {Convert.ToBase64String(key)} test\n";
     }
 
+    /// <summary>Klíč Ed25519 s heslem „heslo“ a daným počtem kol odvození.</summary>
+    public static byte[] MakeWithRounds(int rounds) => Make(new($"-t ed25519 -a {rounds}", "heslo")).File;
+
+    /// <summary>Všechny druhy klíčů se staršími hlavičkami Proc-Type a DEK-Info; heslo mají „heslo“.</summary>
+    public static IEnumerable<(string What, byte[] File)> Traditional()
+    {
+        var folder = Directory.CreateTempSubdirectory("ra-klice-");
+        try
+        {
+            var path = Path.Combine(folder.FullName, "klic");
+            foreach (var curve in new[] { null, "P-256", "P-384", "P-521" })
+            {
+                File.WriteAllText(path, curve is null
+                    ? Run("openssl", "genpkey", "-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:2048")
+                    : Run("openssl", "genpkey", "-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:" + curve));
+                foreach (var cipher in new[] { "-aes128", "-aes192", "-aes256", "-des3" })
+                    yield return ($"{curve ?? "RSA"} {cipher}", System.Text.Encoding.ASCII.GetBytes(Run("openssl", "pkey", "-in", path, "-traditional", cipher, "-passout", "pass:heslo")));
+            }
+            foreach (var type in new[] { "rsa", "ecdsa" }) yield return ($"ssh-keygen {type}", Make(new($"-t {type} -m PEM", "heslo")).File);
+        }
+        finally { folder.Delete(recursive: true); }
+    }
+
     public static StoredSshKey Import(Sample sample, string name = "Klíč", bool saves = true) =>
         SshKeyFiles.Parse(Make(sample).File).Unlock(name, sample.Passphrase, saves);
 }

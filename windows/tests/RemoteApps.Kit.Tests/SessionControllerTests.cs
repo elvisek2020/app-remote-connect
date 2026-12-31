@@ -128,6 +128,17 @@ public sealed class SessionControllerTests
         Assert.NotNull(_secrets.Load(_profile.Id));
     }
 
+    /// <summary>Import nebo úprava mohly účet zapsat jinou podobou téhož písmene; uložené heslo k němu patří dál.</summary>
+    [Theory, InlineData("žofie", "z\u030Cofie"), InlineData("z\u030Cofie", "žofie")]
+    public void TheSavedPasswordFitsBothFormsOfAnAccent(string inProfile, string saved)
+    {
+        Remember(username: saved);
+        var controller = Make(profile: _profile with { Username = inProfile });
+        controller.Connect();
+        _ui.Until("připojení", () => controller.State is SessionState.Connected);
+        Assert.Null(controller.Login.Pending);
+    }
+
     [Theory]
     [InlineData("jiny.local:5900", "demo")]
     [InlineData("mac.local:5901", "demo")]

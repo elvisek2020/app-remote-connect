@@ -15,9 +15,10 @@
                     <TextBlock x:Name="StatusAdvice" TextAlignment="Center" TextWrapping="Wrap" Margin="0,8,0,0" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                     <TextBox x:Name="StatusDetail" IsReadOnly="True" TextAlignment="Center" TextWrapping="Wrap" FontSize="12" MaxHeight="120" Margin="0,12,0,0"
                              VerticalScrollBarVisibility="Auto" BorderThickness="0" Background="Transparent" AutomationProperties.Name="Podrobnosti" />
-                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,20,0,0">
-                        <Button x:Name="CloseButton" Click="OnClose" MinWidth="100" />
-                        <Button x:Name="RetryButton" Click="OnRetry" MinWidth="100" Margin="8,0,0,0" Style="{DynamicResource AccentButtonStyle}" />
+                    <!-- Pod sebou a stejně velká; šířku určuje karta, ne text. -->
+                    <StackPanel Width="220" Margin="0,20,0,0">
+                        <Button x:Name="RetryButton" Click="OnRetry" HorizontalAlignment="Stretch" Margin="0,0,0,8" Style="{DynamicResource AccentButtonStyle}" />
+                        <Button x:Name="CloseButton" Click="OnClose" HorizontalAlignment="Stretch" />
                     </StackPanel>
                 </StackPanel>
 
@@ -35,10 +36,15 @@
                     <PasswordBox x:Name="LoginPassword" PasswordChanged="OnLoginPasswordChanged" />
                     <CheckBox x:Name="LoginRemember" Content="U_ložit heslo v tomto počítači" IsChecked="True" Margin="0,12,0,0"
                               ToolTip="Heslo uloží Správce přihlašovacích údajů Windows." />
-                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,20,0,0">
-                        <Button x:Name="LoginButton" Content="Připojit" IsDefault="True" Click="OnLogin" MinWidth="100" Style="{DynamicResource AccentButtonStyle}" />
-                        <Button Content="Zrušit" IsCancel="True" Click="OnCancelPrompt" MinWidth="100" Margin="8,0,0,0" />
-                    </StackPanel>
+                    <Grid Margin="0,20,0,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="8" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Button x:Name="LoginButton" Content="Připojit" IsDefault="True" Click="OnLogin" HorizontalAlignment="Stretch" Style="{DynamicResource AccentButtonStyle}" />
+                        <Button Grid.Column="2" Content="Zrušit" IsCancel="True" Click="OnCancelPrompt" HorizontalAlignment="Stretch" />
+                    </Grid>
                 </StackPanel>
 
                 <StackPanel x:Name="PassphraseForm" Width="332" Visibility="Collapsed">
@@ -48,10 +54,15 @@
                                Foreground="{DynamicResource SystemFillColorCriticalBrush}" AutomationProperties.LiveSetting="Assertive" />
                     <Label Content="_Heslo ke klíči" Target="{Binding ElementName=Passphrase}" Padding="0,12,0,4" />
                     <PasswordBox x:Name="Passphrase" PasswordChanged="OnPassphraseChanged" />
-                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,20,0,0">
-                        <Button x:Name="PassphraseButton" Content="Připojit" IsDefault="True" Click="OnPassphrase" MinWidth="100" Style="{DynamicResource AccentButtonStyle}" />
-                        <Button Content="Zrušit" IsCancel="True" Click="OnCancelPrompt" MinWidth="100" Margin="8,0,0,0" />
-                    </StackPanel>
+                    <Grid Margin="0,20,0,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="8" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Button x:Name="PassphraseButton" Content="Připojit" IsDefault="True" Click="OnPassphrase" HorizontalAlignment="Stretch" Style="{DynamicResource AccentButtonStyle}" />
+                        <Button Grid.Column="2" Content="Zrušit" IsCancel="True" Click="OnCancelPrompt" HorizontalAlignment="Stretch" />
+                    </Grid>
                 </StackPanel>
 
                 <StackPanel x:Name="TrustForm" Width="460" Visibility="Collapsed">

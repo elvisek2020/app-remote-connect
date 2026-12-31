@@ -1,4 +1,8 @@
 // Tým pro podepisování patří do Local.xcconfig, který se neukládá do gitu:
 //   DEVELOPMENT_TEAM = XXXXXXXXXX
+// Oprávnění ke Klíčence potřebuje synchronizace a podepíše ho i bezplatný tým. Sestavení bez týmu ho vypne prázdným řádkem
+// tamtéž, synchronizace pak není dostupná:
+//   APP_ENTITLEMENTS =
 CODE_SIGN_STYLE = Automatic
+APP_ENTITLEMENTS = App/RemoteApps.entitlements
 #include? "Local.xcconfig"

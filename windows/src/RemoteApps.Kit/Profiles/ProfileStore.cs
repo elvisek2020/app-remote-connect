@@ -1,97 +1,51 @@
-using System.Globalization;
-
 namespace RemoteApps.Kit;
 
-/// <summary>Pořadí názvů jako ve Finderu a Průzkumníku: „Mac 2“ patří před „Mac 10“.</summary>
-internal static class NaturalOrder
+/// <summary>Uložená připojení. Heslo k nim je v <see cref="ISecretStore"/>.</summary>
+public sealed class ProfileStore(string directory, ISecretStore secrets) : RecordStore<ConnectionProfile>(directory)
 {
-    public static int Compare(string left, string right) =>
-        CultureInfo.CurrentCulture.CompareInfo.Compare(left, right, CompareOptions.IgnoreCase | CompareOptions.NumericOrdering);
-}
-
-/// <summary>
-/// Profily na disku, jeden soubor JSON na profil. Poškozený nebo novější soubor zůstane beze změny a ostatní
-/// se načtou. Volá se z jednoho vlákna.
-/// </summary>
-public sealed class ProfileStore
-{
-    private readonly string _directory;
-    private readonly ISecretStore _secrets;
-
-    public ProfileStore(string directory, ISecretStore secrets)
-    {
-        _directory = directory;
-        _secrets = secrets;
-        Reload();
-    }
-
     public static string DefaultDirectory =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RemoteApps", "Profiles");
 
     /// <summary>Seřazené podle zobrazeného jména.</summary>
-    public IReadOnlyList<ConnectionProfile> Profiles { get; private set; } = [];
+    public IReadOnlyList<ConnectionProfile> Profiles => Items;
 
-    /// <summary>Názvy souborů, které se nepodařilo přečíst.</summary>
-    public IReadOnlyList<string> UnreadableFiles { get; private set; } = [];
+    private protected override ConnectionProfile Decode(ReadOnlyMemory<byte> data) => ProfileFile.Decode(data);
+    private protected override byte[] Encode(ConnectionProfile profile, ReadOnlyMemory<byte>? existing) => ProfileFile.Encode(profile, existing);
+    private protected override Guid IdOf(ConnectionProfile profile) => profile.Id;
+    private protected override string TitleOf(ConnectionProfile profile) => profile.DisplayName;
 
-    public event Action? Changed;
-
-    public ConnectionProfile? Find(Guid id) => Profiles.FirstOrDefault(profile => profile.Id == id);
-
-    public void Reload()
-    {
-        List<ConnectionProfile> loaded = [];
-        List<string> unreadable = [];
-        var files = Directory.Exists(_directory) ? Directory.GetFiles(_directory) : [];
-        foreach (var file in files.Where(file => Path.GetExtension(file) == ".json"))
-        {
-            var name = Path.GetFileName(file);
-            try
-            {
-                var profile = ProfileFile.Decode(File.ReadAllBytes(file));
-                // Jméno souboru je klíč: kopie pod jiným jménem by přepisovala originál.
-                if (name == ProfileFile.Name(profile.Id)) loaded.Add(profile); else unreadable.Add(name);
-            }
-            catch (Exception error) when (error is InvalidDataException or NewerProfileException or IOException or UnauthorizedAccessException)
-            {
-                unreadable.Add(name);
-            }
-        }
-        unreadable.Sort(StringComparer.Ordinal);
-        UnreadableFiles = unreadable;
-        Publish(loaded);
-    }
-
-    /// <summary>Uloží profil. Když se změnil server nebo účet, zahodí nejdřív heslo, které k němu patřilo.</summary>
+    /// <summary>Uloží profil. Když se změnil server, účet nebo terminál za plochu, zahodí nejdřív heslo, které k němu patřilo.</summary>
     /// <exception cref="NewerProfileException">Soubor mezitím přepsala novější verze aplikace.</exception>
-    public void Save(ConnectionProfile profile)
+    public void Save(ConnectionProfile profile) => Write(profile, () =>
     {
-        Directory.CreateDirectory(_directory);
-        var path = PathOf(profile.Id);
-        var data = ProfileFile.Encode(profile, File.Exists(path) ? File.ReadAllBytes(path) : null);
-        if (Find(profile.Id) is { } old && profile.InvalidatesPassword(old)) _secrets.Delete(profile.Id);
-        AtomicFile.Write(path, data);
-        Publish([.. Profiles.Where(known => known.Id != profile.Id), profile]);
-    }
+        if (Find(profile.Id) is { } old && profile.InvalidatesPassword(old)) secrets.Delete(profile.Id);
+    });
 
     /// <summary>Smaže profil i s heslem.</summary>
     public void Delete(Guid id)
     {
-        _secrets.Delete(id);
-        File.Delete(PathOf(id));
-        Publish([.. Profiles.Where(profile => profile.Id != id)]);
+        secrets.Delete(id);
+        Remove(id);
     }
+}
 
-    private string PathOf(Guid id) => Path.Combine(_directory, ProfileFile.Name(id));
+/// <summary>Složky, do kterých jsou připojení roztříděná.</summary>
+public sealed class FolderStore(string directory) : RecordStore<Folder>(directory)
+{
+    public static string DefaultDirectory =>
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RemoteApps", "Folders");
 
-    private void Publish(List<ConnectionProfile> profiles)
-    {
-        profiles.Sort((left, right) =>
-        {
-            var order = NaturalOrder.Compare(left.DisplayName, right.DisplayName);
-            return order != 0 ? order : string.CompareOrdinal(ProfileFile.Name(left.Id), ProfileFile.Name(right.Id));
-        });
-        Profiles = profiles;
-        Changed?.Invoke();
-    }
+    /// <summary>Seřazené podle názvu.</summary>
+    public IReadOnlyList<Folder> Folders => Items;
+
+    private protected override Folder Decode(ReadOnlyMemory<byte> data) => FolderFile.Decode(data);
+    private protected override byte[] Encode(Folder folder, ReadOnlyMemory<byte>? existing) => FolderFile.Encode(folder, existing);
+    private protected override Guid IdOf(Folder folder) => folder.Id;
+    private protected override string TitleOf(Folder folder) => folder.Name;
+
+    /// <exception cref="NewerProfileException">Soubor mezitím přepsala novější verze aplikace.</exception>
+    public void Save(Folder folder) => Write(folder);
+
+    /// <summary>Smaže jen složku. Připojení, která v ní byla, uvolní volající; do té doby platí, že jsou bez složky.</summary>
+    public void Delete(Guid id) => Remove(id);
 }

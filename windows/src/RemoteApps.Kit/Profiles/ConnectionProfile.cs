@@ -66,6 +66,9 @@ public sealed record ConnectionProfile
     public bool? UsesDeviceKey { get; init; }
     public Guid? ImportedKey { get; init; }
 
+    /// <summary>Složka v seznamu. Když neexistuje, je připojení bez složky, ale údaj zůstane.</summary>
+    public Guid? Folder { get; init; }
+
     /// <summary>Čte a zapisuje <see cref="UsesDeviceKey"/> a <see cref="ImportedKey"/>, jak jsou v souboru.</summary>
     public SshLoginMethod SshLogin
     {
@@ -107,13 +110,27 @@ public sealed record ConnectionProfile
     /// <summary>Odstraní mezery, které se do polí dostanou při kopírování.</summary>
     public ConnectionProfile Trimmed() => this with
     {
-        Name = Name.Trim(),
-        Host = Host.Trim(),
-        Username = Username.Trim(),
-        Tunnel = Tunnel is { } tunnel ? tunnel with { Host = tunnel.Host.Trim(), Username = tunnel.Username.Trim() } : null,
+        Name = Name.Trimmed(),
+        Host = Host.Trimmed(),
+        Username = Username.Trimmed(),
+        Tunnel = Tunnel is { } tunnel ? tunnel with { Host = tunnel.Host.Trimmed(), Username = tunnel.Username.Trimmed() } : null,
     };
 
     /// <summary>Jestli po úpravě přestalo platit uložené heslo. Nesmí se samo poslat jinému počítači nebo
-    /// účtu, než pro který ho uživatel zadal.</summary>
-    public bool InvalidatesPassword(ConnectionProfile old) => Server != old.Server || Username != old.Username;
+    /// účtu, než pro který ho uživatel zadal. Terminál ho posílá čitelné, plocha ne, takže heslo k jednomu nepatří druhému;
+    /// druh může změnit jen import.</summary>
+    public bool InvalidatesPassword(ConnectionProfile old) =>
+        Server != old.Server || !IsSameAccount(Username, old.Username) || (Kind == ProfileKind.Ssh) != (old.Kind == ProfileKind.Ssh);
+
+    /// <summary>Jestli heslo uložené pro <paramref name="server"/> a <paramref name="username"/> patří tomuto připojení. Bez účtu
+    /// v připojení vyhoví každý.</summary>
+    internal bool Accepts(string server, string username) => server == Server && (Username.Length == 0 || IsSameAccount(Username, username));
+
+    /// <summary>Písmeno s háčkem může být jeden znak, nebo dva. Pro aplikaci pro Apple je to tentýž účet, takže i tady.</summary>
+    private static bool IsSameAccount(string left, string right)
+    {
+        // Text s půlkou znaku mimo základní rovinu převést nejde a porovná se, jak je.
+        static string Canonical(string text) { try { return text.Normalize(); } catch (ArgumentException) { return text; } }
+        return left == right || Canonical(left) == Canonical(right);
+    }
 }

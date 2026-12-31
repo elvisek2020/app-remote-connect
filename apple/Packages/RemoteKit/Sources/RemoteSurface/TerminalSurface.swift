@@ -1,3 +1,5 @@
+import Observation
+import RemoteDesktopInteraction
 import RemoteKit
 import SwiftTerm
 import SwiftUI
@@ -28,7 +30,12 @@ public struct TerminalSurface {
     public func makeCoordinator() -> TerminalCoordinator { TerminalCoordinator(session: session, copy: copy) }
 
     private func make(_ coordinator: TerminalCoordinator) -> TerminalView {
-        let view = TerminalView(frame: CGRect(x: 0, y: 0, width: 640, height: 400))
+        let frame = CGRect(x: 0, y: 0, width: 640, height: 400)
+        #if os(macOS)
+        let view = TerminalView(frame: frame)
+        #else
+        let view = KeyboardTerminalView(frame: frame)
+        #endif
         view.terminalDelegate = coordinator
         view.nativeBackgroundColor = .black
         view.nativeForegroundColor = .init(white: 0.9, alpha: 1)
@@ -38,7 +45,9 @@ public struct TerminalSurface {
         view.optionAsMetaKeyForFunctionalKeys = true
         #else
         view.keyboardAppearance = .dark
-        keyboard?.view = view
+        // Lišta SwiftTermu leží přes poslední řádky textu. Klávesy má na starosti obrazovka kolem.
+        view.inputAccessoryView = nil
+        keyboard?.attach(view)
         #endif
         update(view, coordinator)
         session.attach { [weak view] data in view?.feed(byteArray: ArraySlice(data)) }
@@ -85,16 +94,131 @@ extension TerminalSurface: UIViewRepresentable {
 }
 #endif
 
+/// Klávesa z lišty nad klávesnicí terminálu.
+public enum TerminalKey: Hashable, Sendable {
+    case escape, tab, left, up, down, right
+    /// F1 až F12.
+    case function(Int)
+    /// Znak, který se na softwarové klávesnici špatně hledá.
+    case text(String)
+
+    /// Šipka s klávesou Control, jak ji posílá xterm.
+    var controlSequence: [UInt8]? {
+        let letter: Character? = switch self {
+        case .up: "A"
+        case .down: "B"
+        case .right: "C"
+        case .left: "D"
+        default: nil
+        }
+        return letter.map { Array("\u{1B}[1;5\($0)".utf8) }
+    }
+}
+
 #if os(iOS)
-/// Ovládá softwarovou klávesnici terminálu zvenčí.
+/// Softwarová klávesnice terminálu a klávesy, které jí chybí.
+@Observable
 public final class TerminalKeyboard {
-    weak var view: TerminalView?
+    @ObservationIgnored private weak var view: KeyboardTerminalView?
+    /// Píše se do terminálu, ať na obrazovce, nebo na hardwarové klávesnici.
+    public private(set) var isActive = false
+    private var latch = ModifierLatch()
+    /// Dotyk vybírá text, i když si program na serveru řekl o myš.
+    public var selectsByTouch = false {
+        didSet { view?.allowMouseReporting = !selectsByTouch }
+    }
 
     public init() {}
+
+    public var control: ModifierLatch.State { latch.state(of: .control) }
+
+    func attach(_ view: KeyboardTerminalView) {
+        self.view = view
+        view.keyboard = self
+        view.allowMouseReporting = !selectsByTouch
+    }
 
     public func hide() { _ = view?.resignFirstResponder() }
 
     public func show() { _ = view?.becomeFirstResponder() }
+
+    public func tapControl() {
+        latch.tap(.control)
+        view?.controlModifier = latch.isActive(.control)
+    }
+
+    /// - Parameter isRepeat: Klávesa je pořád držená, takže Control pro další klávesu platí dál, dokud ji uživatel nepustí
+    ///   (`releaseHeldKey`).
+    public func tap(_ key: TerminalKey, isRepeat: Bool = false) {
+        guard let view else { return }
+        // Znak projde stejnou cestou jako z klávesnice, i s Control.
+        if case .text(let text) = key { return view.insertText(text) }
+        if latch.isActive(.control), let sequence = key.controlSequence {
+            view.send(sequence)
+        } else {
+            switch key {
+            case .escape: view.send(EscapeSequences.cmdEsc)
+            case .tab: view.send(EscapeSequences.cmdTab)
+            case .left: view.sendKeyLeft()
+            case .up: view.sendKeyUp()
+            case .down: view.sendKeyDown()
+            case .right: view.sendKeyRight()
+            case .function(let number):
+                if EscapeSequences.cmdF.indices.contains(number - 1) { view.send(EscapeSequences.cmdF[number - 1]) }
+            case .text: break
+            }
+        }
+        if !isRepeat { controlUsed() }
+    }
+
+    public func releaseHeldKey() { controlUsed() }
+
+    /// Terminál po každém použití Control vypne, zamčený se mu proto musí vrátit.
+    fileprivate func controlUsed() {
+        latch.consumeOneShots()
+        view?.controlModifier = latch.isActive(.control)
+    }
+
+    fileprivate func focusChanged(_ isFocused: Bool) {
+        isActive = isFocused
+        if !isFocused {
+            latch.releaseAll()
+            view?.controlModifier = false
+        }
+    }
+}
+
+/// Terminál, který hlásí, kdy se do něj píše a kdy použil Control z lišty.
+final class KeyboardTerminalView: TerminalView {
+    fileprivate(set) weak var keyboard: TerminalKeyboard?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        NotificationCenter.default.addObserver(self, selector: #selector(controlWasReset), name: .terminalViewControlModifierReset, object: self)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    @objc private func controlWasReset() { keyboard?.controlUsed() }
+
+    /// SwiftTerm mazání pošle bez Controlu a nechá ho zapnutý. Pro další klávesu by pak platil až u písmene po něm.
+    override func deleteBackward() {
+        super.deleteBackward()
+        keyboard?.controlUsed()
+    }
+
+    override func becomeFirstResponder() -> Bool {
+        let succeeded = super.becomeFirstResponder()
+        if succeeded { keyboard?.focusChanged(true) }
+        return succeeded
+    }
+
+    override func resignFirstResponder() -> Bool {
+        let succeeded = super.resignFirstResponder()
+        if succeeded { keyboard?.focusChanged(false) }
+        return succeeded
+    }
 }
 #endif
 

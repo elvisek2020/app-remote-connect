@@ -23,6 +23,20 @@ public sealed class SshKeyTests
         Assert.Equal($"ssh-ed25519 {PublicKey} {comment}", Info(name).AuthorizedKeysLine());
 
     [Fact]
+    public void RewrappingChangesOnlyTheLines()
+    {
+        static byte[] Bytes(params string[] lines) => System.Text.Encoding.UTF8.GetBytes(string.Join('\n', lines));
+        static string Line(char unit, int length) => new(unit, length);
+        const string begin = "-----BEGIN RSA PRIVATE KEY-----", end = "-----END RSA PRIVATE KEY-----";
+        string[] headers = ["Proc-Type: 4,ENCRYPTED", $"DEK-Info: AES-256-CBC,{Line('A', 90)}", "Comment: háček", ""];
+        var expected = Bytes([begin, .. headers, Line('a', 64), Line('a', 6) + Line('b', 58), Line('b', 12) + "c+/=", end, ""]);
+        Assert.Equal(expected, SshKeys.Rewrapped(Bytes([begin, .. headers, Line('a', 70), Line('b', 70), "c+/=", end, ""])));
+        Assert.Equal(expected, SshKeys.Rewrapped(expected));
+        // Co klíč není, zůstane, jak je.
+        foreach (var other in new byte[][] { [], [1, 2, 0xFF], Bytes(Line('a', 70)) }) Assert.Same(other, SshKeys.Rewrapped(other));
+    }
+
+    [Fact]
     public void MemoryStore()
     {
         var store = new InMemorySshKeyStore();

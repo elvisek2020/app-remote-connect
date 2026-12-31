@@ -1,7 +1,9 @@
 using System.Buffers.Binary;
 using System.Diagnostics;
+using System.Formats.Asn1;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using RemoteApps.Kit;
 using Renci.SshNet;
@@ -10,7 +12,7 @@ using Renci.SshNet.Security;
 
 namespace RemoteApps.Ssh.Tests;
 
-public sealed class KeyFileTests
+public sealed class KeyFileTests(Xunit.Abstractions.ITestOutputHelper log)
 {
     public static TheoryData<int> AllSamples => [.. Enumerable.Range(0, KeyFactory.Samples.Length)];
 
@@ -44,6 +46,7 @@ public sealed class KeyFileTests
         Assert.Null(unsaved.Passphrase);
         Assert.True(unsaved.Info.AsksForPassphrase);
         Assert.Equal("SSH klíč", unsaved.Info.Name);
+        Assert.Equal("Klíč", file.Unlock("\u200BKlíč \u200B", sample.Passphrase, true).Info.Name);
     }
 
     private static KeyHostAlgorithm Verifier(SshKeyInfo info)
@@ -120,7 +123,7 @@ public sealed class KeyFileTests
         Check(SshKeyProblem.Unsupported, "ssh-dss", "aes256-ctr", "bcrypt", [.. Field("sůl"), .. Number(16)]);
         foreach (var options in new byte[][] { [], [.. Field(""), .. Number(16)], [.. Field("sůl"), .. Number(0)], Field("sůl") })
             Check(SshKeyProblem.Damaged, "ssh-ed25519", "aes256-ctr", "bcrypt", options);
-        foreach (var rounds in new uint[] { 100_000, uint.MaxValue })
+        foreach (var rounds in new uint[] { SshKeyFile.MostBcryptRounds + 1, 100_000, uint.MaxValue })
             Check(SshKeyProblem.TooSlow, "ssh-ed25519", "aes256-ctr", "bcrypt", [.. Field("sůl"), .. Number(rounds)]);
     }
 
@@ -151,21 +154,206 @@ public sealed class KeyFileTests
         finally { folder.Delete(recursive: true); }
     }
 
-    /// <summary>Nejdražší soubor, který ještě projde, se musí otevřít v rozumném čase.</summary>
+    /// <summary>Nejdražší soubor, který ještě projde, se musí otevřít v rozumném čase a mimo vlákno okna. Mez je stejná
+    /// jako v aplikaci pro Apple, jinak by klíč z jejího exportu neprošel.</summary>
     [Fact]
-    public void TheMostExpensiveKeyStaysBearable()
+    public async Task TheMostExpensiveKeyStaysBearable()
+    {
+        Assert.Equal(1000, SshKeyFile.MostBcryptRounds);
+        var file = SshKeyFiles.Parse(KeyFactory.MakeWithRounds(SshKeyFile.MostBcryptRounds));
+        var clock = Stopwatch.StartNew();
+        var import = SshKeyFiles.ImportAsync(new InMemorySshKeyStore(), file, "", "heslo", false);
+        // Kdyby se počítalo ve volajícím vlákně, vrátil by se až hotový import.
+        Assert.False(import.IsCompleted);
+        await import;
+        log.WriteLine($"{SshKeyFile.MostBcryptRounds} kol: {clock.Elapsed.TotalSeconds:0.00} s");
+        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(30), $"{clock.Elapsed}");
+    }
+
+    // Délka řádků
+
+    /// <summary>Jak klíč ukládala dřívější verze.</summary>
+    private static byte[] InLongLines(byte[] file)
+    {
+        var lines = Encoding.ASCII.GetString(file).Split('\n');
+        var body = lines.Where(line => line.Length > 0 && !line.StartsWith('-') && !line.Contains(':')).ToArray();
+        var first = Array.IndexOf(lines, body[0]);
+        return Encoding.ASCII.GetBytes(string.Join('\n', [.. lines[..first], .. string.Concat(body).Chunk(70).Select(chunk => new string(chunk)), .. lines[(first + body.Length)..]]));
+    }
+
+    /// <summary>Klíč vložený do jednořádkového pole: z konců řádků uvnitř Base64 jsou mezery.</summary>
+    private static byte[] WithSpaces(byte[] file)
+    {
+        var lines = Encoding.ASCII.GetString(file).Split('\n');
+        var body = lines.Where(line => line.Length > 0 && !line.StartsWith('-') && !line.Contains(':')).ToArray();
+        var first = Array.IndexOf(lines, body[0]);
+        return Encoding.ASCII.GetBytes(string.Join('\n', [.. lines[..first], string.Join(' ', body), .. lines[(first + body.Length)..]]));
+    }
+
+    /// <summary>Uložený i exportovaný soubor musí otevřít i jiné programy, u klíčů s Proc-Type hlavně OpenSSL v aplikaci pro Apple.</summary>
+    [Fact]
+    public async Task OtherToolsOpenWhatIsStoredAndExported()
     {
         var folder = Directory.CreateTempSubdirectory("ra-klice-");
         try
         {
+            var (secrets, keys) = (new InMemorySecretStore(), new InMemorySshKeyStore());
             var path = Path.Combine(folder.FullName, "klic");
-            KeyFactory.Run("ssh-keygen", "-q", "-t", "ed25519", "-N", "heslo", "-a", $"{SshKeyFile.MostBcryptRounds}", "-f", path);
-            var file = SshKeyFiles.ReadFile(path);
-            var clock = Stopwatch.StartNew();
-            file.Unlock("", "heslo", false);
-            Assert.True(clock.Elapsed < TimeSpan.FromSeconds(20), $"{clock.Elapsed}");
+            string Reads(string what, byte[] file, string passphrase, bool isOpenSsh)
+            {
+                File.WriteAllBytes(path, file);
+                if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+                Assert.True(Encoding.UTF8.GetString(file).Split('\n').All(line => line.Contains(':') || line.Length <= 64), what);
+                return isOpenSsh ? KeyFactory.Run("ssh-keygen", "-y", "-P", passphrase, "-f", path) : KeyFactory.Run("openssl", "pkey", "-in", path, "-passin", "pass:" + passphrase, "-pubout");
+            }
+
+            (string What, byte[] File, string Passphrase)[] files =
+            [
+                .. KeyFactory.Traditional().Select(key => (key.What, key.File, "heslo")),
+                .. KeyFactory.Samples.Select(sample => ($"{sample}", KeyFactory.Make(sample).File, sample.Passphrase)),
+            ];
+            Dictionary<Guid, (string What, string Passphrase, bool IsOpenSsh, string PublicKey)> expected = [];
+            foreach (var (what, file, passphrase) in files)
+            {
+                var isOpenSsh = Encoding.ASCII.GetString(file).StartsWith("-----BEGIN OPENSSH", StringComparison.Ordinal);
+                var stored = SshKeyFiles.Parse(file).Unlock(what, passphrase, savePassphrase: true);
+                var publicKey = Reads(what, stored.File, passphrase, isOpenSsh);
+                var old = InLongLines(stored.File);
+                // Co je uložené po staru, se zalomí znovu už při čtení. Obsah ani hlavičky se nemění.
+                Assert.Equal(stored.File, SshKeyFiles.Parse(old).Unlock(what, passphrase, true).File);
+                Assert.Equal(stored.File, SshKeyFiles.Parse(WithSpaces(file)).Unlock(what, passphrase, true).File);
+                Assert.Equal(Encoding.ASCII.GetString(file).ReplaceLineEndings("").TrimEnd(), Encoding.ASCII.GetString(stored.File).ReplaceLineEndings(""));
+                keys.Save(stored with { File = old });
+                expected[stored.Info.Id] = (what, passphrase, isOpenSsh, publicKey);
+            }
+
+            var (export, missing) = await ExportContent.ExportAsync(
+                new(Path.Combine(folder.FullName, "Profiles"), secrets), new(Path.Combine(folder.FullName, "Folders")), secrets, keys, true, "dlouhé heslo");
+            Assert.Empty(missing);
+            using var content = JsonDocument.Parse(ExportFile.Parse(export).Decrypt("dlouhé heslo"));
+            var exported = content.RootElement.GetProperty("keys").EnumerateArray().ToArray();
+            Assert.Equal(expected.Count, exported.Length);
+            foreach (var key in exported)
+            {
+                var (what, passphrase, isOpenSsh, publicKey) = expected[key.GetProperty("id").GetGuid()];
+                Assert.Equal(publicKey, Reads(what, key.GetProperty("file").GetBytesFromBase64(), passphrase, isOpenSsh));
+            }
         }
         finally { folder.Delete(recursive: true); }
+    }
+
+    // Soukromá část, která k veřejné nepatří
+
+    /// <summary>Pole nešifrovaného klíče OpenSSH: veřejný klíč a soukromá část bez kontrolních čísel a výplně.</summary>
+    private static (byte[] PublicKey, List<byte[]> Private) Take(KeyFactory.Sample sample)
+    {
+        var lines = Encoding.ASCII.GetString(KeyFactory.Make(sample).File).Split('\n');
+        var rest = Convert.FromBase64String(string.Concat(lines.Where(line => !line.StartsWith('-'))))["openssh-key-v1\0".Length..];
+        byte[] Next(ref byte[] from)
+        {
+            var length = BinaryPrimitives.ReadInt32BigEndian(from);
+            var field = from[4..(4 + length)];
+            from = from[(4 + length)..];
+            return field;
+        }
+        for (var field = 0; field < 3; field++) Next(ref rest);
+        rest = rest[4..];
+        var publicKey = Next(ref rest);
+        var secret = Next(ref rest)[8..];
+        List<byte[]> fields = [];
+        while (secret.Length >= 4 && BinaryPrimitives.ReadUInt32BigEndian(secret) <= secret.Length - 4) fields.Add(Next(ref secret));
+        return (publicKey, fields);
+    }
+
+    private static string OpenSsh(byte[] publicKey, IEnumerable<byte[]> fields)
+    {
+        List<byte> secret = [1, 2, 3, 4, 1, 2, 3, 4, .. fields.SelectMany(field => Field(field))];
+        for (byte padding = 1; secret.Count % 8 != 0; padding++) secret.Add(padding);
+        return Pem("OPENSSH PRIVATE KEY", [.. "openssh-key-v1\0"u8, .. Field("none"), .. Field("none"), .. Field(""), .. Number(1), .. Field(publicKey), .. Field([.. secret])]);
+    }
+
+    /// <summary>Ruční import i kontrola klíče z exportu musí skončit stejně.</summary>
+    private static async Task RefusesAsDamaged(string what, string file, byte[] publicKey, string? passphrase = null)
+    {
+        var data = Encoding.ASCII.GetBytes(file);
+        var keys = new InMemorySshKeyStore();
+        var error = await Assert.ThrowsAsync<SshKeyImportException>(() => SshKeyFiles.ImportAsync(keys, SshKeyFiles.Parse(data), what, passphrase, true));
+        Assert.True(error.Problem == SshKeyProblem.Damaged, $"{what}: {error.Problem}");
+        Assert.Empty(keys.List());
+        Assert.True(SshKeyFiles.Check(new(Guid.NewGuid(), what, "", publicKey, data, passphrase)) is null, what);
+    }
+
+    [Fact]
+    public async Task AForeignPrivatePartIsDamage()
+    {
+        // Pole u RSA: druh, n, e, d, iqmp, p, q, poznámka; u ECDSA: druh, křivka, veřejný bod, d, poznámka.
+        foreach (var (arguments, foreign) in new (string, int[][])[]
+        {
+            ("-t rsa -b 2048", [[3, 4, 5, 6], [3]]), ("-t ecdsa -b 256", [[3]]), ("-t ecdsa -b 384", [[3]]), ("-t ecdsa -b 521", [[3]]), ("-t ed25519", []),
+        })
+        {
+            var ((mine, own), (theirs, other)) = (Take(new(arguments)), Take(new(arguments)));
+            Assert.Equal(mine, SshKeyFiles.Parse(Encoding.ASCII.GetBytes(OpenSsh(mine, own))).Unlock("", null, false).Info.PublicKey);
+            foreach (var fields in foreign)
+                await RefusesAsDamaged($"{arguments}, cizí pole {string.Join(' ', fields)}", OpenSsh(mine, own.Select((field, index) => fields.Contains(index) ? other[index] : field)), mine);
+            await RefusesAsDamaged($"{arguments}, cizí hlavička", OpenSsh(theirs, own), theirs);
+        }
+    }
+
+    [Fact]
+    public async Task AForeignPrivatePartInPemIsDamage()
+    {
+        // RSA: modul jednoho klíče a zbytek druhého.
+        using RSA mine = RSA.Create(2048), other = RSA.Create(2048);
+        RSAParameters own = mine.ExportParameters(true), foreign = other.ExportParameters(true);
+        var writer = new AsnWriter(AsnEncodingRules.DER);
+        using (writer.PushSequence())
+        {
+            writer.WriteInteger(0);
+            foreach (var value in new[] { own.Modulus, own.Exponent, foreign.D, foreign.P, foreign.Q, foreign.DP, foreign.DQ, foreign.InverseQ }) writer.WriteInteger(new System.Numerics.BigInteger(value, isUnsigned: true, isBigEndian: true));
+        }
+        await RefusesAsDamaged("RSA", Pem("RSA PRIVATE KEY", writer.Encode()), [.. Field("ssh-rsa"), .. Field(own.Exponent), .. Field([0, .. own.Modulus!])]);
+
+        // ECDSA: na konci obou formátů je nepovinný veřejný bod. OpenSSL mu věří, aplikace ho počítá ze soukromé části.
+        foreach (var (curve, length) in new[] { ("P-256", 65), ("P-384", 97), ("P-521", 133) })
+        {
+            string Make() => KeyFactory.Run("openssl", "genpkey", "-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:" + curve);
+            byte[] Der(string pem) => Convert.FromBase64String(string.Concat(pem.Split('\n').Where(line => !line.StartsWith('-'))));
+            byte[] first = Der(Make()), second = Der(Make());
+            var mixed = Pem("PRIVATE KEY", [.. first[..^length], .. second[^length..]]);
+            foreach (var point in new[] { first, second })
+            {
+                byte[] publicKey = [.. Field("ecdsa-sha2-nistp" + curve[2..]), .. Field("nistp" + curve[2..]), .. Field(point[^length..])];
+                await RefusesAsDamaged($"PKCS#8 {curve}", mixed, publicKey);
+                await RefusesAsDamaged($"PKCS#8 {curve} s heslem", Encrypted(mixed), publicKey, "heslo");
+                var inner = new AsnReader(Der(mixed), AsnEncodingRules.DER).ReadSequence();
+                inner.ReadInteger();
+                inner.ReadSequence().ReadObjectIdentifier();
+                // Křivka je v PKCS#8 jen venku, takže se do starého formátu musí doplnit.
+                var old = new AsnReader(inner.ReadOctetString(), AsnEncodingRules.DER).ReadSequence();
+                writer.Reset();
+                using (writer.PushSequence())
+                {
+                    writer.WriteInteger(old.ReadInteger());
+                    writer.WriteOctetString(old.ReadOctetString());
+                    using (writer.PushSequence(new(TagClass.ContextSpecific, 0)))
+                        writer.WriteObjectIdentifier(curve switch { "P-256" => "1.2.840.10045.3.1.7", "P-384" => "1.3.132.0.34", _ => "1.3.132.0.35" });
+                    writer.WriteEncodedValue(old.ReadEncodedValue().Span);
+                }
+                await RefusesAsDamaged($"PEM {curve}", Pem("EC PRIVATE KEY", writer.Encode()), publicKey);
+            }
+        }
+    }
+
+    private static string Encrypted(string pkcs8)
+    {
+        var path = Path.GetTempFileName();
+        try
+        {
+            File.WriteAllText(path, pkcs8);
+            return KeyFactory.Run("openssl", "pkcs8", "-topk8", "-in", path, "-passout", "pass:heslo");
+        }
+        finally { File.Delete(path); }
     }
 
     /// <summary>Poškozené a zákeřné soubory: vždycky srozumitelná chyba, nikdy pád ani dlouhé čekání.</summary>

@@ -1,10 +1,7 @@
 using System.Globalization;
-using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
-using System.Windows.Interop;
-using System.Windows.Media;
 using RemoteApps.Kit;
 using RemoteApps.Ssh;
 using RemoteApps.Win.Platform;
@@ -21,7 +18,13 @@ public partial class ProfileEditor : Window
         public override string ToString() => Title;
     }
 
+    private sealed record FolderOption(Guid? Id, string Title)
+    {
+        public override string ToString() => Title;
+    }
+
     private readonly ConnectionProfile _original;
+    private readonly FolderOption _originalFolder;
 
     public ProfileEditor(ConnectionProfile profile, bool isNew)
     {
@@ -71,6 +74,11 @@ public partial class ProfileEditor : Window
         Username.Text = profile.Username;
         SharesClipboard.IsChecked = profile.SharesClipboard;
         UsesTunnel.IsChecked = profile.Tunnel is not null;
+        List<FolderOption> folders = [new(null, "Bez složky"), .. App.Current.Folders.Folders.Select(folder => new FolderOption(folder.Id, folder.Name))];
+        _originalFolder = folders.Find(folder => folder.Id == profile.Folder) ?? folders[0];
+        FolderChoice.ItemsSource = folders;
+        FolderChoice.SelectedItem = _originalFolder;
+        Show(FolderSection, folders.Count > 1);
         if (kind == ProfileKind.Ssh) ShowKeys(profile.SshLogin);
         Validate();
         Loaded += (_, _) => Host.Focus();
@@ -79,34 +87,13 @@ public partial class ProfileEditor : Window
     protected override void OnSourceInitialized(EventArgs e)
     {
         base.OnSourceInitialized(e);
-        // Vlastní okno ještě nemusí být na svém místě.
-        if (WorkArea(Owner ?? this) is var (top, bottom)) MaxHeight = bottom - top;
+        Placement.FitToMonitor(this);
     }
 
-    /// <summary>Okno po výběru klíče povyroste. Zůstane uprostřed, ale celé na monitoru, hlavně titulek, za který se dá
-    /// přetáhnout. Na malém monitoru se místo toho posouvá obsah.</summary>
     protected override void OnRenderSizeChanged(SizeChangedInfo sizeInfo)
     {
         base.OnRenderSizeChanged(sizeInfo);
-        if (!IsLoaded) return;
-        var centered = Top - (sizeInfo.NewSize.Height - sizeInfo.PreviousSize.Height) / 2;
-        if (WorkArea(this) is var (top, bottom))
-        {
-            // Okno mohl uživatel přetáhnout na jiný monitor.
-            MaxHeight = bottom - top;
-            centered = Math.Max(top, Math.Min(centered, bottom - sizeInfo.NewSize.Height));
-        }
-        Top = centered;
-    }
-
-    /// <summary>Svislý rozsah monitoru s oknem bez hlavního panelu, v jednotkách WPF.</summary>
-    private static (double Top, double Bottom)? WorkArea(Window window)
-    {
-        var info = new Native.MonitorInfo { Size = (uint)Marshal.SizeOf<Native.MonitorInfo>() };
-        var monitor = Native.MonitorFromWindow(new WindowInteropHelper(window).Handle, Native.MonitorNearest);
-        if (!Native.GetMonitorInfo(monitor, ref info)) return null;
-        var scale = VisualTreeHelper.GetDpi(window).DpiScaleY;
-        return (info.Work.Top / scale, info.Work.Bottom / scale);
+        Placement.KeepOnMonitor(this, sizeInfo);
     }
 
     internal Guid ProfileId => _original.Id;
@@ -114,7 +101,7 @@ public partial class ProfileEditor : Window
     private static void Show(UIElement element, bool isVisible) => element.Visibility = isVisible ? Visibility.Visible : Visibility.Collapsed;
 
     /// <summary>Nečitelný port je 0, takže profil nejde uložit.</summary>
-    private ushort EnteredPort => ushort.TryParse(Port.Text.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var port) ? port : (ushort)0;
+    private ushort EnteredPort => ushort.TryParse(Port.Text.Trimmed(), NumberStyles.None, CultureInfo.InvariantCulture, out var port) ? port : (ushort)0;
 
     private ConnectionProfile Edited
     {
@@ -127,6 +114,8 @@ public partial class ProfileEditor : Window
                 Name = ProfileName.Text,
                 Username = Username.Text,
                 SharesClipboard = SharesClipboard.IsChecked == true,
+                // Složka, která v tomhle počítači není, se bez zásahu uživatele nemaže.
+                Folder = FolderChoice.SelectedItem is FolderOption folder && folder != _originalFolder ? folder.Id : _original.Folder,
                 Tunnel = UsesTunnel.IsChecked == true ? _original.Tunnel : null,
             };
             return (SelectedLogin is { } login ? edited with { SshLogin = login.Method } : edited).Trimmed();

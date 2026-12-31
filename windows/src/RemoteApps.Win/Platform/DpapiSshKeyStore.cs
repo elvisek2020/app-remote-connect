@@ -37,7 +37,7 @@ internal sealed class DpapiSshKeyStore(string directory) : ISshKeyStore
     public static string DefaultDirectory =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RemoteApps", "Keys");
 
-    /// <summary>Soubory, které při posledním <see cref="List"/> nešly přečíst.</summary>
+    /// <inheritdoc/>
     public IReadOnlyList<string> UnreadableFiles { get; private set; } = [];
 
     public IReadOnlyList<SshKeyInfo> List() => Guard("přečíst klíče", () =>

@@ -169,4 +169,17 @@ public static class Texts
     public static string? Limitation(ConnectionProfile profile) => profile is { Kind: ProfileKind.MacScreenSharing, Tunnel: not null }
         ? "SSH tunel umí zatím jen aplikace pro Apple. Vypni ho v úpravě připojení, nebo použij VPN."
         : null;
+
+    /// <summary>Co se z exportu neuloží a proč, s počtem.</summary>
+    public static string Text(this ImportSkip skip, int count) => skip switch
+    {
+        ImportSkip.NewerVersion => $"Připojení a složky z novější verze aplikace: {count}",
+        ImportSkip.UnknownKind => $"Položky, které tahle verze nezná: {count}",
+        ImportSkip.Invalid => $"Připojení a složky s neplatnými údaji: {count}",
+        ImportSkip.UnreadableHere => $"Připojení a složky, které tu jsou v poškozeném nebo novějším souboru: {count}",
+        ImportSkip.Key => $"SSH klíče, které neprošly kontrolou: {count}",
+        ImportSkip.LongPassword => $"Hesla, která jsou moc dlouhá: {count}",
+        ImportSkip.TunnelPassword => $"Hesla k SSH tunelu, ten aplikace pro Windows neumí: {count}",
+        _ => $"Hesla, která patří jinému serveru nebo účtu: {count}",
+    };
 }

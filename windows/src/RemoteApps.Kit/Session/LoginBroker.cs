@@ -226,8 +226,7 @@ public sealed class LoginBroker
     {
         SavedCredentials? saved;
         try { saved = _secrets.Load(_profile.Id); } catch (SecretStoreException) { return null; }
-        if (saved is null || saved.Server != _profile.Server) return null;
-        return _profile.Username.Length == 0 || _profile.Username == saved.Username ? new(saved.Username, saved.Password) : null;
+        return saved is not null && _profile.Accepts(saved.Server, saved.Username) ? new(saved.Username, saved.Password) : null;
     }
 
     private string? SavedPassphrase()

@@ -216,6 +216,10 @@ public sealed class ProfileTests : IDisposable
         Assert.Equal(saved, _secrets.Load(profile.Id));
         store.Save(profile with { Host = "b" });
         Assert.Null(_secrets.Load(profile.Id));
+        store.Save(profile with { Username = "žofie" });
+        _secrets.Save(profile.Id, saved);
+        store.Save(profile with { Username = "z\u030Cofie" });
+        Assert.Equal(saved, _secrets.Load(profile.Id));
         _secrets.Save(profile.Id, saved);
         store.Save(profile with { Host = "b", Username = "petr" });
         Assert.Null(_secrets.Load(profile.Id));
@@ -237,6 +241,10 @@ public sealed class ProfileTests : IDisposable
         Assert.Equal("[fe80::1]:5900", (mac with { Host = "FE80::1" }).Server);
         Assert.Equal(new() { Id = mac.Id, Name = "a b", Host = "mac", Username = "jana", Tunnel = new("x", 1, "y") },
             (mac with { Name = " a b\n", Host = "\tmac ", Username = "jana\u00A0", Tunnel = new(" x", 1, "y ") }).Trimmed());
+        // Mezera nulové šířky z webu, i zamíchaná mezi obyčejné. Uvnitř textu zůstane.
+        Assert.Equal(new() { Id = mac.Id, Name = "a\u200Bb", Host = "mac", Username = "jana", Tunnel = new("x", 1, "y") },
+            (mac with { Name = "\u200Ba\u200Bb \u200B\n", Host = "\u200B mac", Username = "jana\u200B", Tunnel = new("x\u200B", 1, "\u200By") }).Trimmed());
+        Assert.False((mac with { Host = " \u200B " }).Trimmed().IsComplete);
     }
 
     [Fact]
@@ -249,6 +257,14 @@ public sealed class ProfileTests : IDisposable
         Assert.Equal(new("pi", 22), ssh.IdentityServer);
         Assert.True((ssh with { Port = 2222 }).InvalidatesPassword(ssh));
         Assert.True((ssh with { Username = "root" }).InvalidatesPassword(ssh));
+        Assert.True((ssh with { Kind = ProfileKind.Windows }).InvalidatesPassword(ssh));
+        Assert.True(ssh.InvalidatesPassword(ssh with { Kind = ProfileKind.MacScreenSharing }));
+        Assert.False((ssh with { Name = "Jiný název" }).InvalidatesPassword(ssh));
+        // Háček jako samostatný znak je pořád tentýž účet, velikost písmen a chybějící háček ne.
+        var accent = ssh with { Username = "žofie" };
+        Assert.False((ssh with { Username = "z\u030Cofie" }).InvalidatesPassword(accent));
+        Assert.False(accent.InvalidatesPassword(ssh with { Username = "z\u030Cofie" }));
+        foreach (var other in new[] { "Žofie", "zofie", "", "\uD800" }) Assert.True((ssh with { Username = other }).InvalidatesPassword(accent));
 
         var windows = ConnectionProfile.Create(ProfileKind.Windows) with { Host = "pc" };
         Assert.Equal(3389, windows.Port);

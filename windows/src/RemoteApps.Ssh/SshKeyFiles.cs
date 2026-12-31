@@ -67,6 +67,25 @@ public static class SshKeyFiles
         return key.Info;
     });
 
+    /// <summary>Ověří klíč z exportu stejně jako při ručním importu. Veřejný klíč se počítá ze souboru; co z něj nejde
+    /// přečíst bez hesla, které v exportu chybí, se aspoň porovná samo se sebou.</summary>
+    /// <returns>Klíč připravený k uložení, nebo null, když neprojde.</returns>
+    public static StoredSshKey? Check(ExportedKey exported)
+    {
+        try
+        {
+            var file = Parse(exported.File);
+            var key = file.IsEncrypted && string.IsNullOrEmpty(exported.Passphrase)
+                ? file.Locked(exported.Name, exported.PublicKey)
+                : file.Unlock(exported.Name, exported.Passphrase, savePassphrase: true);
+            // Druh říká už veřejný klíč, takže na údaji o něm nezáleží.
+            return key.Info.PublicKey.AsSpan().SequenceEqual(exported.PublicKey)
+                ? key with { Info = key.Info with { Id = exported.Id } }
+                : null;
+        }
+        catch (SshKeyImportException) { return null; }
+    }
+
     /// <summary>Řádek s klíčem tohoto počítače do souboru `~/.ssh/authorized_keys`; poprvé klíč vytvoří.</summary>
     /// <param name="comment">Podle čeho se klíč na serveru pozná, třeba název počítače.</param>
     /// <exception cref="SecretStoreException"/>

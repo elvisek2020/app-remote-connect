@@ -5,11 +5,13 @@ import SwiftUI
 
 struct SessionScreen: View {
     let session: SessionModel
+    let connect: () -> Void
     let close: () -> Void
     @AppStorage("touchMode") private var storedTouchMode = ""
     @State private var isKeyboardShown = false
     @State private var showsControls = true
     @State private var visibleArea = CGRect.zero
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
 
     var body: some View {
         ZStack {
@@ -17,14 +19,17 @@ struct SessionScreen: View {
             TouchSurface(session: session, isLive: session.phase == .connected, isKeyboardShown: $isKeyboardShown, visibleArea: visibleArea)
                 .ignoresSafeArea()
             VStack(spacing: 0) {
-                if session.phase == .connected { controls }
+                // Při psaní na ležícím iPhonu zbývá na obraz jen úzký pruh; zavření i skrytí klávesnice má lišta kláves.
+                if session.phase == .connected, !(isKeyboardShown && verticalSizeClass == .compact) { controls }
                 // Prázdné místo mezi lištami: to, co z obrazu není zakryté ani klávesnicí.
                 Color.clear
                     .contentShape(.rect).allowsHitTesting(false)
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { visibleArea = $0 }
-                if session.phase == .connected, isKeyboardShown { KeyBar(session: session) }
+                if session.phase == .connected, isKeyboardShown {
+                    KeyBar(session: session, hide: { isKeyboardShown = false }, close: close)
+                }
             }
-            SessionStatusView(session: session, connect: session.connect, close: close)
+            SessionStatusView(session: session, connect: connect, close: close)
         }
         .environment(\.colorScheme, .dark)
         .statusBarHidden()
@@ -34,7 +39,6 @@ struct SessionScreen: View {
         .onAppear {
             session.touchMode = SessionModel.TouchMode(rawValue: storedTouchMode)
                 ?? (UIDevice.current.userInterfaceIdiom == .phone ? .trackpad : .direct)
-            session.connect()
         }
         .onChange(of: session.touchMode) { storedTouchMode = session.touchMode.rawValue }
         .onChange(of: session.phase) { if session.phase != .connected { isKeyboardShown = false } }
@@ -77,10 +81,12 @@ struct SessionScreen: View {
     }
 }
 
-/// Ikona s dotykovou plochou aspoň 44 bodů; text zůstává pro VoiceOver.
+/// Ikona s dotykovou plochou širokou 44 bodů; text zůstává pro VoiceOver. S písmem roste jen tak, aby se do ní vešla.
 struct ControlLabel: LabelStyle {
+    var height: CGFloat = 40
+
     func makeBody(configuration: Configuration) -> some View {
-        configuration.icon.frame(width: 44, height: 40).contentShape(.rect)
+        configuration.icon.dynamicTypeSize(...DynamicTypeSize.xxxLarge).frame(width: 44, height: height).contentShape(.rect)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel { _ in configuration.title }
     }

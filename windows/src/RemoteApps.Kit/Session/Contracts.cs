@@ -116,6 +116,10 @@ public sealed record StoredSshKey(SshKeyInfo Info, byte[] File, string? Passphra
 public interface ISshKeyStore
 {
     IReadOnlyList<SshKeyInfo> List();
+
+    /// <summary>Soubory, které při posledním <see cref="List"/> nešly přečíst.</summary>
+    IReadOnlyList<string> UnreadableFiles => [];
+
     StoredSshKey? Load(Guid id);
     void Save(StoredSshKey key);
     void Delete(Guid id);

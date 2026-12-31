@@ -1,11 +1,31 @@
 #!/bin/bash
 # Sestaví podepsanou aplikaci, nahraje ji do připojeného iPadu nebo iPhonu a spustí ji.
+#   install.sh mac                     totéž pro tenhle Mac, aplikace přijde do složky Aplikace
 #   install.sh [část názvu zařízení]   název je potřeba, jen když je zařízení víc
 set -euo pipefail
 cd "$(dirname "$0")"
 DATA="${TMPDIR:-/tmp}/remoteapps-device"; WORK="$(mktemp -d)"
 APP="$DATA/Build/Products/Release-iphoneos/RemoteApps.app"
 trap 'rm -rf "$WORK"' EXIT
+
+if [[ "${1:-}" == mac ]]; then
+    TARGET=/Applications/RemoteApps.app
+    # Aplikace pod rukama by se vyměnila i s otevřenými relacemi.
+    if pgrep -f "$TARGET/Contents/MacOS/RemoteApps" >/dev/null; then echo "RemoteApps na tomhle Macu běží. Ukonči ji a spusť skript znovu." >&2; exit 1; fi
+    DATA="${TMPDIR:-/tmp}/remoteapps-mac"; APP="$DATA/Build/Products/Release/RemoteApps.app"
+    echo "==> Sestavuji pro tenhle Mac"
+    xcodegen generate --quiet
+    rm -rf "$APP"
+    # Mac, který Apple účet ještě nezná, se do něj při sestavení přidá.
+    xcodebuild build -project RemoteApps.xcodeproj -scheme RemoteApps -configuration Release -destination "platform=macOS,arch=arm64" \
+        -derivedDataPath "$DATA" -allowProvisioningUpdates -allowProvisioningDeviceRegistration >"$WORK/build.log" 2>&1 ||
+        { grep -E "error: " "$WORK/build.log" | sort -u >&2 || tail -20 "$WORK/build.log" >&2; exit 1; }
+    codesign --verify --deep --strict "$APP" || { echo "Podpis sestavené aplikace nesedí, nic se nenahrálo." >&2; exit 1; }
+    ditto "$APP" "$TARGET.new" && rm -rf "$TARGET" && mv "$TARGET.new" "$TARGET"
+    open "$TARGET"
+    echo "RemoteApps je ve složce Aplikace a běží."
+    exit 0
+fi
 
 xcrun devicectl list devices --json-output "$WORK/devices.json" >/dev/null
 device="$(python3 -I - "$WORK/devices.json" "${1:-}" <<'PYTHON'

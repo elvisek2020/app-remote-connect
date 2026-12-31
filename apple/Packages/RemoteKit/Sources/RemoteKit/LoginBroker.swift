@@ -22,6 +22,8 @@ public final class LoginBroker {
     @ObservationIgnored private var entered: [SecretKind: (credentials: Credentials, remember: Bool)] = [:]
     /// Přihlášení, které už jednou prošlo; jen v paměti, pro obnovení spojení.
     @ObservationIgnored private var verified: [SecretKind: Credentials] = [:]
+    /// Uložené heslo, které tenhle pokus odeslal.
+    @ObservationIgnored private var tried: [SecretKind: Credentials] = [:]
     /// Proč automatické obnovení nemohlo pokračovat bez uživatele.
     @ObservationIgnored private(set) var automaticFailure: ConnectionFailure?
     /// Heslo k importovanému klíči z Klíčenky.
@@ -42,6 +44,7 @@ public final class LoginBroker {
     func handler(automatic: Bool, isCurrent: @escaping @MainActor @Sendable () -> Bool) -> any PromptHandler {
         automaticFailure = nil
         entered = [:]
+        tried = [:]
         isCancelled = false
         return PromptRelay { [weak self] prompt in
             guard let self, isCurrent() else { return .cancel }
@@ -58,6 +61,7 @@ public final class LoginBroker {
         if case .credentials(let request) = prompt {
             let kind: SecretKind = request.context.isSSH ? .ssh : .screenSharing
             if request.attempt == 1, let known = knownCredentials(kind) {
+                tried[kind] = known
                 return .credentials(username: known.username, password: known.password)
             }
             if request.attempt > 1 { entered[kind] = nil }
@@ -106,11 +110,8 @@ public final class LoginBroker {
 
     private func knownCredentials(_ kind: SecretKind) -> Credentials? {
         if let known = verified[kind] { return known }
-        guard let saved = try? secrets.credentials(for: profile.id, kind: kind) else { return nil }
-        // Heslo platí jen pro server a účet, u kterých prošlo.
-        guard let server = saved.server, server == profile.server(for: kind) else { return nil }
-        let expected = profile.username(for: kind)
-        return expected.isEmpty || expected == saved.username ? saved : nil
+        // Heslo platí jen pro server a účet, u kterých prošlo. Připojení mohlo mezitím změnit i jiné zařízení.
+        return try? secrets.credentials(for: profile, kind: kind)
     }
 
     /// Připojení prošlo: zadaná hesla platí. Vrací sdělení, když se některé nepodařilo uložit.
@@ -130,15 +131,17 @@ public final class LoginBroker {
                     } catch {
                         notice = "Heslo se nepodařilo uložit. \(error.localizedDescription)"
                     }
-                } else {
-                    // Případné staré heslo právě neprošlo; příště by jen přidalo neúspěšný pokus.
-                    try? secrets.delete(for: profile.id, kind: kind)
+                } else if let tried = tried[kind], (try? secrets.credentials(for: profile, kind: kind)) == tried {
+                    // Uložené heslo právě neprošlo; příště by jen přidalo neúspěšný pokus. Jiné, než které se zkusilo, mohlo
+                    // mezitím uložit jiné zařízení.
+                    try? secrets.discard(for: profile.id, kind: kind)
                 }
             } else if verified[kind] == nil, let known = knownCredentials(kind) {
                 verified[kind] = known
             }
         }
         entered = [:]
+        tried = [:]
         return notice
     }
 
@@ -156,6 +159,7 @@ public final class LoginBroker {
     func reset() {
         answer(.cancel)
         entered = [:]
+        tried = [:]
         verified = [:]
         forgetPassphrase()
     }

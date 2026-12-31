@@ -61,6 +61,174 @@ struct ProfileTests {
         new = old
         new.username = "petr"
         #expect(new.invalidatedSecrets(comparedTo: old) == [.screenSharing])
+        // Heslo k tunelu patří SSH serveru, ne cíli za ním.
+        new = old
+        new.tunnel?.host = "brana"
+        #expect(old.server(for: .ssh) == "a:22" && new.server(for: .ssh) == "brana:22")
+        #expect(new.invalidatedSecrets(comparedTo: old) == [.ssh])
+        new.tunnel = nil
+        #expect(new.server(for: .ssh) == nil)
+        #expect(ConnectionProfile(kind: .ssh, host: "FE80::1", port: 2222).server(for: .ssh) == "[fe80::1]:2222")
+    }
+
+    /// Volba z aplikace pro Windows a složka, která tu není, přežijí uložení.
+    /// Editor byl otevřený, když připojení změnilo jiné zařízení. Uložení nesmí vrátit, na co uživatel nesáhl.
+    @Test func editsApplyToTheCurrentVersion() {
+        let original = ConnectionProfile(kind: .ssh, name: "Pi", host: "s1", username: "eva")
+        var current = original, edited = original
+        current.host = "s2"
+        current.port = 2222
+        current.sshLoginMethod = .deviceKey
+        edited.name = "Malina"
+        var expected = current
+        expected.name = "Malina"
+        let saved = edited.rebased(from: original, onto: current)
+        #expect(saved == expected && saved.invalidatedSecrets(comparedTo: current).isEmpty)
+
+        // Adresa a port patří k sobě.
+        edited.port = 23
+        #expect(edited.rebased(from: original, onto: current).endpoint.description == "s1:23")
+        edited.sshLoginMethod = .importedKey(original.id)
+        #expect(edited.rebased(from: original, onto: current).sshLoginMethod == .importedKey(original.id))
+        #expect(edited.rebased(from: original, onto: original) == edited)
+
+        // Vysoký výkon přes tunel nejde.
+        let mac = ConnectionProfile(host: "mac")
+        var fast = mac, tunnelled = mac
+        fast.pictureMode = .highPerformance
+        tunnelled.tunnel = .init(username: "eva")
+        #expect(fast.rebased(from: mac, onto: tunnelled) == tunnelled)
+    }
+
+    @Test func aNewNameOrFolderIsTheSameConnection() {
+        let profile = ConnectionProfile(name: "Pi", host: "pi", username: "eva")
+        var other = profile
+        other.name = "Malina"
+        other.folder = UUID()
+        #expect(profile.connects(like: other))
+        other.port = 1
+        #expect(!profile.connects(like: other))
+    }
+
+    @Test func keepsWhatOnlyWindowsKnows() throws {
+        let id = UUID(), folder = UUID()
+        let json = #"{"schema":1,"id":"\#(id)","kind":"windows","name":"","host":"pc","port":3389,"username":"","pictureMode":"standard","sharesClipboard":true,"windowsKeyboard":"swapped","folder":"\#(folder)"}"#
+        var profile = try ProfileStore.decode(Data(json.utf8))
+        profile.name = "PC"
+        let directory = temporaryDirectory()
+        try ProfileStore(directory: directory).save(profile)
+        let saved = try #require(ProfileStore(directory: directory)[id])
+        #expect(saved == profile && saved.windowsKeyboard == "swapped" && saved.folder == folder)
+    }
+
+    @Test func doesNotOverwriteUnreadableFiles() throws {
+        let directory = temporaryDirectory()
+        let store = ProfileStore(directory: directory)
+        let (damaged, newer, foreign) = (UUID(), UUID(), UUID())
+        try store.save(ConnectionProfile(host: "a"))
+        let contents: [(UUID, Data, ProfileStoreError)] = [
+            (damaged, Data("rozbité".utf8), .unreadable), (newer, Data(#"{"schema": 99}"#.utf8), .newerSchema(99)),
+            // Kopie jiného připojení pod cizím jménem.
+            (foreign, try JSONEncoder().encode(ConnectionProfile(host: "b")), .unreadable),
+        ]
+        for (id, data, _) in contents { try data.write(to: directory.appending(path: "\(id.uuidString).json")) }
+        store.reload()
+        #expect(store.unreadableIDs == [damaged, newer, foreign] && store.profiles.count == 1)
+        for (id, data, error) in contents {
+            #expect(throws: error) { try store.save(ConnectionProfile(id: id, host: "x")) }
+            #expect(try Data(contentsOf: directory.appending(path: "\(id.uuidString).json")) == data)
+        }
+    }
+}
+
+@MainActor
+struct FolderTests {
+    @Test func savesAndLoads() throws {
+        let directory = temporaryDirectory()
+        let store = FolderStore(directory: directory)
+        var folder = ConnectionFolder(name: "  Servery ", icon: .server, color: .red)
+        try store.save(folder)
+        #expect(store.folders.map(\.name) == ["Servery"])
+        folder.name = "Doma"
+        try store.save(folder)
+        #expect(FolderStore(directory: directory).folders == [folder])
+        #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path) == ["\(folder.id.uuidString).json"])
+        for bad in ["", "  ", String(repeating: "a", count: 61), "a\nb"] {
+            #expect(throws: ProfileStoreError.folderName) { try store.save(ConnectionFolder(name: bad)) }
+        }
+        #expect(ConnectionFolder.validName(String(repeating: "👨‍👩‍👧", count: 60)) != nil)
+        try store.delete(folder.id)
+        #expect(FolderStore(directory: directory).folders.isEmpty)
+    }
+
+    @Test func keepsUnknownIconsAndColors() throws {
+        let id = UUID(), directory = temporaryDirectory()
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let file = directory.appending(path: "\(id.uuidString).json")
+        try Data(#"{"schema":1,"id":"\#(id)","name":"A","icon":"raketa","color":"zlatá"}"#.utf8).write(to: file)
+        let store = FolderStore(directory: directory)
+        var folder = try #require(store[id])
+        #expect(folder.knownIcon == .folder && folder.knownColor == .blue)
+        folder.name = "B"
+        try store.save(folder)
+        #expect(FolderStore(directory: directory)[id]?.icon == "raketa" && FolderStore(directory: directory)[id]?.color == "zlatá")
+        folder.knownIcon = .key
+        #expect(folder.icon == "key" && folder.color == "zlatá")
+    }
+
+    @Test func leavesDamagedAndNewerFilesAlone() throws {
+        let directory = temporaryDirectory()
+        let store = FolderStore(directory: directory)
+        let good = ConnectionFolder(name: "A"), newer = UUID()
+        try store.save(good)
+        let data = Data(#"{"schema":2}"#.utf8)
+        try data.write(to: directory.appending(path: "\(newer.uuidString).json"))
+        try Data("x".utf8).write(to: directory.appending(path: "rozbity.json"))
+        try JSONEncoder().encode(good).write(to: directory.appending(path: "kopie.json"))
+        store.reload()
+        #expect(store.folders == [good] && Set(store.unreadableFiles) == ["\(newer.uuidString).json", "rozbity.json", "kopie.json"])
+        #expect(throws: ProfileStoreError.newerSchema(2)) { try store.save(ConnectionFolder(id: newer, name: "B")) }
+        #expect(try Data(contentsOf: directory.appending(path: "\(newer.uuidString).json")) == data)
+    }
+
+    /// Jména podle docs/FORMAT.md; aplikace pro Windows používá tatáž.
+    @Test func matchesTheSharedFormat() {
+        #expect(ConnectionFolder.Icon.allCases.count == 24 && ConnectionFolder.Color.allCases.count == 10)
+        #expect(ConnectionFolder.Icon.allCases.first == .folder && ConnectionFolder.Color.allCases.first == .blue)
+    }
+
+    @Test func sectionsAreSortedWithTheRestLast() throws {
+        let store = FolderStore(directory: temporaryDirectory())
+        let ten = ConnectionFolder(name: "Byt 10"), two = ConnectionFolder(name: "byt 2")
+        try store.save(ten)
+        try store.save(two)
+        let profiles = [
+            ConnectionProfile(name: "a", folder: ten.id), ConnectionProfile(name: "b"), ConnectionProfile(name: "c", folder: UUID()), ConnectionProfile(name: "d", folder: ten.id),
+        ]
+        let sections = store.sections(of: profiles)
+        #expect(sections.map(\.id) == [two.id, ten.id, nil])
+        #expect(sections.map { $0.profiles.map(\.name) } == [[], ["a", "d"], ["b", "c"]])
+        #expect(store.sections(of: [profiles[0]]).map(\.id) == [two.id, ten.id])
+    }
+}
+
+/// Soubor s cizím časem.
+@MainActor
+struct ItemFileTests {
+    @Test func aForeignTimeIsPartOfTheWrite() throws {
+        let directory = temporaryDirectory(), files = ItemFiles<ConnectionFolder>(directory: directory)
+        var folder = ConnectionFolder(name: "Doma")
+        try files.write(folder)
+        folder.name = "Byt"
+        let time = Date(timeIntervalSince1970: 1_000_000)
+        try files.write(folder, modified: time)
+        #expect(files.load().items == [folder] && files.modified(folder.id) == time)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path) == ["\(folder.id.uuidString).json"])
+        // Rozepsaný soubor po pádu není položka a nic nerozbije.
+        try Data("{".utf8).write(to: directory.appending(path: "\(folder.id.uuidString).tmp"))
+        #expect(files.load().items == [folder] && files.load().unreadable.isEmpty)
+        try files.write(folder, modified: .imported)
+        #expect(files.modified(folder.id) == .imported)
     }
 }
 

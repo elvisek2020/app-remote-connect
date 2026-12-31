@@ -14,6 +14,9 @@ internal sealed record Settings
     public double TerminalTextSize { get; init; } = TerminalView.StandardTextSize;
     public bool ReadsTerminalAloud { get; init; }
 
+    /// <summary>Složky, které jsou v seznamu připojení sbalené; prázdné číslo jsou připojení bez složky.</summary>
+    public IReadOnlyList<Guid>? CollapsedFolders { get; init; }
+
     public static Settings Load()
     {
         try { return JsonSerializer.Deserialize<Settings>(File.ReadAllBytes(Path)) ?? new(); }

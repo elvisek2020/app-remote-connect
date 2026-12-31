@@ -1,0 +1,87 @@
+using System.Text.Encodings.Web;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
+namespace RemoteApps.Kit;
+
+/// <summary>Soubor zapsala novější verze aplikace.</summary>
+/// <param name="what">Co je v souboru, ve čtvrtém pádě s velkým písmenem.</param>
+public sealed class NewerProfileException(int schema, string what = "Připojení") : Exception($"{what} uložila novější verze aplikace (formát {schema}).");
+
+/// <summary>Co mají společné soubory připojení, složek a obsah exportu.</summary>
+internal static class JsonFile
+{
+    public static readonly JsonDocumentOptions Strict = new() { AllowDuplicateProperties = false };
+
+    private static readonly JsonSerializerOptions Readable = new()
+    {
+        WriteIndented = true,
+        NewLine = "\n",
+        // Čeština a emoji mají být v souboru čitelné; do HTML se nedostane.
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+    };
+
+    public static string Name(Guid id) => $"{Text(id)}.json";
+
+    /// <summary>Swift píše UUID velkými písmeny a podle nich hledá i jméno souboru.</summary>
+    public static string Text(Guid id) => id.ToString("D").ToUpperInvariant();
+
+    /// <summary>Chyby čtení sjednotí na <see cref="InvalidDataException"/>.</summary>
+    public static T Read<T>(string what, Func<T> read)
+    {
+        try { return read(); }
+        catch (Exception error) when (error is JsonException or FormatException or InvalidOperationException)
+        {
+            throw new InvalidDataException($"{what} nejde přečíst.", error);
+        }
+    }
+
+    /// <param name="known">Pole, která aplikace zná; null pole odstraní.</param>
+    /// <param name="existing">Dosavadní obsah souboru; pole, která tahle verze nezná, se z něj převezmou.</param>
+    /// <exception cref="NewerProfileException">Dosavadní soubor patří novější verzi.</exception>
+    public static byte[] Encode(Func<JsonObject?, Dictionary<string, JsonNode?>> known, ReadOnlyMemory<byte>? existing, string what)
+    {
+        var old = existing is { } data ? Existing(data, what) : null;
+        return JsonSerializer.SerializeToUtf8Bytes(Merge(old, known(old)), Readable);
+    }
+
+    public static JsonObject Merge(JsonObject? old, Dictionary<string, JsonNode?> known)
+    {
+        var merged = new SortedDictionary<string, JsonNode?>(StringComparer.Ordinal);
+        foreach (var (name, value) in old ?? []) merged[name] = value?.DeepClone();
+        foreach (var (name, value) in known)
+        {
+            if (value is null) merged.Remove(name); else merged[name] = value;
+        }
+        return new(merged);
+    }
+
+    private static JsonObject? Existing(ReadOnlyMemory<byte> data, string what)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(data, Strict);
+            RequireKnownSchema(document.RootElement, what);
+            return JsonObject.Create(document.RootElement.Clone());
+        }
+        catch (Exception error) when (error is JsonException or FormatException or InvalidOperationException or InvalidDataException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Připojení i složky mají zatím stejnou verzi formátu.</summary>
+    public static void RequireKnownSchema(JsonElement root, string what)
+    {
+        var schema = Required(root, "schema").GetInt32();
+        if (schema > ConnectionProfile.CurrentSchema) throw new NewerProfileException(schema, what);
+    }
+
+    public static JsonElement Required(JsonElement parent, string name) =>
+        Optional(parent, name) ?? throw new InvalidDataException($"Chybí pole {name}.");
+
+    public static JsonElement? Optional(JsonElement parent, string name) =>
+        parent.TryGetProperty(name, out var value) && value.ValueKind != JsonValueKind.Null ? value : null;
+
+    public static string String(JsonElement parent, string name) => Required(parent, name).GetString()!;
+}

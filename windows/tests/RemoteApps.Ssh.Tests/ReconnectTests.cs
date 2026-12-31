@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Text;
 using RemoteApps.Kit;
 using Rfb.Core.Desktop;
@@ -7,12 +8,15 @@ namespace RemoteApps.Ssh.Tests;
 
 /// <summary>Konektor spolu s relací z RemoteApps.Kit: obnovení spojení a hesla, stejné scénáře jako v aplikaci pro Apple.</summary>
 [Collection(LiveCollection.Name)]
-public sealed class ReconnectTests
+public sealed class ReconnectTests(Xunit.Abstractions.ITestOutputHelper log)
 {
     /// <summary>Vlákno rozhraní, které běží, jen když test čeká.</summary>
     private sealed class Ui : SynchronizationContext
     {
         private readonly BlockingCollection<Action> _queue = [];
+
+        /// <summary>Na jak dlouho nejdéle okno zamrzlo.</summary>
+        public TimeSpan Longest { get; private set; }
 
         public override void Post(SendOrPostCallback callback, object? state) => _queue.Add(() => callback(state));
 
@@ -21,7 +25,12 @@ public sealed class ReconnectTests
             var deadline = Environment.TickCount64 + 15000;
             while (!condition())
             {
-                if (_queue.TryTake(out var action, 5)) action();
+                if (_queue.TryTake(out var action, 5))
+                {
+                    var clock = Stopwatch.StartNew();
+                    action();
+                    if (clock.Elapsed > Longest) Longest = clock.Elapsed;
+                }
                 Assert.True(Environment.TickCount64 < deadline, $"nedočkal jsem se: {what}");
             }
         }
@@ -116,6 +125,25 @@ public sealed class ReconnectTests
         Assert.Equal(2, _asked.Count);
         Close(controller);
         Assert.IsType<SessionState.Idle>(controller.State);
+    }
+
+    /// <summary>Otevření klíče s nejvyšším povoleným počtem kol trvá vteřiny, ale okno mezitím musí žít.</summary>
+    [LiveFact]
+    public void TheMostExpensiveKeyDoesNotFreezeTheWindow()
+    {
+        var key = SshKeyFiles.Parse(KeyFactory.MakeWithRounds(SshKeyFile.MostBcryptRounds)).Unlock("Klíč", "heslo", savePassphrase: true);
+        _keys.Save(key);
+        Live.Authorize(key.Info.AuthorizedKeysLine());
+        var controller = Make(Live.Profile() with { SshLogin = new SshLoginMethod.ImportedKey(key.Info.Id) });
+        var clock = Stopwatch.StartNew();
+        controller.Connect();
+        var start = clock.Elapsed;
+        _ui.Until("připojení", () => controller.State is SessionState.Connected);
+        Assert.IsType<SessionPrompt.Trust>(Assert.Single(_asked));
+        var longest = start > _ui.Longest ? start : _ui.Longest;
+        log.WriteLine($"připojení {clock.Elapsed.TotalSeconds:0.00} s, okno stálo nejvýš {longest.TotalMilliseconds:0} ms");
+        Assert.True(longest < clock.Elapsed / 4, $"okno stálo {longest} z {clock.Elapsed}");
+        Close(controller);
     }
 
     [LiveFact]

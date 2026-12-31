@@ -175,8 +175,7 @@ public partial class TerminalWindow : ConnectionWindow
 
     private void OnPreferenceChanged(object sender, UserPreferenceChangedEventArgs e) => FollowTheme();
 
-    private void FollowTheme() => Terminal.SetTheme(
-        Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "AppsUseLightTheme", 1) is 0);
+    private void FollowTheme() => Terminal.SetTheme(Platform.Theme.IsDark);
 
     // Schránka a odkazy. O obojí si může říct i program na serveru, číst schránku ale nesmí.
 

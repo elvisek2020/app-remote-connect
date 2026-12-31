@@ -30,6 +30,6 @@
     <ProjectReference Include="../RemoteApps.Ssh/RemoteApps.Ssh.csproj" />
     <EmbeddedResource Include="Terminal/web/*.html;Terminal/web/*.css;Terminal/web/*.js" LogicalName="Terminal/%(Filename)%(Extension)" />
     <!-- Okno O aplikaci odkazuje na licence na GitHubu, jejich znění ale musí být i v programu samém. -->
-    <EmbeddedResource Include="app.ico;../../THIRD_PARTY_LICENSES.md" LogicalName="%(Filename)%(Extension)" />
+    <EmbeddedResource Include="app.ico;hero.png;../../THIRD_PARTY_LICENSES.md" LogicalName="%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>

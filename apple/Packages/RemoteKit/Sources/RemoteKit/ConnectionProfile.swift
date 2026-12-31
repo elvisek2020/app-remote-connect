@@ -52,6 +52,10 @@ public struct ConnectionProfile: Codable, Sendable, Hashable, Identifiable {
     public var usesDeviceKey: Bool?
     /// Importovaný klíč, kterým se k SSH přihlašovat. Heslo zůstává jako záloha.
     public var importedKey: UUID?
+    /// Složka v seznamu. Když neexistuje, je připojení bez složky, ale údaj zůstane.
+    public var folder: UUID?
+    /// Volba klávesnice, kterou zná jen aplikace pro Windows; tady se jen zachovává.
+    public private(set) var windowsKeyboard: String?
 
     public init(
         id: UUID = UUID(),
@@ -62,7 +66,8 @@ public struct ConnectionProfile: Codable, Sendable, Hashable, Identifiable {
         username: String = "",
         pictureMode: PictureMode = .standard,
         tunnel: Tunnel? = nil,
-        sharesClipboard: Bool = true
+        sharesClipboard: Bool = true,
+        folder: UUID? = nil
     ) {
         self.id = id
         self.kind = kind
@@ -73,6 +78,7 @@ public struct ConnectionProfile: Codable, Sendable, Hashable, Identifiable {
         self.pictureMode = pictureMode
         self.tunnel = tunnel
         self.sharesClipboard = sharesClipboard
+        self.folder = folder
     }
 
     public enum SSHLoginMethod: Hashable, Sendable {
@@ -123,9 +129,9 @@ public struct ConnectionProfile: Codable, Sendable, Hashable, Identifiable {
         return copy
     }
 
-    /// Server, kterému patří heslo daného druhu.
-    public func server(for kind: SecretKind) -> String? {
-        switch kind {
+    /// Server, kterému patří heslo daného druhu. Stejně ho zapisuje aplikace pro Windows, včetně závorek kolem IPv6.
+    public func server(for secret: SecretKind) -> String? {
+        switch secret {
         case .screenSharing: endpoint.description.lowercased()
         case .ssh: (kind == .ssh ? endpoint : tunnelRoute?.server)?.description.lowercased()
         }
@@ -150,6 +156,37 @@ public struct ConnectionProfile: Codable, Sendable, Hashable, Identifiable {
         SecretKind.allCases.filter { server(for: $0) != old.server(for: $0) || username(for: $0) != old.username(for: $0) }
     }
 
+    /// Připojuje se stejně, liší se nanejvýš název a složka.
+    public func connects(like other: ConnectionProfile) -> Bool {
+        var copy = self
+        copy.name = other.name
+        copy.folder = other.folder
+        return copy == other
+    }
+
+    /// Úpravy z editoru, přenesené na verzi, kterou mezitím uložilo jiné zařízení. Co uživatel nezměnil, to se nevrací.
+    ///
+    /// - Parameter original: Podoba, ze které editor vyšel.
+    public func rebased(from original: ConnectionProfile, onto current: ConnectionProfile) -> ConnectionProfile {
+        let original = original.trimmed()
+        var result = current
+        func take<Value: Equatable>(_ field: WritableKeyPath<ConnectionProfile, Value>) {
+            if self[keyPath: field] != original[keyPath: field] { result[keyPath: field] = self[keyPath: field] }
+        }
+        take(\.name)
+        take(\.username)
+        take(\.pictureMode)
+        take(\.tunnel)
+        take(\.sharesClipboard)
+        take(\.usesFullResolution)
+        take(\.sshLoginMethod)
+        take(\.folder)
+        // Adresa z jednoho zařízení a port z druhého by dohromady mířily jinam, než kdokoli chtěl.
+        if host != original.host || port != original.port { (result.host, result.port) = (host, port) }
+        if result.tunnel != nil { result.pictureMode = .standard }
+        return result
+    }
+
     /// Volby relace. K Macu se připojujeme výhradně přihlášením, při kterém se Mac prokáže (SRP,
     /// typ 36), a jen šifrovaně. Knihovna má obojí ve výchozím stavu vypnuté, proto to nastavuje
     /// jediné místo a hlídá ho test.
@@ -167,6 +204,14 @@ public struct ConnectionProfile: Codable, Sendable, Hashable, Identifiable {
             requiresServerAuthentication: true,
             requiresEncryption: true
         )
+    }
+}
+
+extension ConnectionProfile: StoredItem {
+    var isWellFormed: Bool {
+        name.isPlain(upTo: 500) && (windowsKeyboard ?? "").isPlain(upTo: 64)
+            && [host, tunnel?.host ?? ""].allSatisfy { $0.isPlain(upTo: 255) }
+            && [username, tunnel?.username ?? ""].allSatisfy { $0.isPlain(upTo: 256) }
     }
 }
 
