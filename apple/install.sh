@@ -31,6 +31,13 @@ PYTHON
 )"
 udid="${device%% *}"; name="${device#* }"
 
+# Bez režimu pro vývojáře by Xcode minutu čekal a pak ohlásil jen vypršení času.
+xcrun devicectl device info details --device "$udid" --timeout 20 --json-output "$WORK/details.json" >/dev/null 2>&1 || true
+if [[ "$(plutil -extract result.deviceProperties.developerModeStatus raw "$WORK/details.json" 2>/dev/null)" == disabled ]]; then
+    echo "$name má vypnutý režim pro vývojáře. Zapni ho v Nastavení → Soukromí a zabezpečení → Režim pro vývojáře." >&2
+    exit 1
+fi
+
 echo "==> Sestavuji pro: $name"
 xcodegen generate --quiet
 # Zařízení, které Apple účet ještě nezná, se do něj při sestavení přidá.

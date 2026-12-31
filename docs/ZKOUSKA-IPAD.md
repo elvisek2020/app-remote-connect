@@ -18,7 +18,7 @@ Při prvním připojení se aplikace zeptá na přístup k místní síti. Povol
 
 ## Co projít
 
-Odškrtnuté body prošly 31. 12. 2026 na iPadu Air (5. generace) s iPadOS 27.3.1 proti skutečnému Macu a SSH serveru.
+Odškrtnuté body u Macu a SSH prošly 31. 12. 2026 na iPadu Air (5. generace) s iPadOS 27.3.1 proti skutečnému Macu a SSH serveru.
 
 Mac (nejdřív obraz Standardní):
 
@@ -45,6 +45,15 @@ SSH:
 Windows, až bude k čemu se připojit:
 
 - [ ] Přihlášení, změna velikosti plochy po otočení, schránka oběma směry.
+
+iPhone, stačí co je jinak než na iPadu:
+
+- [ ] Připojení k Macu na výšku i na šířku, ovládání nezakrývá výřez ani okraj displeje.
+- [ ] Trackpad: prst posouvá kurzor, klepnutí kliká, dvě klepnutí po sobě a tažení posouvá okno, dva prsty posouvají stránku.
+- [ ] Přiblížený obraz jde za kurzorem a zavírací tlačítko okna jde trefit.
+- [ ] Jednou rukou: otevřít Safari, napsat adresu, zkopírovat text a zavřít okno přes ⌘W z lišty.
+- [ ] SSH na výšku: text je čitelný, klávesnice nezakrývá poslední řádek.
+- [ ] Přechod z Wi‑Fi na mobilní data a zpět, jen přes VPN.
 
 ## Co poslat, když něco nejde
 
