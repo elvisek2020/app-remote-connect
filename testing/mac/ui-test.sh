@@ -22,26 +22,13 @@ done
     -destination "generic/platform=iOS Simulator" ARCHS=arm64 -derivedDataPath "$DATA" CODE_SIGN_IDENTITY=-) >"$WORK/build.log" 2>&1 ||
     { grep -E "error: " "$WORK/build.log" | sort -u >&2; exit 1; }
 
-test_case() { # simulátor, test, výsledek
-    (cd ../../apple && xcodebuild test-without-building -project RemoteApps.xcodeproj -scheme iOSUITests -only-testing:"RemoteAppsUITests/SessionUITests/$2" \
-        -destination "platform=iOS Simulator,id=$1" -derivedDataPath "$DATA" -resultBundlePath "$WORK/$3.xcresult")
-}
-
 run() { # pořadí
-    local id="${simulators[$1]}" log="$WORK/$1.log" started line profiles code=0
+    local id="${simulators[$1]}" log="$WORK/$1.log" started line code=0
     started="$(REMOTEAPPS_STANDIN_PORT=0 REMOTEAPPS_STANDIN_OWNER=$$ ./serve.sh 2>/dev/null)" || return 1
     while IFS= read -r line; do export "${line?}" "TEST_RUNNER_$line"; done <<<"$started"
     xcrun simctl bootstatus "$id" >/dev/null 2>&1
-    : >"$log"
-    # První test chce prázdnou knihovnu a aplikaci nainstaluje, teprve pak je kam uložit připojení.
-    test_case "$id" testAddingAMac "$1-1" >>"$log" 2>&1 || code=1
-    profiles="$(xcrun simctl get_app_container "$id" cz.elvisek.remoteapps data)/Library/Application Support/RemoteApps/Profiles"
-    mkdir -p "$profiles"
-    cat >"$profiles/7B0C6C0E-6E0B-4B55-9E0D-6B0C2E0C9A01.json" <<JSON
-{"schema": 1, "id": "7B0C6C0E-6E0B-4B55-9E0D-6B0C2E0C9A01", "kind": "macScreenSharing", "name": "Zkušební Mac", "host": "127.0.0.1",
- "port": $REMOTEAPPS_STANDIN_PORT, "username": "tester", "pictureMode": "standard", "sharesClipboard": true}
-JSON
-    test_case "$id" testMacSession "$1-2" >>"$log" 2>&1 || code=1
+    (cd ../../apple && xcodebuild test-without-building -project RemoteApps.xcodeproj -scheme iOSUITests -only-testing:RemoteAppsUITests/SessionUITests \
+        -destination "platform=iOS Simulator,id=$id" -derivedDataPath "$DATA" -resultBundlePath "$WORK/$1.xcresult") >"$log" 2>&1 || code=1
     grep -E "Test Case.*(passed|failed|skipped)|error: " "$log" | sort -u
     # Test vidí jen aplikaci. Tady se pozná, jestli Mac dostal přihlášení, psaní, zkratku a pohyb myší.
     python3 -I - "$REMOTEAPPS_STANDIN_RECORD" <<'PYTHON' || code=1
@@ -69,9 +56,7 @@ sys.exit(not all(checks.values()))
 PYTHON
     ./serve.sh stop "$REMOTEAPPS_STANDIN_PORT"
     if [[ -n "$SHOTS" ]]; then
-        for line in 1 2; do
-            mkdir -p "$SHOTS/$1-$line"; xcrun xcresulttool export attachments --path "$WORK/$1-$line.xcresult" --output-path "$SHOTS/$1-$line" >/dev/null 2>&1
-        done
+        mkdir -p "$SHOTS/$1"; xcrun xcresulttool export attachments --path "$WORK/$1.xcresult" --output-path "$SHOTS/$1" >/dev/null 2>&1
         [[ $code == 0 ]] || cp "$log" "$SHOTS/$1-log.txt"
     fi
     return $code

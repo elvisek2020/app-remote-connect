@@ -66,6 +66,7 @@ struct ProfileEditor: View {
     @ViewBuilder private var mac: some View {
         Section {
             LabeledField("Adresa", text: $profile.host, prompt: "mac.local nebo 192.168.1.10").plainInput()
+            LabeledContent("Port") { PortField(port: $profile.port) }
             LabeledField("Název", text: $profile.name, prompt: "Volitelný")
             LabeledField("Uživatel na Macu", text: $profile.username, prompt: "Jméno účtu").plainInput()
         } footer: {
@@ -228,6 +229,9 @@ private struct PortField: View {
         TextField("Port", text: $text).labelsHidden().multilineTextAlignment(.trailing)
             .foregroundStyle(port == 0 ? .red : .primary)
             .onChange(of: text) { port = Self.port(in: text) }
+            #if os(iOS)
+            .keyboardType(.numberPad)
+            #endif
     }
 }
 

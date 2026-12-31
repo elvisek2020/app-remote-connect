@@ -122,7 +122,8 @@ private struct ProfileRow: View {
     }
 
     private var detail: String {
-        var text = profile.username.isEmpty ? profile.host : "\(profile.username) na \(profile.host)"
+        let server = profile.port == profile.kind.defaultPort ? profile.host : profile.endpoint.description
+        var text = profile.username.isEmpty ? server : "\(profile.username) na \(server)"
         if profile.tunnelRoute != nil { text += " přes SSH" }
         return text
     }

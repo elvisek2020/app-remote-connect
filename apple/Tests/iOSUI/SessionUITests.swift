@@ -15,11 +15,34 @@ final class SessionUITests: XCTestCase {
 
     func testMacSession() throws {
         let environment = ProcessInfo.processInfo.environment
-        guard let password = environment["REMOTEAPPS_STANDIN_PASSWORD"] else { throw XCTSkip("zkušební Mac neběží") }
+        guard let password = environment["REMOTEAPPS_STANDIN_PASSWORD"], let serverPort = environment["REMOTEAPPS_STANDIN_PORT"]
+        else { throw XCTSkip("zkušební Mac neběží") }
         let app = XCUIApplication()
         app.launch()
-        // Připojení uloží skript: port zkušebního Macu se v aplikaci zadat nedá.
-        let row = app.staticTexts["Zkušební Mac"].firstMatch
+        app.buttons["Přidat Mac"].firstMatch.tap()
+        for (field, text) in [("Adresa", "127.0.0.1"), ("Uživatel na Macu", "tester")] {
+            app.textFields[field].tap()
+            app.textFields[field].typeText(text)
+        }
+        let port = app.textFields["Port"].firstMatch
+        XCTAssertEqual(port.value as? String, "5900")
+        /// Ťuknutí dá kurzor jednou před číslo a jednou za něj, proto se maže, dokud v poli nějaké je.
+        func enter(port text: String) {
+            for attempt in 0..<6 where (port.value as? String ?? "").contains(where: \.isNumber) {
+                if attempt > 0 { port.coordinate(withNormalizedOffset: CGVector(dx: attempt % 2 == 0 ? 0.5 : 0.99, dy: 0.5)).tap() }
+                port.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 6))
+            }
+            port.typeText(text)
+            XCTAssertEqual(port.value as? String, text)
+        }
+        port.tap()
+        enter(port: "70000")
+        XCTAssertFalse(app.buttons["Uložit"].isEnabled, "neplatný port nesmí jít uložit")
+        enter(port: serverPort)
+        snapshot("0-port")
+        app.buttons["Uložit"].tap()
+        // Neobvyklý port je vidět i v seznamu.
+        let row = app.staticTexts["tester na 127.0.0.1:\(serverPort)"].firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 10))
         row.tap()
         let secret = app.secureTextFields["Heslo"]
