@@ -160,16 +160,18 @@ Jádro `windows/src/Rfb.Core` je přepis z Marionette. Umí jen přihlášení t
 - [x] 100 přihlášení po sobě, nejdelší 0,2 s (zkušební Mac počítá jen 1 000 kol PBKDF2, skutečný asi 156 000)
 - [x] Nezávislá kontrola kódu, všech 13 nálezů opraveno
 - [ ] Hodina fuzzingu (zatím 90 s bez problému, `rfb-cli fuzz`)
-- [ ] Skutečné x64 PC: živá plocha Macu, umělé 5K snímky aspoň 30 fps (`rfb-cli bench`; na Macu s M4 25 až 244 fps podle obsahu)
+- [x] Živá plocha skutečného Macu na skutečných Windows (potvrzeno 31. 12. 2026)
+- [ ] Rychlost na x64 PC: umělé 5K snímky aspoň 30 fps (`rfb-cli bench`; na Macu s M4 25 až 244 fps podle obsahu)
 
 **Záloha:** pokud bude dekodér v C# pomalý, použijeme jen pro něj malou knihovnu v Rustu z projektu zdesk (MIT).
 
-### Etapa 5: aplikace pro Windows (první verze, čeká na zkoušku na skutečných Windows)
+### Etapa 5: aplikace pro Windows (první verze funguje, přibývá SSH a RDP)
 
 - [x] Knihovna připojení, úprava, přihlášení, relace s obrazem, klávesnicí, myší a schránkou, ukázkový Mac
 - [x] `windows/build.sh` sestaví na Macu jeden soubor `RemoteApps.exe`
 - [x] Průchod ve Wine: přihlášení ke zkušebnímu Macu, obraz, Ctrl+C jako ⌘C, Alt+Tab jako ⌘Tab, schránka, uložené heslo
-- [ ] Zkouška na skutečných Windows
+- [x] Skutečné Windows proti skutečnému Macu (potvrzeno 31. 12. 2026)
+- [ ] Projít zvlášť české klávesy, schránku, dva displeje a výpadek podle `windows/README.md`
 - [ ] SSH tunel, ikona, instalační balíček MSIX a podpis
 
 **Hotovo, když:**

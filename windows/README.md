@@ -31,7 +31,7 @@ Profily jsou v `%LOCALAPPDATA%\RemoteApps\Profiles`, hesla ve Správci přihlaš
 
 ## Zkouška na skutečných Windows
 
-Okna běžela zatím jen ve Wine. Aplikace není podepsaná, takže Windows při prvním spuštění nejspíš varují.
+Připojení ke skutečnému Macu na skutečných Windows funguje (31. 12. 2026). Podrobně zbývá projít body níže. Aplikace není podepsaná, takže Windows při prvním spuštění nejspíš varují.
 
 1. **Ukázka bez sítě:** `RemoteApps.exe -demo`. Míč se pohybuje plynule, ikony v tlačítkách nejsou prázdné čtverečky, text je ostrý i na druhém monitoru.
 2. **Čeština:** ě š č ř ž ý á í é, háček a čárka s velkým i malým písmenem, AltGr (@ # & { }), Caps Lock, numerická klávesnice.
