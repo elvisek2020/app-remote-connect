@@ -2,6 +2,13 @@ using System.Globalization;
 
 namespace RemoteApps.Kit;
 
+/// <summary>Pořadí názvů jako ve Finderu a Průzkumníku: „Mac 2“ patří před „Mac 10“.</summary>
+internal static class NaturalOrder
+{
+    public static int Compare(string left, string right) =>
+        CultureInfo.CurrentCulture.CompareInfo.Compare(left, right, CompareOptions.IgnoreCase | CompareOptions.NumericOrdering);
+}
+
 /// <summary>
 /// Profily na disku, jeden soubor JSON na profil. Poškozený nebo novější soubor zůstane beze změny a ostatní
 /// se načtou. Volá se z jednoho vlákna.
@@ -63,7 +70,7 @@ public sealed class ProfileStore
         var path = PathOf(profile.Id);
         var data = ProfileFile.Encode(profile, File.Exists(path) ? File.ReadAllBytes(path) : null);
         if (Find(profile.Id) is { } old && profile.InvalidatesPassword(old)) _secrets.Delete(profile.Id);
-        WriteAtomically(path, data);
+        AtomicFile.Write(path, data);
         Publish([.. Profiles.Where(known => known.Id != profile.Id), profile]);
     }
 
@@ -79,34 +86,12 @@ public sealed class ProfileStore
 
     private void Publish(List<ConnectionProfile> profiles)
     {
-        var names = CultureInfo.CurrentCulture.CompareInfo;
         profiles.Sort((left, right) =>
         {
-            // Jako Finder a Průzkumník: „Mac 2“ patří před „Mac 10“.
-            var order = names.Compare(left.DisplayName, right.DisplayName, CompareOptions.IgnoreCase | CompareOptions.NumericOrdering);
+            var order = NaturalOrder.Compare(left.DisplayName, right.DisplayName);
             return order != 0 ? order : string.CompareOrdinal(ProfileFile.Name(left.Id), ProfileFile.Name(right.Id));
         });
         Profiles = profiles;
         Changed?.Invoke();
-    }
-
-    private static void WriteAtomically(string path, byte[] data)
-    {
-        var temporary = $"{path}.{Guid.NewGuid():N}.tmp";
-        try
-        {
-            using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write))
-            {
-                stream.Write(data);
-                // Bez zápisu až na disk by po výpadku proudu mohl zůstat prázdný soubor.
-                stream.Flush(flushToDisk: true);
-            }
-            File.Move(temporary, path, overwrite: true);
-        }
-        catch
-        {
-            File.Delete(temporary);
-            throw;
-        }
     }
 }

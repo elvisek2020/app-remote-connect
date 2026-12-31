@@ -1,6 +1,6 @@
 # RemoteApps
 
-Vlastní klient pro vzdálený přístup na Mac, iPad, iPhone a Windows. Aplikace pro Windows zatím umí jen připojení k Macu, víc je v [windows/README.md](windows/README.md). Pilotní verze pro Apple umí Sdílení obrazovky macOS (VNC s přihlášením účtem Macu, volitelně přes SSH tunel), Vzdálenou plochu Windows (RDP s přihlášením NLA) a SSH terminál. Co přijde dál, je v [docs/PLAN.md](docs/PLAN.md).
+Vlastní klient pro vzdálený přístup na Mac, iPad, iPhone a Windows. Umí Sdílení obrazovky macOS (VNC s přihlášením účtem Macu), Vzdálenou plochu Windows (RDP s přihlášením NLA) a SSH terminál. Připojení k Macu přes SSH tunel je zatím jen v aplikaci pro Apple. Aplikace pro Windows má vlastní [návod](windows/README.md). Co přijde dál, je v [docs/PLAN.md](docs/PLAN.md).
 
 ## Sestavení
 
@@ -57,7 +57,7 @@ Testy ovládání běží v simulátoru přes schéma `iOSUITests`. Testy převz
 | `apple/Packages/RdpBackend` | Relace RDP ve Swiftu |
 | `rdp` | Knihovna RDP v Rustu (`core`), nástroj na zkoušku přihlášení (`spike`) a [upravené knihovny](rdp/vendor/README.md) |
 | `windows` | Aplikace pro Windows v C#, viz [README](windows/README.md) |
-| `testing` | Zkušební servery: Mac, SSH, RDP, a Wine pro okna Windows |
+| `testing` | Zkušební servery: Mac, SSH, RDP, testy stránky terminálu a Wine pro okna Windows |
 | `vendor/marionette` | Převzaté balíčky, viz [UPSTREAM.md](vendor/marionette/UPSTREAM.md) |
 | `vendor/swiftterm` | Emulátor terminálu, viz [UPSTREAM.md](vendor/swiftterm/UPSTREAM.md) |
 | `docs` | Zadání a plán |
@@ -69,6 +69,7 @@ Testy ovládání běží v simulátoru přes schéma `iOSUITests`. Testy převz
 - Hesla jsou jen v Klíčence, ve Windows ve Správci přihlašovacích údajů. Profily v `Application Support/RemoteApps` žádné heslo neobsahují.
 - Změněný klíč SSH serveru spojení zablokuje.
 - SSH klíč zařízení vzniká v něm a jeho tajná část zůstává v Klíčence. Na server patří jen veřejný řádek.
-- Importovaný SSH klíč je jen v Klíčence zařízení a jinam se nepřenáší. Klíč chráněný heslem zůstává zašifrovaný i v ní; heslo k němu se uloží, jen když to povolíš.
+- Ve Windows jsou SSH klíče v souborech zašifrovaných pro přihlášený účet Windows (DPAPI).
+- Importovaný SSH klíč je na Apple zařízení jen v Klíčence zařízení a jinam se nepřenáší. Klíč chráněný heslem zůstává zašifrovaný i v ní; heslo k němu se uloží, jen když to povolíš.
 - Výstup SSH serveru je nedůvěryhodný: smí vložit text do schránky, ale ne z ní číst, a otevřít se z něj dá jen odkaz na web.
 - Porty 5900 a 3389 nevystavuj do internetu. Používej místní síť, VPN nebo SSH tunel.

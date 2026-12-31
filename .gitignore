@@ -19,3 +19,5 @@ rdp/**/*.png
 rdp/**/certifikaty.txt
 __pycache__/
 windows/out/
+windows/artifacts.nosync/
+windows/native/

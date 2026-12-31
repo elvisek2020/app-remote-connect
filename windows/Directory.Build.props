@@ -11,5 +11,9 @@
     <RollForward>Major</RollForward>
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <!-- Složky .nosync iCloud vynechává. V synchronizované složce při sestavování vznikaly kopie „soubor 2“ a kazily testy. -->
+    <ArtifactsPath>$(MSBuildThisFileDirectory)artifacts.nosync</ArtifactsPath>
+    <!-- Bez toho by hotový program obsahoval cestu ke složce v počítači, kde vznikl. -->
+    <PathMap>$(MSBuildThisFileDirectory)=/windows/</PathMap>
   </PropertyGroup>
 </Project>

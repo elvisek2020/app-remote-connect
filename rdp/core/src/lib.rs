@@ -12,7 +12,7 @@ mod session;
 use std::ffi::{CStr, c_char, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-use ironrdp_pdu::input::fast_path::{FastPathInputEvent, KeyboardFlags};
+use ironrdp_pdu::input::fast_path::{FastPathInputEvent, KeyboardFlags, SynchronizeFlags};
 use ironrdp_pdu::input::mouse::PointerFlags;
 use ironrdp_pdu::input::mouse_x::PointerXFlags;
 use ironrdp_pdu::input::{MousePdu, MouseXPdu};
@@ -137,6 +137,20 @@ pub unsafe extern "C" fn rdp_key(session: *const RdpSession, scancode: u8, exten
     unsafe { send(session, Command::Input(FastPathInputEvent::KeyboardEvent(flags, scancode))) }
 }
 
+/// Pause nemá vlastní kód: je to Ctrl a Num Lock s příznakem E1 a hned i puštění (MS-RDPBCGR 2.2.8.1.2.2.1).
+///
+/// # Safety
+/// Viz [`send`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rdp_pause(session: *const RdpSession) {
+    for flags in [KeyboardFlags::empty(), KeyboardFlags::RELEASE] {
+        for (flags, code) in [(flags | KeyboardFlags::EXTENDED1, 0x1D), (flags, 0x45)] {
+            // SAFETY: slib volajícího.
+            unsafe { send(session, Command::Input(FastPathInputEvent::KeyboardEvent(flags, code))) }
+        }
+    }
+}
+
 /// # Safety
 /// Viz [`send`].
 #[unsafe(no_mangle)]
@@ -144,6 +158,18 @@ pub unsafe extern "C" fn rdp_unicode(session: *const RdpSession, unit: u16, down
     let flags = if down { KeyboardFlags::empty() } else { KeyboardFlags::RELEASE };
     // SAFETY: slib volajícího.
     unsafe { send(session, Command::Input(FastPathInputEvent::UnicodeKeyboardEvent(flags, unit))) }
+}
+
+/// # Safety
+/// Viz [`send`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rdp_sync_locks(session: *const RdpSession, scroll: bool, num: bool, caps: bool) {
+    let mut flags = SynchronizeFlags::empty();
+    flags.set(SynchronizeFlags::SCROLL_LOCK, scroll);
+    flags.set(SynchronizeFlags::NUM_LOCK, num);
+    flags.set(SynchronizeFlags::CAPS_LOCK, caps);
+    // SAFETY: slib volajícího.
+    unsafe { send(session, Command::Input(FastPathInputEvent::SyncEvent(flags))) }
 }
 
 /// # Safety

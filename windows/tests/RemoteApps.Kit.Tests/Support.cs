@@ -1,4 +1,6 @@
 using System.Collections.Concurrent;
+using System.Text;
+using System.Threading.Channels;
 using Rfb.Core.Desktop;
 
 namespace RemoteApps.Kit.Tests;
@@ -62,6 +64,9 @@ internal sealed class ManualTime : TimeProvider
 
     public int TimerCount { get { lock (_timers) return _timers.Count(timer => timer.Due is not null); } }
 
+    public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+    public override long GetTimestamp() { lock (_timers) return _now.Ticks; }
+
     public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
     {
         var timer = new ManualTimer(this, callback, state);
@@ -88,7 +93,7 @@ internal sealed class ManualTime : TimeProvider
     }
 }
 
-internal sealed class FakeSession(SessionInfo? info = null) : IDesktopSession
+internal class FakeSession(SessionInfo? info = null) : IDesktopSession
 {
     public static readonly RemoteDisplay First = new(11, "Vlevo", new(0, 0, 100, 50), 1, false);
     public static readonly RemoteDisplay Second = new(22, "Hlavní", new(100, 0, 200, 100), 2, true);
@@ -139,6 +144,50 @@ internal sealed class FakeSession(SessionInfo? info = null) : IDesktopSession
     public Task<ClipboardText?> FetchClipboardAsync(CancellationToken cancellation = default) { FetchCount++; return Fetch(cancellation); }
     public void SendClipboard(ClipboardText text) => SentClipboard.Add(text);
     public async ValueTask DisposeAsync() { await OnDispose(); IsDisposed = true; End.TrySetResult(new(EndKind.UserInitiated)); }
+}
+
+/// <summary>Vzdálené Windows: plocha podle okna a zámky klávesnice.</summary>
+internal sealed class FakeWindows() : FakeSession(new("PC", new("pc", 3389), true, true, "NLA")), IResizableDesktop, ILockKeys
+{
+    public readonly List<DisplayRequest> Sizes = [];
+    public void Resize(DisplayRequest display) => Sizes.Add(display);
+    public void SynchronizeLocks(bool capsLock, bool numLock, bool scrollLock) => Input.Enqueue(new LockState(capsLock, numLock, scrollLock));
+}
+
+/// <summary>Shell, kterému výstup i konec diktuje test.</summary>
+internal sealed class FakeTerminal : ITerminalSession
+{
+    private readonly Channel<byte[]> _output = Channel.CreateUnbounded<byte[]>();
+    private byte[] _rest = [];
+
+    /// <summary>Text a změny velikosti v pořadí, v jakém je aplikace poslala.</summary>
+    public readonly ConcurrentQueue<object> Input = [];
+    public volatile bool IsDisposed;
+    public int ReadBytes;
+    public string? UnlockedPassphrase { get; init; }
+    public string? Notice { get; init; }
+
+    public void Print(string text) => Print(Encoding.UTF8.GetBytes(text));
+    public void Print(byte[] data) => _output.Writer.TryWrite(data);
+    public void End(Exception? error = null) => _output.Writer.TryComplete(error);
+
+    public async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellation = default)
+    {
+        while (_rest.Length == 0)
+        {
+            if (!await _output.Reader.WaitToReadAsync(cancellation)) return 0;
+            _output.Reader.TryRead(out _rest!);
+        }
+        var count = Math.Min(buffer.Length, _rest.Length);
+        _rest.AsMemory(0, count).CopyTo(buffer);
+        _rest = _rest[count..];
+        Interlocked.Add(ref ReadBytes, count);
+        return count;
+    }
+
+    public void Send(ReadOnlyMemory<byte> data) => Input.Enqueue(Encoding.UTF8.GetString(data.Span));
+    public void Resize(TerminalSize size) => Input.Enqueue(size);
+    public ValueTask DisposeAsync() { IsDisposed = true; return ValueTask.CompletedTask; }
 }
 
 internal sealed class FakeClipboard : ILocalClipboard

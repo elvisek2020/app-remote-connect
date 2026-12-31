@@ -3,10 +3,14 @@
     <Project Path="src/Rfb.Core/Rfb.Core.csproj" />
     <Project Path="src/Rfb.Cli/Rfb.Cli.csproj" />
     <Project Path="src/RemoteApps.Kit/RemoteApps.Kit.csproj" />
+    <Project Path="src/RemoteApps.Rdp/RemoteApps.Rdp.csproj" />
+    <Project Path="src/RemoteApps.Ssh/RemoteApps.Ssh.csproj" />
     <Project Path="src/RemoteApps.Win/RemoteApps.Win.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Rfb.Core.Tests/Rfb.Core.Tests.csproj" />
     <Project Path="tests/RemoteApps.Kit.Tests/RemoteApps.Kit.Tests.csproj" />
+    <Project Path="tests/RemoteApps.Ssh.Tests/RemoteApps.Ssh.Tests.csproj" />
+    <Project Path="tests/RemoteApps.Rdp.Tests/RemoteApps.Rdp.Tests.csproj" />
   </Folder>
 </Solution>

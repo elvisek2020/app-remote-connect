@@ -1,44 +1,82 @@
 <Window x:Class="RemoteApps.Win.Views.ProfileEditor"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Width="480" SizeToContent="Height" ResizeMode="NoResize" ShowInTaskbar="False" UseLayoutRounding="True" WindowStartupLocation="CenterOwner">
-    <StackPanel Margin="20,12,20,20">
-        <Label Content="_Adresa" Target="{Binding ElementName=Host}" Padding="0,0,0,4" />
-        <Grid>
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="Auto" />
-                <ColumnDefinition Width="90" />
-            </Grid.ColumnDefinitions>
-            <TextBox x:Name="Host" TextChanged="OnChanged" AutomationProperties.HelpText="Například mac.local nebo 192.168.1.10" />
-            <Label Grid.Column="1" Content="P_ort" Target="{Binding ElementName=Port}" Padding="12,0,8,0" VerticalAlignment="Center" />
-            <TextBox x:Name="Port" Grid.Column="2" TextChanged="OnChanged" MaxLength="5" />
-        </Grid>
-        <TextBlock x:Name="AddressHint" Text="Například mac.local nebo 192.168.1.10" FontSize="12" Margin="0,4,0,0" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-        <TextBlock x:Name="PortProblem" Text="Port musí být číslo od 1 do 65535." FontSize="12" Margin="0,4,0,0" Visibility="Collapsed"
-                   Foreground="{DynamicResource SystemFillColorCriticalBrush}" AutomationProperties.LiveSetting="Polite" />
-
-        <Label Content="_Název (volitelný)" Target="{Binding ElementName=ProfileName}" Padding="0,12,0,4" />
-        <TextBox x:Name="ProfileName" TextChanged="OnChanged" />
-
-        <Label Content="_Uživatel na Macu" Target="{Binding ElementName=Username}" Padding="0,12,0,4" />
-        <TextBox x:Name="Username" TextChanged="OnChanged" AutomationProperties.HelpText="Jméno účtu" />
-
-        <CheckBox x:Name="SharesClipboard" Content="_Společná textová schránka" Margin="0,16,0,0" />
-
-        <StackPanel x:Name="TunnelSection" Visibility="Collapsed" Margin="0,8,0,0">
-            <CheckBox x:Name="UsesTunnel" Content="Připojit přes SSH _tunel" />
-            <TextBlock TextWrapping="Wrap" FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                       Text="SSH tunel zatím umí jen aplikace pro Mac, iPad a iPhone. Když ho vypneš, připojí se Windows na adresu Macu přímo, třeba přes VPN." />
+        Width="500" SizeToContent="Height" ResizeMode="NoResize" ShowInTaskbar="False" UseLayoutRounding="True" WindowStartupLocation="CenterOwner">
+    <DockPanel>
+        <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" HorizontalAlignment="Right" Margin="20">
+            <Button x:Name="SaveButton" Content="Uložit" IsDefault="True" Click="OnSave" MinWidth="80" Style="{DynamicResource AccentButtonStyle}" />
+            <Button Content="Zrušit" IsCancel="True" MinWidth="80" Margin="8,0,0,0" />
         </StackPanel>
+        <!-- Na malém monitoru se posouvá obsah, tlačítka dole zůstávají. -->
+        <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False">
+            <StackPanel Margin="20,12,20,0">
+                <Label Content="_Adresa" Target="{Binding ElementName=Host}" Padding="0,0,0,4" />
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="90" />
+                    </Grid.ColumnDefinitions>
+                    <TextBox x:Name="Host" TextChanged="OnChanged" />
+                    <Label Grid.Column="1" Content="P_ort" Target="{Binding ElementName=Port}" Padding="12,0,8,0" VerticalAlignment="Center" />
+                    <TextBox x:Name="Port" Grid.Column="2" TextChanged="OnChanged" MaxLength="5" />
+                </Grid>
+                <TextBlock x:Name="AddressHint" FontSize="12" Margin="0,4,0,0" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                <TextBlock x:Name="PortProblem" Text="Port musí být číslo od 1 do 65535." FontSize="12" Margin="0,4,0,0" Visibility="Collapsed"
+                           Foreground="{DynamicResource SystemFillColorCriticalBrush}" AutomationProperties.LiveSetting="Polite" />
 
-        <TextBlock TextWrapping="Wrap" FontSize="12" Margin="0,16,0,0" Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                   Text="Na Macu zapni Nastavení › Obecné › Sdílení › Sdílení obrazovky. Kvůli kritické chybě CVE-2026-65400 potřebuje aspoň macOS 26.6.1, 15.7.9 nebo 14.8.9." />
+                <Label Content="_Název (volitelný)" Target="{Binding ElementName=ProfileName}" Padding="0,12,0,4" />
+                <TextBox x:Name="ProfileName" TextChanged="OnChanged" />
 
-        <DockPanel Margin="0,20,0,0" LastChildFill="False">
-            <Button x:Name="ForgetButton" Content="Zapomenout uložené _heslo" Click="OnForget" />
-            <Button DockPanel.Dock="Right" Content="Zrušit" IsCancel="True" MinWidth="80" Margin="8,0,0,0" />
-            <Button x:Name="SaveButton" DockPanel.Dock="Right" Content="Uložit" IsDefault="True" Click="OnSave" MinWidth="80" Style="{DynamicResource AccentButtonStyle}" />
-        </DockPanel>
-    </StackPanel>
+                <Label x:Name="UsernameLabel" Target="{Binding ElementName=Username}" Padding="0,12,0,4" />
+                <TextBox x:Name="Username" TextChanged="OnChanged" />
+                <TextBlock x:Name="UsernameHint" FontSize="12" Margin="0,4,0,0" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+
+                <CheckBox x:Name="SharesClipboard" Content="_Společná textová schránka" Margin="0,16,0,0" />
+
+                <StackPanel x:Name="TunnelSection" Margin="0,8,0,0">
+                    <CheckBox x:Name="UsesTunnel" Content="Připojit přes SSH _tunel" />
+                    <TextBlock TextWrapping="Wrap" FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                               Text="SSH tunel zatím umí jen aplikace pro Mac, iPad a iPhone. Když ho vypneš, připojí se Windows na adresu Macu přímo, třeba přes VPN." />
+                </StackPanel>
+
+                <StackPanel x:Name="SshSection">
+                    <Label Content="_Přihlášení" Target="{Binding ElementName=LoginMethod}" Padding="0,12,0,4" />
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <ComboBox x:Name="LoginMethod" DisplayMemberPath="Title" SelectionChanged="OnLoginMethodChanged" />
+                        <Button Grid.Column="1" Content="_Importovat klíč…" Click="OnImportKey" Margin="8,0,0,0" />
+                    </Grid>
+                    <TextBlock x:Name="LoginMethodHint" TextWrapping="Wrap" FontSize="12" Margin="0,4,0,0" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                    <TextBlock x:Name="UnreadableKeys" TextWrapping="Wrap" FontSize="12" Margin="0,4,0,0" Foreground="{DynamicResource SystemFillColorCriticalBrush}" />
+                    <StackPanel x:Name="KeySection">
+                        <StackPanel x:Name="FingerprintSection">
+                            <Label Content="Otisk" Target="{Binding ElementName=KeyFingerprint}" Padding="0,8,0,4" />
+                            <TextBox x:Name="KeyFingerprint" IsReadOnly="True" TextWrapping="Wrap" FontFamily="Cascadia Mono, Consolas" FontSize="12" />
+                        </StackPanel>
+                        <Label Content="Veřejný klíč" Target="{Binding ElementName=PublicKey}" Padding="0,8,0,4" />
+                        <TextBox x:Name="PublicKey" IsReadOnly="True" TextWrapping="Wrap" FontFamily="Cascadia Mono, Consolas" FontSize="12" MaxHeight="80" VerticalScrollBarVisibility="Auto" />
+                        <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                            <Button x:Name="CopyKeyButton" Content="_Zkopírovat veřejný klíč" Click="OnCopyKey" />
+                            <Button x:Name="DeleteKeyButton" Content="Smazat _klíč…" Click="OnDeleteKey" Margin="8,0,0,0" />
+                        </StackPanel>
+                    </StackPanel>
+                </StackPanel>
+
+                <TextBlock x:Name="Footer" TextWrapping="Wrap" FontSize="12" Margin="0,16,0,0" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+
+                <StackPanel x:Name="ForgetSection" Margin="0,16,0,0">
+                    <WrapPanel>
+                        <Button x:Name="ForgetPasswordButton" Content="Zapomenout uložené _heslo" Click="OnForgetPassword" Margin="0,0,8,4" />
+                        <Button x:Name="ForgetServerButton" Click="OnForgetServer" Margin="0,0,0,4" />
+                    </WrapPanel>
+                    <TextBlock x:Name="ForgetHint" Visibility="Collapsed" TextWrapping="Wrap" FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                               Text="Heslo uložené s importovaným klíčem zůstane. Odstraníš ho smazáním klíče." />
+                </StackPanel>
+            </StackPanel>
+        </ScrollViewer>
+    </DockPanel>
 </Window>

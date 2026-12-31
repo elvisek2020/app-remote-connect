@@ -1,0 +1,9 @@
+[package]
+name = "ironrdp-egfx-native"
+version = "0.3.0"
+edition = "2024"
+publish = false
+description = "RemoteApps: náhrada bez dekodéru H.264, viz ../README.md."
+
+[target.'cfg(windows)'.dependencies]
+ironrdp-egfx = "0.6.0"

@@ -44,6 +44,7 @@ public sealed class Viewport
     private ViewSize _viewSize;
     private PixelSize _contentSize;
     private double _deviceScale = 1;
+    private bool _enlarges = true;
 
     /// <summary>Velikost okna v bodech.</summary>
     public ViewSize ViewSize
@@ -66,6 +67,18 @@ public sealed class Viewport
         set => Update(_viewSize, _contentSize, value);
     }
 
+    /// <summary>False: přizpůsobení obraz jen zmenšuje. Pro plochu, která se sama řídí oknem: než se mu přizpůsobí, zůstane
+    /// ostrá a uprostřed.</summary>
+    public bool Enlarges
+    {
+        get => _enlarges;
+        set
+        {
+            _enlarges = value;
+            SetMode(Mode);
+        }
+    }
+
     public ZoomMode Mode { get; private set; }
     /// <summary>Bodů okna na vzdálený pixel. Vždy konečné a kladné.</summary>
     public double Scale { get; private set; } = 1;
@@ -81,13 +94,14 @@ public sealed class Viewport
 
     /// <summary><see cref="ContentFrame"/> pro kreslení: v měřítku 1:1 zarovnaný na pixely monitoru, aby se
     /// obraz nerozmazal.</summary>
-    public ViewRect DrawFrame => Mode != ZoomMode.ActualSize ? ContentFrame : ContentFrame with
+    public ViewRect DrawFrame => Math.Abs(Magnification - 1) > 1e-9 ? ContentFrame : ContentFrame with
     {
         X = Math.Round(Origin.X / ActualSizeScale) * ActualSizeScale,
         Y = Math.Round(Origin.Y / ActualSizeScale) * ActualSizeScale,
     };
 
-    public double FitScale => _contentSize.IsEmpty || _viewSize.IsEmpty ? 1 : Usable(Math.Min(_viewSize.Width / Width, _viewSize.Height / Height));
+    public double FitScale => _contentSize.IsEmpty || _viewSize.IsEmpty ? 1
+        : Usable(Math.Min(Math.Min(_viewSize.Width / Width, _viewSize.Height / Height), _enlarges ? double.PositiveInfinity : ActualSizeScale));
     private double FillScale => _contentSize.IsEmpty || _viewSize.IsEmpty ? 1 : Usable(Math.Max(_viewSize.Width / Width, _viewSize.Height / Height));
     public double ActualSizeScale => double.IsFinite(_deviceScale) && _deviceScale > 0 ? 1 / _deviceScale : 1;
     public double MinimumScale => Math.Min(FitScale, ActualSizeScale);

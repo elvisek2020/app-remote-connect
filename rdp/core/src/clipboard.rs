@@ -14,7 +14,10 @@ use crate::RdpCallbacks;
 
 /// Formáty, kterými správci hesel ve Windows označují obsah, jenž se nemá nikam přenášet.
 const CONFIDENTIAL: [&str; 2] = ["ExcludeClipboardContentFromMonitorProcessing", "Clipboard Viewer Ignore"];
-const MAXIMUM_MESSAGE: usize = 16 << 20;
+const MAXIMUM_TEXT: usize = 16 << 20;
+/// Větší zpráva by podle IronRDP ukončila celou relaci. Text nad `MAXIMUM_TEXT` se proto přijme a zahodí a tahle mez jen
+/// brání serveru, aby zabral všechnu paměť.
+const MAXIMUM_MESSAGE: usize = 256 << 20;
 
 /// Text zdejší schránky, který si můžou Windows vyžádat.
 pub type LocalText = Arc<Mutex<Option<String>>>;
@@ -100,7 +103,7 @@ impl CliprdrBackend for Backend {
     }
 
     fn on_format_data_response(&mut self, response: FormatDataResponse<'_>) {
-        let text = if response.is_error() { None } else { response.to_unicode_string().ok() };
+        let text = if response.is_error() || response.data().len() > MAXIMUM_TEXT { None } else { response.to_unicode_string().ok() };
         match text.as_deref().map(from_windows) {
             Some(text) => (self.callbacks.clipboard_text)(self.callbacks.context, text.as_ptr(), text.len()),
             None => (self.callbacks.clipboard_text)(self.callbacks.context, std::ptr::null(), 0),

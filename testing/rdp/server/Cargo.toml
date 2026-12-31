@@ -1,0 +1,20 @@
+[package]
+name = "rdp-test-server"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Zkušební server RDP: zapisuje, co dostal, vrací schránku a mění velikost plochy."
+
+# Vlastní pracovní prostor, aby závislosti serveru neměnily Cargo.lock knihovny pro aplikaci.
+[workspace]
+
+[dependencies]
+async-trait = "0.1"
+ironrdp-cliprdr = "=0.10.0"
+ironrdp-core = "=0.3.1"
+ironrdp-displaycontrol = "=0.12.0"
+ironrdp-server = { version = "=0.15.0", default-features = false, features = ["helper", "rustls-aws-lc-rs"] }
+tokio = { version = "1", features = ["macros", "rt", "sync", "time"] }
+
+[profile.dev.package."*"]
+opt-level = 2

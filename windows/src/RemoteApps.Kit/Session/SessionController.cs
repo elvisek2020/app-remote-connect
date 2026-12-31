@@ -1,51 +1,59 @@
-using System.Net.Sockets;
 using Rfb.Core.Desktop;
 
 namespace RemoteApps.Kit;
+
+/// <summary>Zapnuté zámky klávesnice.</summary>
+public readonly record struct LockState(bool CapsLock, bool NumLock, bool ScrollLock);
 
 /// <summary>Co relace potřebuje zvenčí.</summary>
 /// <param name="Ui">Vlákno rozhraní. Chodí na něm všechny události a volají se z něj všechny metody.</param>
 public sealed record SessionServices(SessionConnector Connector, ISecretStore Secrets, SynchronizationContext Ui)
 {
+    internal static readonly IReadOnlyList<TimeSpan> StandardDelays = [.. new[] { 1, 2, 4, 8, 15, 15 }.Select(seconds => TimeSpan.FromSeconds(seconds))];
+
     /// <summary>Null znamená, že se schránka nesdílí.</summary>
     public ILocalClipboard? Clipboard { get; init; }
-    /// <summary>Co která klávesa píše. Bez něj fungují jen zkratky a klávesy, které nepíšou.</summary>
+    /// <summary>Co která klávesa píše. Bez něj fungují jen zkratky a klávesy, které nepíšou. Vzdálené Windows ho nepotřebují.</summary>
     public KeyTextSource? KeyText { get; init; }
+    /// <summary>Rozložení klávesnice (KLID) pro vzdálené Windows. Volá se ve vlákně rozhraní, kterému rozložení patří.</summary>
+    public Func<uint>? KeyboardLayout { get; init; }
+    /// <summary>Současný stav zámků podle `GetKeyState`. Volá se ve vlákně rozhraní.</summary>
+    public Func<LockState>? Locks { get; init; }
     public TimeProvider Time { get; init; } = TimeProvider.System;
     /// <summary>Prodlevy před pokusy o obnovení spojení; jejich počet je počet pokusů.</summary>
-    public IReadOnlyList<TimeSpan> ReconnectDelays { get; init; } = [.. new[] { 1, 2, 4, 8, 15, 15 }.Select(seconds => TimeSpan.FromSeconds(seconds))];
+    public IReadOnlyList<TimeSpan> ReconnectDelays { get; init; } = StandardDelays;
 }
 
-/// <summary>Jedno připojení od otázky na heslo po odpojení: stav pro obrazovku, vstup a obnovování spojení.</summary>
-public sealed class SessionController : IAsyncDisposable
+/// <summary>Jedno připojení k ploše od otázky na heslo po odpojení: stav pro obrazovku, vstup a obnovování spojení.</summary>
+public sealed class SessionController : RemoteConnection<IDesktopSession>
 {
+    /// <summary>Jak dlouho se nesmí okno měnit, než se podle něj změní vzdálená plocha.</summary>
+    internal static readonly TimeSpan ResizeDelay = TimeSpan.FromMilliseconds(400);
+
     private readonly SessionServices _services;
-    private readonly SynchronizationContext _ui;
-    /// <summary>Právě platný pokus o připojení. Výsledky ostatních se zahodí.</summary>
-    private CancellationTokenSource? _attempt;
     private Attachment? _attached;
     private bool _isActive;
     private bool _isSuspended;
     private bool _hasChosenDisplay;
     private uint? _chosenDisplay;
+    /// <summary>Plocha podle okna a plocha, o kterou jsme vzdálený systém naposledy požádali.</summary>
+    private DisplayRequest? _display, _requestedDisplay;
+    private int _displayChanges;
     /// <summary>Klávesy zkratky z nabídky, které se ještě nepustily.</summary>
     private ushort[] _shortcut = [];
 
+    /// <exception cref="ArgumentException">Terminál patří do <see cref="TerminalController"/>.</exception>
     public SessionController(ConnectionProfile profile, SessionServices services)
+        : base(profile, new(profile, services.Secrets, services.Ui), services.Ui, services.Time, services.ReconnectDelays)
     {
-        Profile = profile;
+        if (profile.Kind == ProfileKind.Ssh) throw new ArgumentException("Terminál nemá plochu.", nameof(profile));
         _services = services;
-        _ui = services.Ui;
-        Login = new(profile, services.Secrets, _ui);
-        Keyboard = new(services.KeyText);
+        Keyboard = new(services.KeyText) { IsRemoteWindows = profile.Kind == ProfileKind.Windows };
     }
 
-    public ConnectionProfile Profile { get; }
-    public LoginBroker Login { get; }
     /// <summary>Kvůli nastavení <see cref="KeyboardMapper.Mapping"/>; události patří do <see cref="HandleKey"/>.</summary>
     public KeyboardMapper Keyboard { get; }
 
-    public SessionState State { get; private set; } = new SessionState.Idle();
     /// <summary>Běžící relace, jinak null. Čte se z ní obraz (<see cref="IDesktopSession.ReadPicture"/>).</summary>
     public IDesktopSession? Session => _attached?.Session;
     public SessionInfo? Info => Session?.Info;
@@ -56,141 +64,56 @@ public sealed class SessionController : IAsyncDisposable
     /// <summary>Displej, který se ukazuje; null znamená všechny.</summary>
     public uint? SelectedDisplay => _attached?.RequestedDisplay;
 
-    public bool IsBusy => _attempt is not null || _attached is not null;
     private bool IsConnected => State is SessionState.Connected && _attached is not null;
 
-    public event Action<SessionState>? StateChanged;
     /// <summary>Nové rozložení i po každém připojení. Celý obraz je potřeba překreslit.</summary>
     public event Action<DesktopLayout>? LayoutChanged;
     /// <summary>Změny obrazu, sloučené podle toho, jak rychle je rozhraní stíhá odebírat.</summary>
     public event Action<DamageRegion>? PictureChanged;
     public event Action<CursorState>? CursorChanged;
-    /// <summary>Sdělení, které spojení nepřerušuje.</summary>
-    public event Action<SessionNotice>? Notice;
 
     // Připojení
 
-    public void Connect()
+    private protected override bool HasSession => _attached is not null;
+
+    private protected override Func<IProgress<ConnectionPhase>, CancellationToken, Task<IDesktopSession>> PrepareToOpen(ISessionPrompts prompts)
     {
-        if (IsBusy) return;
-        if (Texts.Limitation(Profile) is { } limitation)
-        {
-            SetState(new SessionState.Failed(FailureKind.OtherProtocol, limitation));
-            return;
-        }
-        Start(new SessionState.Connecting(null), TimeSpan.Zero, reconnect: 0);
+        _requestedDisplay = _display;
+        var request = new ConnectRequest(Profile, prompts, _display, _services.KeyboardLayout?.Invoke() ?? 0);
+        return (progress, cancellation) => _services.Connector(request, progress, cancellation);
     }
 
-    /// <summary>Ukončí relaci i rozdělané připojování. Bezpečné kdykoli, i z obsluhy události; stav je
-    /// <see cref="SessionState.Idle"/> hned, úloha čeká jen na úklid spojení.</summary>
-    public Task CloseAsync()
-    {
-        // Obsluha zrušení v jádře nesmí běžet ani vyhodit chybu tady.
-        _ = _attempt?.CancelAsync();
-        _attempt = null;
-        var session = Detach();
-        Login.Reset();
-        SetState(new SessionState.Idle());
-        return session is null ? Task.CompletedTask : DisposeQuietlyAsync(session);
-    }
-
-    public ValueTask DisposeAsync() => new(CloseAsync());
-
-    private void Start(SessionState state, TimeSpan delay, int reconnect)
-    {
-        var attempt = _attempt = new();
-        var credentials = Login.BeginAttempt(automatic: reconnect > 0, () => _attempt == attempt);
-        SetState(state);
-        // Obsluha změny stavu mohla relaci zavřít.
-        if (_attempt == attempt) _ = OpenAsync(attempt, credentials, delay, reconnect);
-    }
-
-    private async Task OpenAsync(CancellationTokenSource attempt, CredentialProvider credentials, TimeSpan delay, int reconnect)
-    {
-        IDesktopSession? session = null;
-        SessionState.Failed? failure = null;
-        try
-        {
-            if (delay > TimeSpan.Zero) await Task.Delay(delay, _services.Time, attempt.Token).ConfigureAwait(false);
-            session = await Task.Run(() => _services.Connector(Profile, credentials, new Progress(this, attempt), attempt.Token), attempt.Token)
-                .ConfigureAwait(false);
-            failure = Refusal(session.Info);
-        }
-        catch (Exception error)
-        {
-            failure = Translate(error, attempt.IsCancellationRequested);
-        }
-        if (failure is not null && session is not null)
-        {
-            await DisposeQuietlyAsync(session).ConfigureAwait(false);
-            session = null;
-        }
-        _ui.Post(_ => Finish(attempt, session, failure, reconnect), null);
-    }
-
-    private void Finish(CancellationTokenSource attempt, IDesktopSession? session, SessionState.Failed? failure, int reconnect)
-    {
-        if (_attempt != attempt)
-        {
-            if (session is not null) _ = DisposeQuietlyAsync(session);
-            return;
-        }
-        _attempt = null;
-        if (session is not null)
-        {
-            Adopt(session);
-            return;
-        }
-        var reason = Login.AutomaticFailure ?? failure!;
-        if (reason.Kind == FailureKind.AuthenticationFailed) Login.Reject();
-        if (reconnect > 0 && IsWorthRetrying(reason.Kind) && reconnect < _services.ReconnectDelays.Count) Reconnect(reconnect + 1);
-        else SetState(reason.Kind == FailureKind.Cancelled ? new SessionState.Idle() : reason);
-    }
-
-    /// <summary>Obnovuje jen spojení ztracené sítí. Po odmítnutém hesle nebo neověřeném Macu skončí a nechá
-    /// rozhodnutí na uživateli.</summary>
-    private void Reconnect(int number) =>
-        Start(new SessionState.Reconnecting(number), _services.ReconnectDelays[number - 1], number);
-
-    private static bool IsWorthRetrying(FailureKind failure) =>
-        failure is FailureKind.Unreachable or FailureKind.TimedOut or FailureKind.Busy;
-
-    /// <summary>Pojistka: k Macu jen šifrovaně a jen přihlášením, při kterém se Mac prokázal.</summary>
-    private SessionState.Failed? Refusal(SessionInfo info) =>
+    /// <summary>Pojistka: jen šifrovaně a jen k počítači, který se prokázal.</summary>
+    private protected override SessionState.Failed? Refusal(IDesktopSession session) =>
         Profile.Kind == ProfileKind.Demo ? null
-        : !info.IsEncrypted ? new(FailureKind.NotEncrypted)
-        : !info.IsServerAuthenticated ? new(FailureKind.IdentityUnverifiable)
+        : !session.Info.IsEncrypted ? new(FailureKind.NotEncrypted)
+        : !session.Info.IsServerAuthenticated ? new(FailureKind.IdentityUnverifiable)
         : null;
 
-    private static SessionState.Failed Translate(Exception error, bool isCancelled) => error switch
-    {
-        ConnectionFailedException failed => new(failed.Kind, string.IsNullOrEmpty(failed.Detail) ? null : failed.Detail),
-        OperationCanceledException => new(isCancelled ? FailureKind.Cancelled : FailureKind.TimedOut),
-        SocketException or IOException => new(FailureKind.Unreachable, error.Message),
-        // Neznámá výjimka by v textu mohla nést cokoli, proto jen její druh.
-        _ => new(FailureKind.ProtocolViolation, error.GetType().Name),
-    };
-
-    private void Adopt(IDesktopSession session)
+    private protected override void Adopt(IDesktopSession session)
     {
         // Odběr začne dřív, než se čte současný stav, aby mezi tím nic neuteklo.
         var attached = _attached = new(this, session);
+        ForgetReconnects();
         Layout = session.Layout;
         Cursor = session.Cursor;
         IsRemoteScreenLocked = false;
         var notice = Login.Commit();
         if (Profile.SharesClipboard && _services.Clipboard is { } clipboard)
         {
-            attached.Clipboard = new(clipboard, session, _ui, _services.Time);
+            attached.Clipboard = new(clipboard, session, Ui, Time);
             attached.Clipboard.SetActive(_isActive);
         }
         if (_isSuspended) session.SetSuspended(true);
         attached.ShowDisplay(WantedDisplay());
+        // Okno se mohlo změnit, zatímco se připojovalo.
+        FitDisplay();
         _ = WatchAsync(attached);
         SetState(new SessionState.Connected());
+        if (_attached == attached && _isActive) SynchronizeLocks();
         if (_attached == attached) LayoutChanged?.Invoke(Layout);
         if (_attached == attached) CursorChanged?.Invoke(Cursor);
-        if (_attached == attached && notice is not null) Notice?.Invoke(new(NoticeKind.Message, notice));
+        if (_attached == attached && notice is not null) Tell(new(NoticeKind.Message, notice));
     }
 
     private async Task WatchAsync(Attachment attached)
@@ -198,39 +121,25 @@ public sealed class SessionController : IAsyncDisposable
         SessionEnd end;
         try { end = await attached.Session.Completion.ConfigureAwait(false); }
         catch (Exception error) { end = new(EndKind.ProtocolViolation, error.GetType().Name); }
-        _ui.Post(_ => SessionEnded(attached, end), null);
+        Ui.Post(_ => SessionEnded(attached, end), null);
     }
 
     private void SessionEnded(Attachment attached, SessionEnd end)
     {
         if (_attached != attached) return;
-        Detach();
+        DetachSession();
         _ = DisposeQuietlyAsync(attached.Session);
-        if (end.Kind == EndKind.ConnectionLost && _services.ReconnectDelays.Count > 0) Reconnect(1);
+        if (end.Kind == EndKind.ConnectionLost && CanReconnect) Reconnect();
         else SetState(new SessionState.Ended(end));
     }
 
-    private IDesktopSession? Detach()
+    private protected override IDesktopSession? DetachSession()
     {
         if (_attached is not { } attached) return null;
         ReleaseInput();
         _attached = null;
         attached.Detach();
         return attached.Session;
-    }
-
-    /// <summary>Úklid běží mimo vlákno rozhraní, takže na něj smí rozhraní i synchronně počkat.</summary>
-    private static Task DisposeQuietlyAsync(IDesktopSession session) => Task.Run(async () =>
-    {
-        try { await session.DisposeAsync().ConfigureAwait(false); }
-        catch (Exception) { /* Relace už skončila, chyba při úklidu nic nemění. */ }
-    });
-
-    private void SetState(SessionState state)
-    {
-        if (State == state) return;
-        State = state;
-        StateChanged?.Invoke(state);
     }
 
     // Displeje
@@ -252,6 +161,36 @@ public sealed class SessionController : IAsyncDisposable
         return (displays.FirstOrDefault(display => display.IsMain) ?? displays[0]).Id;
     }
 
+    /// <summary>Velikost obrazu v okně. Vzdálené Windows se jí přizpůsobí, až se okno přestane měnit; Mac ne.
+    /// Volat i před <see cref="RemoteConnection{TSession}.Connect"/>, aby plocha rovnou vznikla správně velká.</summary>
+    public void SetDisplay(DisplayRequest display)
+    {
+        // Minimalizované nebo teprve vznikající okno plochu nemění.
+        if (Math.Min(display.Pixels.Width, display.Pixels.Height) < 50) return;
+        var fitting = new DisplayRequest(
+            new(Math.Clamp(display.Pixels.Width, 200, 8192) & ~1, Math.Clamp(display.Pixels.Height, 200, 8192)), Math.Clamp(display.ScalePercent, 100, 500));
+        if (_display == fitting) return;
+        _display = fitting;
+        FitDisplay();
+    }
+
+    private void FitDisplay()
+    {
+        var change = ++_displayChanges;
+        if (_display != _requestedDisplay && _attached is { Session: IResizableDesktop } attached) _ = ResizeLaterAsync(attached, change);
+    }
+
+    private async Task ResizeLaterAsync(Attachment attached, int change)
+    {
+        await Task.Delay(ResizeDelay, Time).ConfigureAwait(false);
+        Ui.Post(_ =>
+        {
+            if (_attached != attached || change != _displayChanges || _display is not { } display) return;
+            _requestedDisplay = display;
+            ((IResizableDesktop)attached.Session).Resize(display);
+        }, null);
+    }
+
     // Vstup. Mimo připojenou relaci se zahodí.
 
     /// <summary>Událost z klávesnicového háčku. Bez fokusu a mimo připojenou relaci patří klávesy Windows.</summary>
@@ -261,7 +200,15 @@ public sealed class SessionController : IAsyncDisposable
         var result = Keyboard.Handle(key);
         Send(result.Keys);
         if (result.Text is { } text) Session?.SendText(text);
+        // Až po návratu z háčku; do té doby Windows o klávese nevědí.
+        if (result.ChangesLocks) Ui.Post(_ => { if (_isActive) SynchronizeLocks(); }, null);
         return result;
+    }
+
+    private void SynchronizeLocks()
+    {
+        if (IsConnected && Session is ILockKeys remote && _services.Locks?.Invoke() is { } locks)
+            remote.SynchronizeLocks(locks.CapsLock, locks.NumLock, locks.ScrollLock);
     }
 
     /// <param name="position">V pixelech obrazu podle současného <see cref="Layout"/>.</param>
@@ -293,9 +240,9 @@ public sealed class SessionController : IAsyncDisposable
 
     private async Task ReleaseLaterAsync(ushort[] usages)
     {
-        // Zkratku puštěnou hned po stisku některé programy na Macu přehlédnou.
-        await Task.Delay(TimeSpan.FromMilliseconds(75), _services.Time).ConfigureAwait(false);
-        _ui.Post(_ => { if (_shortcut == usages) ReleaseShortcut(); }, null);
+        // Zkratku puštěnou hned po stisku některé programy přehlédnou.
+        await Task.Delay(TimeSpan.FromMilliseconds(75), Time).ConfigureAwait(false);
+        Ui.Post(_ => { if (_shortcut == usages) ReleaseShortcut(); }, null);
     }
 
     private void ReleaseShortcut()
@@ -307,6 +254,14 @@ public sealed class SessionController : IAsyncDisposable
     /// <summary>Pustí vše, co drží vzdálený počítač za stisknuté.</summary>
     public void ReleaseInput()
     {
+        if (Keyboard.IsRemoteWindows)
+        {
+            // Uvolnění samotného Alt nebo klávesy Windows by otevřelo nabídku. Relace to pozná jen tehdy, když pouští všechno sama.
+            _shortcut = [];
+            Keyboard.ReleaseAll();
+            Session?.ReleaseAll();
+            return;
+        }
         ReleaseShortcut();
         Send(Keyboard.ReleaseAll());
         Session?.ReleaseAll();
@@ -326,7 +281,12 @@ public sealed class SessionController : IAsyncDisposable
         if (_isActive == active) return;
         _isActive = active;
         if (!active) ReleaseInput();
-        else if (IsConnected) Send(Keyboard.Activate(heldKeys ?? []));
+        else if (IsConnected)
+        {
+            // Zámky první: Windows při jejich nastavení pustí modifikátory.
+            SynchronizeLocks();
+            Send(Keyboard.Activate(heldKeys ?? []));
+        }
         _attached?.Clipboard?.SetActive(active);
     }
 
@@ -337,15 +297,6 @@ public sealed class SessionController : IAsyncDisposable
         _isSuspended = suspended;
         if (suspended) ReleaseInput();
         Session?.SetSuspended(suspended);
-    }
-
-    /// <summary>Hlásí průběh jen do pokusu, kterému patří.</summary>
-    private sealed class Progress(SessionController owner, CancellationTokenSource attempt) : IProgress<ConnectionPhase>
-    {
-        public void Report(ConnectionPhase value) => owner._ui.Post(_ =>
-        {
-            if (owner._attempt == attempt && owner.State is SessionState.Connecting) owner.SetState(new SessionState.Connecting(value));
-        }, null);
     }
 
     /// <summary>Odběr událostí jedné relace: z vlákna jádra je převádí na vlákno rozhraní.</summary>
@@ -392,7 +343,7 @@ public sealed class SessionController : IAsyncDisposable
         }
 
         /// <summary>Událost, která čekala ve frontě, může přijít až po odpojení.</summary>
-        private void Post(Action action) => _owner._ui.Post(_ => { if (_owner._attached == this) action(); }, null);
+        private void Post(Action action) => _owner.Ui.Post(_ => { if (_owner._attached == this) action(); }, null);
 
         private void OnLayout(DesktopLayout layout) => Post(() =>
         {
@@ -465,7 +416,7 @@ public sealed class SessionController : IAsyncDisposable
                 {
                     if (next.Kind is NoticeKind.RemoteScreenLocked or NoticeKind.RemoteScreenUnlocked)
                         _owner.IsRemoteScreenLocked = next.Kind == NoticeKind.RemoteScreenLocked;
-                    _owner.Notice?.Invoke(next);
+                    _owner.Tell(next);
                 }
             });
 

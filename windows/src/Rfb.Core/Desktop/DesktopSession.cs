@@ -14,6 +14,8 @@ public enum FailureKind
 {
     Unreachable, TimedOut, AuthenticationFailed, PermissionDenied, UnsupportedServer, OtherProtocol, Busy,
     ProtocolViolation, ServerNotAuthenticated, IdentityUnverifiable, NotEncrypted, Cancelled,
+    /// <summary>Klíč SSH serveru nebo certifikát RDP uživatel neschválil, nebo se změnil.</summary>
+    HostKeyRejected,
 }
 
 public sealed class ConnectionFailedException(FailureKind kind, string? detail = null, Exception? inner = null) : Exception(detail ?? kind.ToString(), inner)

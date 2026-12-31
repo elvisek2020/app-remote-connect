@@ -50,7 +50,7 @@ public sealed class DemoSession : IDesktopSession
 
     /// <summary>Konektor pro profil <see cref="ProfileKind.Demo"/>.</summary>
     public static async Task<IDesktopSession> ConnectAsync(
-        ConnectionProfile profile, CredentialProvider credentials, IProgress<ConnectionPhase> progress, CancellationToken cancellation)
+        ConnectRequest request, IProgress<ConnectionPhase> progress, CancellationToken cancellation)
     {
         foreach (var phase in new[] { ConnectionPhase.ReachingHost, ConnectionPhase.Authenticating, ConnectionPhase.PreparingDisplays })
         {

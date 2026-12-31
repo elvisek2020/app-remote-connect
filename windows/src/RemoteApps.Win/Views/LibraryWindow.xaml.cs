@@ -8,10 +8,8 @@ namespace RemoteApps.Win.Views;
 /// <summary>Řádek seznamu připojení.</summary>
 public sealed record ProfileRow(ConnectionProfile Profile, bool IsConnected)
 {
-    /// <summary>Druhy, které aplikace pro Windows neumí, jen ukazuje: neotevře je, neupraví ani nepoškodí.</summary>
-    public bool IsSupported => Profile.Kind is ProfileKind.MacScreenSharing or ProfileKind.Demo;
-    public bool IsEditable => Profile.Kind == ProfileKind.MacScreenSharing;
-    public bool IsDeletable => Profile.Kind != ProfileKind.Demo;
+    /// <summary>Ukázka nemá co měnit ani mazat.</summary>
+    public bool IsEditable => Profile.Kind != ProfileKind.Demo;
 
     public string Title => Profile.DisplayName;
     public string Detail
@@ -19,12 +17,12 @@ public sealed record ProfileRow(ConnectionProfile Profile, bool IsConnected)
         get
         {
             if (Profile.Kind == ProfileKind.Demo) return "Vyzkoušej si ovládání bez sítě";
-            var server = Profile.Kind == ProfileKind.MacScreenSharing && Profile.Port != 5900 ? Profile.Endpoint.ToString() : Profile.Host;
+            var server = Profile.Port == Profile.Kind.DefaultPort() ? Profile.Host : Profile.Endpoint.ToString();
             var text = Profile.Username.Length == 0 ? server : $"{Profile.Username} na {server}";
-            return Profile.Tunnel is null ? text : text + " přes SSH";
+            return Texts.Limitation(Profile) is null ? text : text + " přes SSH";
         }
     }
-    public string Note => !IsSupported ? "zatím jen v aplikaci pro Mac, iPad a iPhone" : Profile.Tunnel is not null ? "SSH tunel zatím umí jen aplikace pro Mac, iPad a iPhone" : "";
+    public string Note => Texts.Limitation(Profile) is null ? "" : "SSH tunel zatím umí jen aplikace pro Mac, iPad a iPhone";
     public Visibility NoteVisibility => Note.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
     public string Status => IsConnected ? "Připojeno" : "";
     public string Glyph => Profile.Kind switch
@@ -88,8 +86,7 @@ public partial class LibraryWindow : Window
 
     private void OnSelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        EditButton.IsEnabled = EditItem.IsEnabled = Selected?.IsEditable == true;
-        DeleteButton.IsEnabled = DeleteItem.IsEnabled = Selected?.IsDeletable == true;
+        EditButton.IsEnabled = EditItem.IsEnabled = DeleteButton.IsEnabled = DeleteItem.IsEnabled = Selected?.IsEditable == true;
         ConnectButton.IsEnabled = Selected is not null;
     }
 
@@ -113,9 +110,21 @@ public partial class LibraryWindow : Window
     private void OnConnect(object sender, RoutedEventArgs e) => Connect();
     private void OnEdit(object sender, RoutedEventArgs e) => Edit();
     private void OnDelete(object sender, RoutedEventArgs e) => Delete();
+    private void OnAbout(object sender, RoutedEventArgs e) => new AboutWindow { Owner = this }.ShowDialog();
+
     private void OnAdd(object sender, RoutedEventArgs e)
     {
-        var editor = new ProfileEditor(new(), isNew: true) { Owner = this };
+        AddButton.ContextMenu.PlacementTarget = AddButton;
+        AddButton.ContextMenu.IsOpen = true;
+    }
+
+    private void OnAddMac(object sender, RoutedEventArgs e) => Add(ProfileKind.MacScreenSharing);
+    private void OnAddWindows(object sender, RoutedEventArgs e) => Add(ProfileKind.Windows);
+    private void OnAddSsh(object sender, RoutedEventArgs e) => Add(ProfileKind.Ssh);
+
+    private void Add(ProfileKind kind)
+    {
+        var editor = new ProfileEditor(ConnectionProfile.Create(kind), isNew: true) { Owner = this };
         if (editor.ShowDialog() != true) return;
         // Připojit se má to, co uživatel právě přidal.
         List.SelectedItem = List.Items.OfType<ProfileRow>().FirstOrDefault(row => row.Profile.Id == editor.ProfileId);
@@ -138,7 +147,7 @@ public partial class LibraryWindow : Window
 
     private void Delete()
     {
-        if (Selected is not { IsDeletable: true, Profile: var profile }) return;
+        if (Selected is not { IsEditable: true, Profile: var profile }) return;
         var answer = MessageBox.Show(this, $"Smazat připojení {profile.DisplayName}?\n\nSmaže se i uložené heslo.", "Smazat připojení", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No);
         if (answer == MessageBoxResult.Yes) App.Current.Delete(this, profile);
     }

@@ -91,11 +91,45 @@ internal static unsafe partial class Native
     [LibraryImport("user32.dll")]
     public static partial nint GetKeyboardLayout(uint threadId);
 
+    /// <param name="name">Aspoň 9 znaků (`KL_NAMELENGTH`).</param>
+    [LibraryImport("user32.dll", EntryPoint = "GetKeyboardLayoutNameW")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool GetKeyboardLayoutName(char* name);
+
     [LibraryImport("user32.dll", EntryPoint = "MapVirtualKeyExW")]
     public static partial uint MapVirtualKeyEx(uint code, uint mapType, nint layout);
 
     [LibraryImport("user32.dll")]
     public static partial int ToUnicodeEx(uint virtualKey, uint scanCode, byte* keyState, char* buffer, int bufferLength, uint flags, nint layout);
+
+    // Monitory
+
+    /// <summary>`MONITOR_DEFAULTTONEAREST`</summary>
+    public const uint MonitorNearest = 2;
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct Rectangle
+    {
+        public int Left, Top, Right, Bottom;
+    }
+
+    /// <summary>`MONITORINFO`, 40 bajtů. Velikost musí být vyplněná předem.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    public struct MonitorInfo
+    {
+        public uint Size;
+        public Rectangle Monitor;
+        /// <summary>Bez hlavního panelu.</summary>
+        public Rectangle Work;
+        public uint Flags;
+    }
+
+    [LibraryImport("user32.dll")]
+    public static partial nint MonitorFromWindow(nint window, uint fallback);
+
+    [LibraryImport("user32.dll", EntryPoint = "GetMonitorInfoW")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool GetMonitorInfo(nint monitor, ref MonitorInfo info);
 
     // Schránka
 

@@ -98,12 +98,13 @@ fn server_cert_verifier(
     }
 
     let verifier: Arc<dyn ServerCertVerifier> = match certificate_validation {
-        // RemoteApps: iOS keeps its roots out of reach of apps, so there is nothing to load.
-        #[cfg(target_vendor = "apple")]
+        // RemoteApps: iOS keeps its roots out of reach of apps, and Windows downloads most of its roots only when
+        // its own verification asks for them. Loading them as a list would miss those and company policies.
+        #[cfg(any(target_vendor = "apple", windows))]
         CertificateValidation::Strict => {
             Arc::new(rustls_platform_verifier::Verifier::new(Arc::clone(provider)).map_err(io::Error::other)?)
         }
-        #[cfg(not(target_vendor = "apple"))]
+        #[cfg(not(any(target_vendor = "apple", windows)))]
         CertificateValidation::Strict => rustls::client::WebPkiServerVerifier::builder_with_provider(
             Arc::new(platform_root_certificates()?),
             Arc::clone(provider),
@@ -123,7 +124,7 @@ fn server_cert_verifier(
     })
 }
 
-#[cfg(not(target_vendor = "apple"))]
+#[cfg(not(any(target_vendor = "apple", windows)))]
 fn platform_root_certificates() -> io::Result<rustls::RootCertStore> {
     let native_certificates = rustls_native_certs::load_native_certs();
     let mut roots = rustls::RootCertStore::empty();

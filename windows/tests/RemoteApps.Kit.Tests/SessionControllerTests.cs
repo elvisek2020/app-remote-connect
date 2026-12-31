@@ -15,20 +15,22 @@ public sealed class SessionControllerTests
     private readonly List<FakeSession> _sessions = [];
     private readonly List<string> _states = [];
     private int _attempts;
+    private volatile ConnectRequest? _request;
     private string _password = "demo";
     private Func<int, Exception?> _failure = _ => null;
     private Func<FakeSession> _makeSession = () => new();
 
     /// <summary>Chová se jako jádro: ptá se, dokud heslo nesedí nebo uživatel otázku nezruší.</summary>
-    private async Task<IDesktopSession> Connector(ConnectionProfile profile, CredentialProvider credentials, IProgress<ConnectionPhase> progress, CancellationToken cancellation)
+    private async Task<IDesktopSession> Connector(ConnectRequest request, IProgress<ConnectionPhase> progress, CancellationToken cancellation)
     {
         var number = Interlocked.Increment(ref _attempts);
+        _request = request;
         progress.Report(ConnectionPhase.ReachingHost);
         if (_failure(number) is { } error) throw error;
         progress.Report(ConnectionPhase.Authenticating);
         for (var attempt = 1; ; attempt++)
         {
-            var answer = await credentials(new(profile.Endpoint, attempt, attempt > 1 ? "špatné heslo" : null), cancellation);
+            var answer = await request.Prompts.CredentialsAsync(new(request.Profile.Endpoint, attempt, attempt > 1 ? "špatné heslo" : null), cancellation);
             if (answer is null) throw new ConnectionFailedException(FailureKind.Cancelled);
             if (answer.Password == _password) break;
         }
@@ -59,10 +61,12 @@ public sealed class SessionControllerTests
         var controller = Make(text: text);
         controller.Connect();
         _ui.Until("otázka", () => controller.Login.Pending is not null);
-        controller.Login.Answer(controller.Login.Pending!, new("demo", _password), remember);
+        controller.Login.Answer(Question(controller)!, new("demo", _password), remember);
         _ui.Until("připojení", () => controller.State is SessionState.Connected);
         return controller;
     }
+
+    private static SessionPrompt.Login? Question(SessionController controller) => controller.Login.Pending as SessionPrompt.Login;
 
     private void Remember(string password = "demo", string server = "mac.local:5900", string username = "demo") => _secrets.Save(_profile.Id, new(username, password, server));
 
@@ -85,16 +89,16 @@ public sealed class SessionControllerTests
         var controller = Make();
         controller.Connect();
         _ui.Until("otázka", () => controller.Login.Pending is not null);
-        var first = controller.Login.Pending!;
+        var first = Question(controller)!;
         Assert.Equal(("demo", 1), (first.Username, first.Request.Attempt));
         controller.Login.Answer(first, new("demo", "špatné"), remember: true);
-        _ui.Until("druhá otázka", () => controller.Login.Pending?.Request.Attempt == 2);
+        _ui.Until("druhá otázka", () => Question(controller)?.Request.Attempt == 2);
         Assert.Null(_secrets.Load(_profile.Id));
-        Assert.Equal("špatné heslo", controller.Login.Pending!.Request.PreviousFailure);
+        Assert.Equal("špatné heslo", Question(controller)!.Request.PreviousFailure);
         // Opožděná odpověď na první otázku nesmí platit pro druhou.
         controller.Login.Answer(first, new("demo", "demo"), remember: true);
         Assert.NotNull(controller.Login.Pending);
-        controller.Login.Answer(controller.Login.Pending!, new("demo", "demo"), remember: true);
+        controller.Login.Answer(Question(controller)!, new("demo", "demo"), remember: true);
         _ui.Until("připojení", () => controller.State is SessionState.Connected);
         Assert.Equal(new("demo", "demo", "mac.local:5900"), _secrets.Load(_profile.Id));
     }
@@ -105,8 +109,8 @@ public sealed class SessionControllerTests
         Remember("staré");
         var controller = Make();
         controller.Connect();
-        _ui.Until("otázka po odmítnutí", () => controller.Login.Pending?.Request.Attempt == 2);
-        controller.Login.Answer(controller.Login.Pending!, new("demo", "demo"));
+        _ui.Until("otázka po odmítnutí", () => Question(controller)?.Request.Attempt == 2);
+        controller.Login.Answer(Question(controller)!, new("demo", "demo"));
         _ui.Until("připojení", () => controller.State is SessionState.Connected);
         Assert.Null(_secrets.Load(_profile.Id));
     }
@@ -134,7 +138,7 @@ public sealed class SessionControllerTests
         var controller = Make();
         controller.Connect();
         _ui.Until("otázka", () => controller.Login.Pending is not null);
-        Assert.Equal(1, controller.Login.Pending!.Request.Attempt);
+        Assert.Equal(1, Question(controller)!.Request.Attempt);
     }
 
     [Fact]
@@ -142,14 +146,14 @@ public sealed class SessionControllerTests
     {
         Remember();
         Credentials? given = new("", "");
-        var controller = Make(async (_, credentials, _, cancellation) =>
+        var controller = Make(async (request, _, cancellation) =>
         {
-            given = await credentials(new(new("zlý.local", 5900), 1), cancellation);
+            given = await request.Prompts.CredentialsAsync(new(new("zlý.local", 5900), 1), cancellation);
             throw new ConnectionFailedException(FailureKind.Cancelled);
         });
         controller.Connect();
         _ui.Until("otázka", () => controller.Login.Pending is not null);
-        controller.Login.Answer(controller.Login.Pending!, null);
+        controller.Login.Answer(Question(controller)!, null);
         _ui.Until("konec", () => controller.State is SessionState.Idle);
         Assert.Null(given);
     }
@@ -160,12 +164,12 @@ public sealed class SessionControllerTests
         Remember("staré");
         var controller = Make();
         controller.Connect();
-        _ui.Until("otázka", () => controller.Login.Pending?.Request.Attempt == 2);
-        controller.Login.Answer(controller.Login.Pending!, null);
+        _ui.Until("otázka", () => Question(controller)?.Request.Attempt == 2);
+        controller.Login.Answer(Question(controller)!, null);
         _ui.Until("zrušení", () => controller.State is SessionState.Idle);
         controller.Connect();
         _ui.Until("rovnou otázka", () => controller.Login.Pending is not null);
-        Assert.Equal(1, controller.Login.Pending!.Request.Attempt);
+        Assert.Equal(1, Question(controller)!.Request.Attempt);
     }
 
     [Fact]
@@ -174,7 +178,7 @@ public sealed class SessionControllerTests
         var controller = Make();
         controller.Connect();
         _ui.Until("otázka", () => controller.Login.Pending is not null);
-        controller.Login.Answer(controller.Login.Pending!, null);
+        controller.Login.Answer(Question(controller)!, null);
         _ui.Until("klid", () => controller.State is SessionState.Idle);
         Assert.False(controller.IsBusy);
     }
@@ -188,7 +192,7 @@ public sealed class SessionControllerTests
         controller.Notice += notices.Add;
         controller.Connect();
         _ui.Until("otázka", () => controller.Login.Pending is not null);
-        controller.Login.Answer(controller.Login.Pending!, new("demo", "demo"), remember: true);
+        controller.Login.Answer(Question(controller)!, new("demo", "demo"), remember: true);
         _ui.Until("připojení", () => controller.State is SessionState.Connected);
         Assert.Equal("Heslo se nepodařilo uložit. Trezor je zamčený.", Assert.Single(notices).Text());
     }
@@ -266,13 +270,13 @@ public sealed class SessionControllerTests
         _ui.Until("chyba", () => last.State is SessionState.Failed { Kind: FailureKind.Unreachable, Detail: not null });
     }
 
-    [Theory]
-    [InlineData(ProfileKind.Windows, false)]
-    [InlineData(ProfileKind.Ssh, false)]
-    [InlineData(ProfileKind.MacScreenSharing, true)]
-    public void RefusesProfilesItCannotOpen(ProfileKind kind, bool hasTunnel)
+    [Fact]
+    public void RefusesProfilesItCannotOpen()
     {
-        var profile = _profile with { Kind = kind, Tunnel = hasTunnel ? new(Username: "a") : null };
+        Assert.Throws<ArgumentException>(() => Make(profile: _profile with { Kind = ProfileKind.Ssh }));
+        Assert.Null(Texts.Limitation(_profile with { Kind = ProfileKind.Ssh }));
+        Assert.Null(Texts.Limitation(_profile with { Kind = ProfileKind.Windows, Tunnel = new() }));
+        var profile = _profile with { Tunnel = new(Username: "a") };
         var controller = Make(profile: profile);
         controller.Connect();
         Assert.Equal(new SessionState.Failed(FailureKind.OtherProtocol, Texts.Limitation(profile)), controller.State);
@@ -344,7 +348,7 @@ public sealed class SessionControllerTests
         Assert.Equal(0, prompts);
         // Teprve uživatel to zkusí znovu, a rovnou s otázkou.
         controller.Connect();
-        _ui.Until("otázka", () => controller.Login.Pending is { Request.Attempt: 1 });
+        _ui.Until("otázka", () => Question(controller) is { Request.Attempt: 1 });
     }
 
     [Fact]
@@ -392,7 +396,7 @@ public sealed class SessionControllerTests
         var controller = Make();
         controller.Connect();
         _ui.Until("otázka", () => controller.Login.Pending is not null);
-        var prompt = controller.Login.Pending!;
+        var prompt = Question(controller)!;
         Assert.True(controller.CloseAsync().IsCompleted);
         Assert.IsType<SessionState.Idle>(controller.State);
         Assert.Null(controller.Login.Pending);
@@ -410,11 +414,11 @@ public sealed class SessionControllerTests
         var started = new TaskCompletionSource();
         Credentials? answer = new("", "");
         var isAnswered = false;
-        var controller = Make(async (_, credentials, _, _) =>
+        var controller = Make(async (request, _, _) =>
         {
             started.SetResult();
             await gate.Task;
-            answer = await credentials(new(_profile.Endpoint, 1), CancellationToken.None);
+            answer = await request.Prompts.CredentialsAsync(new(_profile.Endpoint, 1), CancellationToken.None);
             isAnswered = true;
             throw new ConnectionFailedException(FailureKind.Cancelled);
         });
@@ -432,7 +436,7 @@ public sealed class SessionControllerTests
     {
         var gate = new TaskCompletionSource<IDesktopSession>();
         // Konektor, který zrušení ignoruje.
-        var controller = Make((_, _, _, _) => gate.Task);
+        var controller = Make((_, _, _) => gate.Task);
         controller.Connect();
         _ui.Settle(20);
         _ = controller.CloseAsync();
@@ -447,7 +451,7 @@ public sealed class SessionControllerTests
     public void AStaleAttemptCannotDisturbANewOne()
     {
         var gates = new List<TaskCompletionSource<IDesktopSession>>();
-        var controller = Make((_, _, progress, _) =>
+        var controller = Make((_, _, _) =>
         {
             var gate = new TaskCompletionSource<IDesktopSession>();
             lock (gates) gates.Add(gate);
@@ -729,13 +733,244 @@ public sealed class SessionControllerTests
         Assert.Equal("nesdílet", _clipboard.Content!.Text);
     }
 
-    [Fact]
-    public void EveryStateHasATitle()
+    [Theory]
+    [InlineData(ProfileKind.MacScreenSharing)]
+    [InlineData(ProfileKind.Windows)]
+    [InlineData(ProfileKind.Ssh)]
+    public void EveryStateHasATitle(ProfileKind profile)
     {
-        foreach (var kind in Enum.GetValues<FailureKind>()) Assert.NotEqual("Připojení se nezdařilo", kind.Title());
-        foreach (var kind in Enum.GetValues<FailureKind>()) Assert.Equal(kind == FailureKind.Cancelled, kind.Advice().Length == 0);
-        foreach (var kind in Enum.GetValues<EndKind>()) Assert.NotEqual("Relace skončila", kind.Title());
-        foreach (var phase in Enum.GetValues<ConnectionPhase>()) Assert.NotEqual("Připojuji", phase.Title());
-        foreach (var phase in Enum.GetValues<ConnectionPhase>()) Assert.NotEmpty(phase.Advice());
+        List<string> texts = [];
+        foreach (var kind in Enum.GetValues<FailureKind>())
+        {
+            Assert.NotEqual("Připojení se nezdařilo", kind.Title(profile));
+            Assert.Equal(kind == FailureKind.Cancelled, kind.Advice(profile).Length == 0);
+            texts.AddRange([kind.Title(profile), kind.Advice(profile)]);
+        }
+        foreach (var kind in Enum.GetValues<EndKind>())
+        {
+            Assert.NotEqual("Relace skončila", kind.Title(profile));
+            texts.AddRange([kind.Title(profile), kind.Advice(profile)]);
+        }
+        foreach (var phase in Enum.GetValues<ConnectionPhase>())
+        {
+            Assert.NotEqual("Připojuji", phase.Title(profile));
+            Assert.NotEmpty(phase.Advice(profile));
+            texts.AddRange([phase.Title(profile), phase.Advice(profile)]);
+        }
+        // Rady pro Mac nemají u Windows a SSH co dělat; SSH server ale na Macu běžet může.
+        if (profile != ProfileKind.MacScreenSharing) Assert.DoesNotContain(texts, text => text.Replace("Na Macu je to Nastavení", "").Contains("Mac") || text.Contains("macOS"));
+    }
+
+    // Vzdálené Windows
+
+    private SessionController ConnectedToWindows(LockState? locks = null, DisplayRequest? display = null)
+    {
+        _makeSession = () => new FakeWindows();
+        var controller = new SessionController(new() { Kind = ProfileKind.Windows, Host = "pc", Port = 3389, Username = "demo" }, new(Connector, _secrets, _ui)
+        {
+            Time = _time, KeyboardLayout = () => 0x405, Locks = () => locks ?? default,
+        });
+        if (display is { } size) controller.SetDisplay(size);
+        controller.Connect();
+        _ui.Until("otázka", () => controller.Login.Pending is not null);
+        controller.Login.Answer(Question(controller)!, new("demo", "demo"));
+        _ui.Until("připojení", () => controller.State is SessionState.Connected);
+        return controller;
+    }
+
+    [Fact]
+    public void WindowsDesktopFollowsTheWindow()
+    {
+        var controller = ConnectedToWindows(display: new(new(1201, 700), 150));
+        Assert.Equal(new DisplayRequest(new(1200, 700), 150), _request!.Display);
+        Assert.Equal(0x405u, _request.KeyboardLayout);
+        var sizes = ((FakeWindows)Last).Sizes;
+        _time.Advance(1);
+        _ui.Settle();
+        Assert.Empty(sizes);
+
+        // Během tažení nic, až po chvíli klidu jednou.
+        for (var width = 1000; width <= 1008; width += 2)
+        {
+            controller.SetDisplay(new(new(width, 700), 150));
+            _time.Advance(0.3);
+            _ui.Settle(5);
+        }
+        Assert.Empty(sizes);
+        _time.Advance(0.1);
+        _ui.Until("změna", () => sizes.Count == 1);
+        Assert.Equal(new DisplayRequest(new(1008, 700), 150), sizes[0]);
+
+        // Tam a zpátky, minimalizace a jen lichý pixel navíc nejsou změna.
+        controller.SetDisplay(new(new(800, 700), 150));
+        controller.SetDisplay(new(new(1009, 700), 150));
+        controller.SetDisplay(new(new(0, 0), 150));
+        _time.Advance(1);
+        _ui.Settle();
+        Assert.Single(sizes);
+        controller.SetDisplay(new(new(20001, 60), 1000));
+        _time.Advance(0.4);
+        _ui.Until("meze", () => sizes.Count == 2);
+        Assert.Equal(new DisplayRequest(new(8192, 200), 500), sizes[1]);
+
+        // Okno se změnilo za výpadku.
+        Last.End.SetResult(new(EndKind.ConnectionLost));
+        _ui.Until("obnovování", () => controller.State is SessionState.Reconnecting);
+        controller.SetDisplay(new(new(640, 480), 100));
+        _time.Advance(1);
+        _ui.Until("obnovení", () => controller.State is SessionState.Connected);
+        _time.Advance(0.4);
+        _ui.Until("nová plocha", () => ((FakeWindows)Last).Sizes.Count == 1);
+        Assert.Equal(new DisplayRequest(new(640, 480), 100), ((FakeWindows)Last).Sizes[0]);
+    }
+
+    [Fact]
+    public void LocksAreSentOnFocusAndAfterEachChange()
+    {
+        var locks = new LockState(false, true, false);
+        var controller = ConnectedToWindows(locks);
+        Assert.Empty(Last.Input);
+        controller.SetActive(true, [0xA0]);
+        // Zámky první, protože Windows při nich pouštějí modifikátory.
+        Assert.Equal([locks, new KeyInput(0xE1, KeyPhase.Down, null)], Last.Input);
+        Last.Input.Clear();
+        Assert.False(controller.HandleKey(new(0x3A, false, 0x14, true)).Swallow);
+        Assert.False(controller.HandleKey(new(0x3A, false, 0x14, false)).Swallow);
+        _ui.Until("zámky", () => Last.Input.Count == 3);
+        Assert.Equal([new KeyInput(0x39, KeyPhase.Down, null), new KeyInput(0x39, KeyPhase.Up, null), locks], Last.Input);
+
+        controller.HandleKey(new(0x3A, false, 0x14, false));
+        controller.SetActive(false);
+        Last.Input.Clear();
+        _ui.Settle();
+        Assert.Empty(Last.Input);
+    }
+
+    /// <summary>Uvolnění samotného Alt by ve Windows otevřelo nabídku; relace ho musí pustit sama a vědět proč.</summary>
+    [Fact]
+    public void LosingFocusLetsWindowsReleaseEverythingAtOnce()
+    {
+        var controller = ConnectedToWindows();
+        controller.SetActive(true);
+        controller.HandleKey(new(0x38, false, 0xA4, true));
+        Last.Input.Clear();
+        controller.SetActive(false);
+        Assert.Equal(["<pustit vše>"], Last.Input);
+        controller.SetActive(true);
+        Assert.False(controller.HandleKey(new(0x38, false, 0xA4, false)).Swallow);
+    }
+
+    // Důvěra a heslo ke klíči
+
+    private static readonly TrustRequest Unknown = new(new("pc", 3389), KnownServer.RdpCertificate, "SHA256:AB", null);
+
+    /// <summary>Konektor, který položí jednu otázku a řekne, co na ni dostal.</summary>
+    private (SessionController Controller, Func<TrustAnswer?> Answer) Trusting(TrustRequest question)
+    {
+        TrustAnswer? answer = null;
+        var controller = Make(async (request, _, cancellation) =>
+        {
+            var given = await request.Prompts.TrustAsync(question, cancellation);
+            answer = given;
+            if (given == TrustAnswer.Refuse) throw new ConnectionFailedException(FailureKind.HostKeyRejected);
+            return new FakeSession();
+        }, new() { Kind = ProfileKind.Windows, Host = "pc", Port = 3389 });
+        controller.Connect();
+        _ui.Until("otázka", () => controller.Login.Pending is not null);
+        return (controller, () => answer);
+    }
+
+    [Theory]
+    [InlineData(TrustAnswer.Once)]
+    [InlineData(TrustAnswer.Remember)]
+    public void AnUnknownServerNeedsApproval(TrustAnswer answer)
+    {
+        var (controller, given) = Trusting(Unknown);
+        var prompt = Assert.IsType<SessionPrompt.Trust>(controller.Login.Pending);
+        Assert.Equal((Unknown, false), (prompt.Request, prompt.IsChanged));
+        controller.Login.Answer(prompt, answer);
+        Assert.Null(controller.Login.Pending);
+        _ui.Until("připojení", () => controller.State is SessionState.Connected);
+        Assert.Equal(answer, given());
+    }
+
+    [Theory]
+    [InlineData(TrustAnswer.Once)]
+    [InlineData(TrustAnswer.Remember)]
+    [InlineData(TrustAnswer.Refuse)]
+    public void AChangedServerCannotBeAccepted(TrustAnswer answer)
+    {
+        var (controller, given) = Trusting(Unknown with { PreviousFingerprint = "SHA256:CD" });
+        var prompt = Assert.IsType<SessionPrompt.Trust>(controller.Login.Pending);
+        Assert.True(prompt.IsChanged);
+        controller.Login.Answer(prompt, answer);
+        _ui.Until("odmítnutí", () => controller.State is SessionState.Failed);
+        Assert.Equal(TrustAnswer.Refuse, given());
+        Assert.Equal(new SessionState.Failed(FailureKind.HostKeyRejected), controller.State);
+    }
+
+    [Fact]
+    public void ClosingRefusesTheServer()
+    {
+        var (controller, given) = Trusting(Unknown);
+        var prompt = (SessionPrompt.Trust)controller.Login.Pending!;
+        _ = controller.CloseAsync();
+        controller.Login.Answer(prompt, TrustAnswer.Remember);
+        _ui.Until("odpověď", () => given() is not null);
+        Assert.Equal(TrustAnswer.Refuse, given());
+    }
+
+    /// <summary>„Připojit jen teď“ platí i po výpadku, ale jen pro stejný klíč nebo certifikát a jen do odpojení.</summary>
+    [Theory]
+    [InlineData("SHA256:AB", TrustAnswer.Once, true)]
+    [InlineData("SHA256:jiný", TrustAnswer.Once, false)]
+    [InlineData("SHA256:AB", TrustAnswer.Remember, false)]
+    public void ApprovalForNowSurvivesALostConnection(string later, TrustAnswer answer, bool reconnects)
+    {
+        var fingerprint = "SHA256:AB";
+        var controller = Make(async (request, _, cancellation) =>
+            await request.Prompts.TrustAsync(Unknown with { Fingerprint = Volatile.Read(ref fingerprint) }, cancellation) == TrustAnswer.Refuse
+                ? throw new ConnectionFailedException(FailureKind.HostKeyRejected)
+                : new FakeSession(), new() { Kind = ProfileKind.Windows, Host = "pc", Port = 3389 });
+        controller.Connect();
+        _ui.Until("otázka", () => controller.Login.Pending is not null);
+        controller.Login.Answer((SessionPrompt.Trust)controller.Login.Pending!, answer);
+        _ui.Until("připojení", () => controller.State is SessionState.Connected);
+
+        Volatile.Write(ref fingerprint, later);
+        ((FakeSession)controller.Session!).End.SetResult(new(EndKind.ConnectionLost));
+        _ui.Until("obnovování", () => controller.State is SessionState.Reconnecting);
+        _time.Advance(1);
+        _ui.Until("výsledek", () => controller.State is SessionState.Connected or SessionState.Failed);
+        Assert.Equal(reconnects, controller.State is SessionState.Connected);
+        Assert.Null(controller.Login.Pending);
+        if (!reconnects) return;
+
+        _ = controller.CloseAsync();
+        controller.Connect();
+        _ui.Until("otázka po odpojení", () => controller.Login.Pending is SessionPrompt.Trust);
+    }
+
+    [Fact]
+    public void AnAutomaticAttemptRefusesAnUnknownServer()
+    {
+        var asks = false;
+        var controller = Make(async (request, _, cancellation) =>
+        {
+            if (Volatile.Read(ref asks) && await request.Prompts.TrustAsync(Unknown, cancellation) == TrustAnswer.Refuse)
+                throw new ConnectionFailedException(FailureKind.Unreachable);
+            return new FakeSession();
+        });
+        var prompts = 0;
+        controller.Login.PendingChanged += () => prompts++;
+        controller.Connect();
+        _ui.Until("připojení", () => controller.State is SessionState.Connected);
+        asks = true;
+        ((FakeSession)controller.Session!).End.SetResult(new(EndKind.ConnectionLost));
+        _ui.Until("obnovování", () => controller.State is SessionState.Reconnecting);
+        _time.Advance(1);
+        _ui.Until("konec", () => controller.State is SessionState.Failed);
+        Assert.Equal(new SessionState.Failed(FailureKind.HostKeyRejected), controller.State);
+        Assert.Equal(0, prompts);
     }
 }

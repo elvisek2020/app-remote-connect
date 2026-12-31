@@ -1,0 +1,38 @@
+<Window x:Class="RemoteApps.Win.Views.ImportKeyWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Import SSH klíče" Width="460" SizeToContent="Height" ResizeMode="NoResize" ShowInTaskbar="False" UseLayoutRounding="True" WindowStartupLocation="CenterOwner">
+    <StackPanel Margin="20,12,20,20">
+        <StackPanel x:Name="Source">
+            <StackPanel Orientation="Horizontal">
+                <Button x:Name="FileButton" Content="Vybrat _soubor…" Click="OnFile" />
+                <Button Content="Vložit ze s_chránky" Click="OnClipboard" Margin="8,0,0,0" />
+            </StackPanel>
+            <TextBlock TextWrapping="Wrap" FontSize="12" Margin="0,12,0,0" Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                       Text="Vyber soukromý klíč. Bývá ve složce .ssh v domovské složce a jmenuje se třeba id_ed25519. Aplikace ho uloží jen do tohoto počítače, zašifrovaný pro tvůj účet Windows." />
+        </StackPanel>
+
+        <StackPanel x:Name="Details" Visibility="Collapsed">
+            <Label Content="_Název (třeba Domácí servery)" Target="{Binding ElementName=KeyName}" Padding="0,0,0,4" />
+            <TextBox x:Name="KeyName" />
+            <StackPanel x:Name="PassphraseSection">
+                <Label Content="_Heslo ke klíči" Target="{Binding ElementName=Passphrase}" Padding="0,12,0,4" />
+                <PasswordBox x:Name="Passphrase" PasswordChanged="OnPassphraseChanged" />
+                <CheckBox x:Name="SavesPassphrase" Content="_Uložit heslo v tomto počítači" IsChecked="True" Margin="0,12,0,0" />
+                <TextBlock TextWrapping="Wrap" FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                           Text="Klíč je chráněný heslem. Když ho neuložíš, aplikace se zeptá při každém připojení." />
+            </StackPanel>
+            <TextBlock x:Name="ClipboardWarning" TextWrapping="Wrap" FontSize="12" Margin="0,12,0,0" Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                       Text="Klíč zůstal ve schránce. Po importu do ní zkopíruj něco jiného." />
+        </StackPanel>
+
+        <TextBlock x:Name="Problem" TextWrapping="Wrap" Margin="0,12,0,0" Visibility="Collapsed" Foreground="{DynamicResource SystemFillColorCriticalBrush}"
+                   AutomationProperties.LiveSetting="Assertive" />
+        <ProgressBar x:Name="Progress" Margin="0,16,0,0" Visibility="Collapsed" AutomationProperties.Name="Otevírám klíč" />
+
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,20,0,0">
+            <Button x:Name="ImportButton" Content="Importovat" IsDefault="True" IsEnabled="False" Click="OnImport" MinWidth="100" Style="{DynamicResource AccentButtonStyle}" />
+            <Button x:Name="CancelButton" Content="Zrušit" IsCancel="True" MinWidth="80" Margin="8,0,0,0" />
+        </StackPanel>
+    </StackPanel>
+</Window>

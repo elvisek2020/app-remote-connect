@@ -29,11 +29,14 @@ public readonly record struct KeyText(string? Characters, bool IsDead = false);
 /// <summary>Po mrtvé klávese vrací další dotaz složený znak, jako `ToUnicodeEx`.</summary>
 public delegate KeyText KeyTextSource(KeyTextQuery query);
 
-public enum LocalCommand { None, ToggleFullScreen }
+/// <summary>Zkratky, které zůstávají v okně relace: Ctrl+Alt+Enter a Ctrl+Alt+Home.</summary>
+public enum LocalCommand { None, ToggleFullScreen, FocusToolbar }
 
 /// <param name="Swallow">Háček má událost spolknout, aby na ni nereagovaly Windows.</param>
 /// <param name="Text">Text k odeslání po klávesách: složený znak, emoji.</param>
-public readonly record struct KeyboardResult(bool Swallow, IReadOnlyList<KeyInput> Keys, string? Text = null, LocalCommand Command = LocalCommand.None)
+/// <param name="ChangesLocks">Pustil se Caps, Num nebo Scroll Lock, takže se má jeho stav poslat vzdáleným Windows.</param>
+public readonly record struct KeyboardResult(
+    bool Swallow, IReadOnlyList<KeyInput> Keys, string? Text = null, LocalCommand Command = LocalCommand.None, bool ChangesLocks = false)
 {
     /// <summary>Klávesa patří Windows.</summary>
     public static KeyboardResult NotOurs => new(false, []);
@@ -41,7 +44,7 @@ public readonly record struct KeyboardResult(bool Swallow, IReadOnlyList<KeyInpu
 }
 
 /// <summary>
-/// Převádí klávesy z Windows na klávesy Macu a rozhoduje, které si relace vezme. Každý stisk si pamatuje, co se za
+/// Převádí klávesy z Windows na klávesy vzdáleného počítače a rozhoduje, které si relace vezme. Každý stisk si pamatuje, co se za
 /// něj odeslalo, takže uvolnění sedí i po změně mapování. Volá se jen z jednoho vlákna.
 /// </summary>
 public sealed class KeyboardMapper(KeyTextSource? text = null)
@@ -50,7 +53,7 @@ public sealed class KeyboardMapper(KeyTextSource? text = null)
     private const ushort LeftCtrl = 0x1D, RightCtrl = 0x11D, LeftAlt = 0x38, AltGr = 0x138;
     private const ushort LeftShift = 0x2A, RightShift = 0x36, LeftWindows = 0x15B, RightWindows = 0x15C;
     private const ushort SimulatedBit = 0x200;
-    private const ushort VkClear = 0x0C, VkCapsLock = 0x14, VkDelete = 0x2E, VkNumLock = 0x90, VkScrollLock = 0x91, VkPacket = 0xE7;
+    private const ushort VkClear = 0x0C, VkCapsLock = 0x14, VkHome = 0x24, VkDelete = 0x2E, VkNumLock = 0x90, VkScrollLock = 0x91, VkPacket = 0xE7;
 
     private sealed class Press
     {
@@ -78,6 +81,10 @@ public sealed class KeyboardMapper(KeyTextSource? text = null)
     /// <summary>Platí pro další stisky; co se už drží, se pustí tak, jak se stisklo.</summary>
     public KeyMapping Mapping { get; set; }
 
+    /// <summary>Na druhé straně jsou Windows: každá klávesa jde sama za sebe a znaky, mrtvé klávesy i AltGr si složí
+    /// vzdálené rozložení. <see cref="Mapping"/> se nepoužije.</summary>
+    public bool IsRemoteWindows { get; init; }
+
     public KeyboardResult Handle(WindowsKeyEvent key)
     {
         if (key.VirtualKey == VkPacket) return Packet(key);
@@ -87,9 +94,8 @@ public sealed class KeyboardMapper(KeyTextSource? text = null)
             if (!key.IsDown) _foreignKeys.Remove(key.VirtualKey);
             return KeyboardResult.NotOurs;
         }
-        // Zámky zůstávají místní: Caps Lock se projeví už v napsaných znacích a kontrolky sedí.
-        if (key.VirtualKey is VkCapsLock or VkNumLock or VkScrollLock) return KeyboardResult.NotOurs;
         var physical = Physical(key.ScanCode, key.IsExtended);
+        if (key.VirtualKey is VkCapsLock or VkNumLock or VkScrollLock) return LockKey(key, physical);
         return key.IsDown ? Down(key, physical) : Up(physical);
     }
 
@@ -156,11 +162,20 @@ public sealed class KeyboardMapper(KeyTextSource? text = null)
         if (hasCtrl && hasAlt && key.VirtualKey == VkDelete) return new(false, [.. output, .. ReleaseAll()]);
         if (Usage(key) is not { } usage) return new(false, output);
 
-        if (usage is KeyUsage.Enter or KeyUsage.KeypadEnter && hasCtrl && hasAlt
+        var command = usage is KeyUsage.Enter or KeyUsage.KeypadEnter ? LocalCommand.ToggleFullScreen
+            : key.VirtualKey == VkHome ? LocalCommand.FocusToolbar
+            : LocalCommand.None;
+        if (command != LocalCommand.None && hasCtrl && hasAlt
             && !IsHeld(LeftShift) && !IsHeld(RightShift) && !IsHeld(LeftWindows) && !IsHeld(RightWindows))
         {
             Add(new() { Key = physical }, output);
-            return new(true, output, Command: LocalCommand.ToggleFullScreen);
+            return new(true, output, Command: command);
+        }
+
+        if (IsRemoteWindows)
+        {
+            Add(new() { Key = physical, Sent = usage }, output);
+            return new(true, output);
         }
 
         if (usage == KeyUsage.Tab) PrepareTab(output); else RestoreCommand(output);
@@ -204,7 +219,18 @@ public sealed class KeyboardMapper(KeyTextSource? text = null)
         return new(!press.IsForeign, output);
     }
 
-    /// <summary>Levý Ctrl před AltGr a uvolnění Shiftu kolem numerické klávesnice si Windows vymýšlejí. Mac je
+    /// <summary>Zámky dostanou i zdejší Windows. Caps Lock se u Macu projeví už v napsaných znacích a kontrolky sedí.</summary>
+    private KeyboardResult LockKey(WindowsKeyEvent key, ushort physical)
+    {
+        if (!IsRemoteWindows) return KeyboardResult.NotOurs;
+        if (!key.IsDown) return Up(physical) with { ChangesLocks = true };
+        _lastDown = physical;
+        List<KeyInput> output = [];
+        if (!IsHeld(physical) && Usage(key) is { } usage) Add(new() { Key = physical, Sent = usage, IsForeign = true }, output);
+        return new(false, output);
+    }
+
+    /// <summary>Levý Ctrl před AltGr a uvolnění Shiftu kolem numerické klávesnice si Windows vymýšlejí. Druhá strana je
     /// nedostane a spolknou se podle klávesy, ke které patří.</summary>
     private KeyboardResult Simulated(WindowsKeyEvent key)
     {
@@ -280,7 +306,8 @@ public sealed class KeyboardMapper(KeyTextSource? text = null)
     private bool IsHeld(ushort physical) => Find(physical) is not null;
     private bool IsDownOnMac(ushort usage) => _presses.Exists(press => press.Sent == usage);
 
-    private ushort ModifierUsage(ushort physical) => (physical, Mapping) switch
+    /// <summary>Pro Windows je Ctrl zase Ctrl a klávesa Windows má kód klávesy ⌘, stejně jako v zaměněném mapování.</summary>
+    private ushort ModifierUsage(ushort physical) => (physical, IsRemoteWindows ? KeyMapping.Swapped : Mapping) switch
     {
         (LeftShift, _) => KeyUsage.LeftShift,
         (RightShift, _) => KeyUsage.RightShift,
@@ -297,8 +324,8 @@ public sealed class KeyboardMapper(KeyTextSource? text = null)
     };
 
     /// <summary>Numerická klávesnice s vypnutým Num Lockem posouvá kurzor; na Macu by psala číslice vždycky.</summary>
-    private static ushort? Usage(WindowsKeyEvent key) =>
-        !key.IsExtended && key.ScanCode is >= 0x47 and <= 0x53 && key.VirtualKey is (>= 0x21 and <= 0x28) or 0x2D or VkDelete or VkClear
+    private ushort? Usage(WindowsKeyEvent key) =>
+        !IsRemoteWindows && !key.IsExtended && key.ScanCode is >= 0x47 and <= 0x53 && key.VirtualKey is (>= 0x21 and <= 0x28) or 0x2D or VkDelete or VkClear
             ? KeyUsage.FromScanCode(key.ScanCode, true)
             : KeyUsage.FromScanCode(key.ScanCode, key.IsExtended);
 

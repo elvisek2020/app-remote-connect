@@ -2,20 +2,33 @@ using Rfb.Core.Desktop;
 
 namespace RemoteApps.Kit;
 
-/// <summary>Otázka na heslo pro uživatele.</summary>
-/// <param name="Username">Účet z profilu k předvyplnění; může být prázdný.</param>
-public sealed record LoginPrompt(CredentialRequest Request, string Username);
+/// <summary>Otázka pro uživatele. Odpovídá se na ni metodou <c>Answer</c> v <see cref="LoginBroker"/>.</summary>
+public abstract record SessionPrompt
+{
+    private SessionPrompt() { }
+
+    /// <param name="Username">Účet z profilu k předvyplnění; může být prázdný.</param>
+    /// <param name="AsksForUsername">False u SSH: účet je daný profilem a zadává se jen heslo.</param>
+    public sealed record Login(CredentialRequest Request, string Username, bool AsksForUsername) : SessionPrompt;
+
+    public sealed record Trust(TrustRequest Request) : SessionPrompt
+    {
+        /// <summary>Server se dřív prokázal jinak. Dá se jen odmítnout.</summary>
+        public bool IsChanged => Request.PreviousFingerprint is not null;
+    }
+
+    public sealed record Passphrase(PassphraseRequest Request) : SessionPrompt;
+}
 
 /// <summary>
-/// Odpovídá jádru na otázky na heslo: co ví, doplní sám, na zbytek se zeptá uživatele. Pamatuje si heslo jen pro
-/// server a účet, u kterých prošlo. Všechno kromě otázky z jádra běží ve vlákně uživatelského rozhraní.
+/// Odpovídá na otázky při připojování: co ví, doplní sám, na zbytek se zeptá uživatele. Pamatuje si heslo jen pro
+/// server a účet, u kterých prošlo. Všechno kromě otázek z jádra běží ve vlákně uživatelského rozhraní.
 /// </summary>
 public sealed class LoginBroker
 {
-    private sealed record Question(LoginPrompt Prompt, TaskCompletionSource<Credentials?> Answer);
-
     private readonly ConnectionProfile _profile;
     private readonly ISecretStore _secrets;
+    private readonly ISshKeyStore? _keys;
     private readonly SynchronizationContext _ui;
     private Question? _question;
     /// <summary>Co uživatel zadal v tomto pokusu a zatím se neví, jestli to platí.</summary>
@@ -24,18 +37,23 @@ public sealed class LoginBroker
     private Credentials? _supplied;
     /// <summary>Heslo, které už jednou prošlo; jen v paměti, pro obnovení spojení.</summary>
     private Credentials? _verified;
-    /// <summary>Známé heslo, které Mac odmítl. Podruhé by jen přidalo neúspěšný pokus na účtu.</summary>
+    /// <summary>Známé heslo, které server odmítl. Podruhé by jen přidalo neúspěšný pokus na účtu.</summary>
     private Credentials? _rejected;
+    /// <summary>Heslo, které už klíč otevřelo; jen v paměti, pro obnovení spojení.</summary>
+    private string? _verifiedPassphrase;
+    /// <summary>Server schválený jen pro tuhle relaci. Platí i pro její obnovení, jiný klíč nebo certifikát už ne.</summary>
+    private TrustRequest? _approvedOnce;
 
-    internal LoginBroker(ConnectionProfile profile, ISecretStore secrets, SynchronizationContext ui)
+    internal LoginBroker(ConnectionProfile profile, ISecretStore secrets, SynchronizationContext ui, ISshKeyStore? keys = null)
     {
         _profile = profile;
         _secrets = secrets;
         _ui = ui;
+        _keys = keys;
     }
 
     /// <summary>Otázka, která čeká na odpověď, nebo null.</summary>
-    public LoginPrompt? Pending => _question?.Prompt;
+    public SessionPrompt? Pending => _question?.Prompt;
 
     /// <summary>Změnila se <see cref="Pending"/>. Null znamená, že se dialog má zavřít.</summary>
     public event Action? PendingChanged;
@@ -43,47 +61,99 @@ public sealed class LoginBroker
     /// <summary>Proč automatické obnovení nemohlo pokračovat bez uživatele.</summary>
     internal SessionState.Failed? AutomaticFailure { get; private set; }
 
-    /// <summary>Odpověď uživatele; null připojení zruší. Odpověď na otázku, která už neplatí, se zahodí.</summary>
-    /// <param name="remember">Uloží heslo, ale až když ho Mac přijme.</param>
-    public void Answer(LoginPrompt prompt, Credentials? credentials, bool remember = false)
+    /// <summary>Uživatel zrušil otázku na heslo ke klíči, takže se místo něj nemá ptát na heslo k účtu.</summary>
+    internal bool IsCancelled { get; private set; }
+
+    // Odpovědi uživatele. Odpověď na otázku, která už neplatí, se zahodí.
+
+    /// <summary>Null připojení zruší.</summary>
+    /// <param name="remember">Uloží heslo, ale až když ho server přijme.</param>
+    public void Answer(SessionPrompt.Login prompt, Credentials? credentials, bool remember = false)
     {
-        if (ReferenceEquals(Pending, prompt)) Complete(credentials, remember);
+        if (!Settle(prompt, credentials)) return;
+        if (credentials is not null) _entered = (credentials, remember);
+        PendingChanged?.Invoke();
     }
 
-    /// <summary>Zapomene heslo i v běžící relaci. Další připojení se na něj zeptá. Uložené heslo maže volající.</summary>
+    /// <summary>Změněný klíč se nedá odkliknout; nejdřív je potřeba vědomě zapomenout ten starý.</summary>
+    public void Answer(SessionPrompt.Trust prompt, TrustAnswer answer)
+    {
+        if (prompt.IsChanged) answer = TrustAnswer.Refuse;
+        if (!Settle(prompt, answer)) return;
+        _approvedOnce = answer == TrustAnswer.Once ? prompt.Request : null;
+        PendingChanged?.Invoke();
+    }
+
+    /// <summary>Null zruší celé připojení.</summary>
+    public void Answer(SessionPrompt.Passphrase prompt, string? passphrase)
+    {
+        if (!Settle(prompt, passphrase)) return;
+        IsCancelled = passphrase is null;
+        PendingChanged?.Invoke();
+    }
+
+    /// <summary>Zapomene hesla i v běžící relaci. Další připojení se na ně zeptá. Uložené heslo maže volající.</summary>
     public void Forget()
     {
         _verified = _supplied = null;
+        _verifiedPassphrase = null;
         if (_entered is { } entered) _entered = entered with { Remember = false };
     }
 
+    /// <summary>Klíč byl smazaný: běžící relace pokračuje, ale znovu se jím nepřihlásí.</summary>
+    public void ForgetPassphrase() => _verifiedPassphrase = null;
+
     /// <summary>Pro jeden pokus o připojení. Automatický pokus se uživatele nikdy neptá.</summary>
     /// <param name="isCurrent">Jestli pokus ještě platí; na otázky starších se odpoví zrušením.</param>
-    internal CredentialProvider BeginAttempt(bool automatic, Func<bool> isCurrent)
+    internal ISessionPrompts BeginAttempt(bool automatic, Func<bool> isCurrent)
     {
         AutomaticFailure = null;
+        IsCancelled = false;
         _entered = null;
         _supplied = null;
-        return async (request, cancellation) =>
-        {
-            var answer = new TaskCompletionSource<Credentials?>(TaskCreationOptions.RunContinuationsAsynchronously);
-            _ui.Post(_ => Resolve(request, automatic, isCurrent, answer), null);
-            // Zrušení dokončí otázku samo, i kdyby vlákno rozhraní už neběželo.
-            using var registration = cancellation.Register(() => answer.TrySetResult(null));
-            var result = await answer.Task.ConfigureAwait(false);
-            if (cancellation.IsCancellationRequested) _ui.Post(_ => Withdraw(answer), null);
-            return result;
-        };
+        return new Attempt(this, automatic, isCurrent);
     }
 
-    private void Resolve(CredentialRequest request, bool automatic, Func<bool> isCurrent, TaskCompletionSource<Credentials?> answer)
+    private sealed class Attempt(LoginBroker owner, bool automatic, Func<bool> isCurrent) : ISessionPrompts
     {
-        if (answer.Task.IsCompleted) return;
-        if (!isCurrent())
+        public ValueTask<Credentials?> CredentialsAsync(CredentialRequest request, CancellationToken cancellation) =>
+            AskAsync<Credentials>(answer => owner.Resolve(request, automatic, answer), cancellation);
+
+        public ValueTask<TrustAnswer> TrustAsync(TrustRequest request, CancellationToken cancellation) =>
+            AskAsync<TrustAnswer>(answer => owner.Resolve(request, automatic, answer), cancellation);
+
+        public ValueTask<string?> PassphraseAsync(PassphraseRequest request, CancellationToken cancellation) =>
+            AskAsync<string>(answer => owner.Resolve(request, automatic, answer), cancellation);
+
+        /// <summary>Zrušení je vždycky výchozí hodnota: null, u důvěry <see cref="TrustAnswer.Refuse"/>.</summary>
+        private async ValueTask<T?> AskAsync<T>(Action<TaskCompletionSource<T?>> resolve, CancellationToken cancellation)
         {
-            answer.TrySetResult(null);
-            return;
+            var answer = new TaskCompletionSource<T?>(TaskCreationOptions.RunContinuationsAsynchronously);
+            owner._ui.Post(_ =>
+            {
+                if (answer.Task.IsCompleted) return;
+                if (isCurrent() && !owner.IsCancelled) resolve(answer); else answer.TrySetResult(default);
+            }, null);
+            // Zrušení dokončí otázku samo, i kdyby vlákno rozhraní už neběželo.
+            using var registration = cancellation.Register(() => answer.TrySetResult(default));
+            var result = await answer.Task.ConfigureAwait(false);
+            if (cancellation.IsCancellationRequested) owner._ui.Post(_ => { if (owner._question?.Answer == answer) owner.Withdraw(); }, null);
+            return result;
         }
+    }
+
+    private abstract record Question(SessionPrompt Prompt, object Answer)
+    {
+        public abstract void Cancel();
+    }
+
+    private sealed record Question<T>(SessionPrompt Prompt, TaskCompletionSource<T?> Source) : Question(Prompt, Source)
+    {
+        public override void Cancel() => Source.TrySetResult(default);
+    }
+
+    private void Resolve(CredentialRequest request, bool automatic, TaskCompletionSource<Credentials?> answer)
+    {
         if (request.Attempt == 1 && Known(request.Server) is { } known)
         {
             _supplied = known;
@@ -95,14 +165,52 @@ public sealed class LoginBroker
             _entered = null;
             Reject();
         }
-        if (automatic)
-        {
-            AutomaticFailure = new(FailureKind.AuthenticationFailed, request.PreviousFailure);
-            answer.TrySetResult(null);
-            return;
-        }
-        _question?.Answer.TrySetResult(null);
-        _question = new(new(request, _profile.Username), answer);
+        if (automatic) Fail(new(FailureKind.AuthenticationFailed, request.PreviousFailure), answer);
+        else Ask(new SessionPrompt.Login(request, _profile.Username, AsksForUsername: _profile.Kind != ProfileKind.Ssh), answer);
+    }
+
+    private void Resolve(TrustRequest request, bool automatic, TaskCompletionSource<TrustAnswer> answer)
+    {
+        if (!automatic) Ask(new SessionPrompt.Trust(request), answer);
+        else if (request == _approvedOnce) answer.TrySetResult(TrustAnswer.Once);
+        else Fail(new(FailureKind.HostKeyRejected), answer);
+    }
+
+    private void Resolve(PassphraseRequest request, bool automatic, TaskCompletionSource<string?> answer)
+    {
+        if (request.Attempt == 1 && (_verifiedPassphrase ?? SavedPassphrase()) is { } known) answer.TrySetResult(known);
+        else if (automatic) Fail(new(FailureKind.AuthenticationFailed, "Ke klíči je potřeba znovu zadat heslo."), answer);
+        else Ask(new SessionPrompt.Passphrase(request), answer);
+    }
+
+    private void Fail<T>(SessionState.Failed failure, TaskCompletionSource<T?> answer)
+    {
+        AutomaticFailure = failure;
+        answer.TrySetResult(default);
+    }
+
+    private void Ask<T>(SessionPrompt prompt, TaskCompletionSource<T?> answer)
+    {
+        _question?.Cancel();
+        _question = new Question<T>(prompt, answer);
+        PendingChanged?.Invoke();
+    }
+
+    /// <summary>Předá odpověď a otázku zavře. False znamená, že otázka už neplatila.</summary>
+    private bool Settle<T>(SessionPrompt prompt, T? answer)
+    {
+        if (_question is not Question<T> question || !ReferenceEquals(question.Prompt, prompt)) return false;
+        // Otázku mohlo mezitím zrušit jádro; oznámí to až zpráva, která je na cestě.
+        if (!question.Source.TrySetResult(answer)) return false;
+        _question = null;
+        return true;
+    }
+
+    private void Withdraw()
+    {
+        if (_question is not { } question) return;
+        _question = null;
+        question.Cancel();
         PendingChanged?.Invoke();
     }
 
@@ -123,20 +231,13 @@ public sealed class LoginBroker
         return _profile.Username.Length == 0 || _profile.Username == saved.Username ? new(saved.Username, saved.Password) : null;
     }
 
-    private void Complete(Credentials? credentials, bool remember)
+    private string? SavedPassphrase()
     {
-        if (_question is not { } question) return;
-        _question = null;
-        if (question.Answer.TrySetResult(credentials) && credentials is not null) _entered = (credentials, remember);
-        PendingChanged?.Invoke();
+        if (_profile.SshLogin is not SshLoginMethod.ImportedKey(var id)) return null;
+        try { return _keys?.Load(id)?.Passphrase; } catch (SecretStoreException) { return null; }
     }
 
-    private void Withdraw(TaskCompletionSource<Credentials?> answer)
-    {
-        if (_question?.Answer == answer) Complete(null, false);
-    }
-
-    /// <summary>Mac odmítl heslo, které se poslalo samo.</summary>
+    /// <summary>Server odmítl heslo, které se poslalo samo.</summary>
     internal void Reject()
     {
         if (_supplied is null) return;
@@ -144,10 +245,12 @@ public sealed class LoginBroker
         _supplied = _verified = null;
     }
 
-    /// <summary>Připojení prošlo, použité heslo platí. Vrací sdělení, když se ho nepodařilo uložit.</summary>
-    internal string? Commit()
+    /// <summary>Připojení prošlo, použitá hesla platí. Vrací sdělení, když se heslo nepodařilo uložit.</summary>
+    /// <param name="passphrase">Heslo, které při tom otevřelo klíč.</param>
+    internal string? Commit(string? passphrase = null)
     {
         string? notice = null;
+        _verifiedPassphrase = passphrase;
         if (_entered is { } entered)
         {
             _verified = entered.Credentials;
@@ -178,11 +281,13 @@ public sealed class LoginBroker
         }
     }
 
-    /// <summary>Relace se zavírá: žádná otázka nesmí zůstat viset a heslo nemá v paměti co dělat.</summary>
+    /// <summary>Relace se zavírá: žádná otázka nesmí zůstat viset a hesla nemají v paměti co dělat.</summary>
     internal void Reset()
     {
         _entered = null;
         _supplied = _verified = _rejected = null;
-        Complete(null, false);
+        _verifiedPassphrase = null;
+        _approvedOnce = null;
+        Withdraw();
     }
 }

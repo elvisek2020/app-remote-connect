@@ -1,4 +1,4 @@
-// Rozhraní RDP knihovny pro Swift. Popis chování je v rdp/core/src/lib.rs.
+// Rozhraní RDP knihovny pro Swift a C#. Popis chování je v rdp/core/src/lib.rs.
 #ifndef REMOTE_RDP_H
 #define REMOTE_RDP_H
 
@@ -64,7 +64,11 @@ RdpSession *rdp_start(const RdpOptions *options, RdpCallbacks callbacks);
 void rdp_close(RdpSession *session);
 
 void rdp_key(const RdpSession *session, uint8_t scancode, bool extended, bool down);
+// Stisk i puštění klávesy Pause, která nemá vlastní kód. Ctrl+Pause je obyčejná rozšířená klávesa 0x46.
+void rdp_pause(const RdpSession *session);
 void rdp_unicode(const RdpSession *session, uint16_t unit, bool down);
+// Zámky klávesnice. Windows při tom pustí všechny klávesy, držené je proto potřeba stisknout znovu.
+void rdp_sync_locks(const RdpSession *session, bool scroll, bool num, bool caps);
 void rdp_mouse(const RdpSession *session, uint16_t flags, int16_t wheel, uint16_t x, uint16_t y);
 void rdp_mouse_extra(const RdpSession *session, uint16_t flags, uint16_t x, uint16_t y);
 void rdp_resize(const RdpSession *session, uint16_t width, uint16_t height, uint32_t scale_percent);

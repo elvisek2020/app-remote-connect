@@ -2,12 +2,14 @@ using System.IO;
 using System.Windows;
 using System.Windows.Threading;
 using RemoteApps.Kit;
+using RemoteApps.Ssh;
 using RemoteApps.Win.Platform;
 using RemoteApps.Win.Views;
+using Rfb.Core.Desktop;
 
 namespace RemoteApps.Win;
 
-/// <summary>Profily, otevřené relace a úložiště společné pro celou aplikaci.</summary>
+/// <summary>Profily, otevřená připojení a úložiště společné pro celou aplikaci.</summary>
 public partial class App : Application
 {
     internal static readonly ConnectionProfile Demo = new()
@@ -15,15 +17,28 @@ public partial class App : Application
         Id = new("00000000-0000-0000-0000-00000000DE00"), Kind = ProfileKind.Demo, Name = "Ukázkový Mac", Host = "demo",
     };
 
-    private readonly Dictionary<Guid, SessionWindow> _sessions = [];
+    private readonly Dictionary<Guid, ConnectionWindow> _windows = [];
     private readonly List<Task> _closing = [];
     private readonly CredentialStore _secrets = new();
-    private readonly KeyTranslator _keys = new();
+    private readonly KnownServersFile _servers = new(KnownServersFile.DefaultPath);
+    private readonly KeyTranslator _keyText = new();
     private WindowsClipboard? _clipboard;
     private bool _isShowingError;
 
     internal static new App Current => (App)Application.Current;
     internal ProfileStore Profiles { get; private set; } = null!;
+    internal DpapiSshKeyStore Keys { get; } = new(DpapiSshKeyStore.DefaultDirectory);
+
+    internal Settings Settings
+    {
+        get;
+        set
+        {
+            if (field == value) return;
+            field = value;
+            value.Save();
+        }
+    } = Settings.Load();
 
     /// <summary>Některé připojení začalo nebo skončilo.</summary>
     internal event Action? SessionsChanged;
@@ -56,7 +71,7 @@ public partial class App : Application
     protected override void OnExit(ExitEventArgs e)
     {
         KeyboardHook.RemoveCurrent();
-        // Mac se má o konci dozvědět, ale zaseknutá síť nesmí držet zavřenou aplikaci.
+        // Druhá strana se má o konci dozvědět, ale zaseknutá síť nesmí držet zavřenou aplikaci.
         Task.WaitAll([.. _closing], TimeSpan.FromSeconds(2));
         _clipboard?.Dispose();
         base.OnExit(e);
@@ -97,15 +112,17 @@ public partial class App : Application
 
     internal void Delete(Window owner, ConnectionProfile profile)
     {
-        if (_sessions.TryGetValue(profile.Id, out var session)) session.Close();
+        if (_windows.TryGetValue(profile.Id, out var window)) window.Close();
         Attempt(owner, () => Profiles.Delete(profile.Id));
     }
 
     internal bool ForgetPassword(Window owner, ConnectionProfile profile)
     {
-        if (_sessions.TryGetValue(profile.Id, out var session)) session.ForgetPassword();
+        if (_windows.TryGetValue(profile.Id, out var window)) window.Login.Forget();
         return Attempt(owner, () => _secrets.Delete(profile.Id));
     }
+
+    internal bool ForgetServer(Window owner, Endpoint server) => Attempt(owner, () => _servers.Forget(server));
 
     /// <summary>Volba klávesnice platí pro připojení i příště. Ukázka se neukládá.</summary>
     internal void Remember(Window owner, Guid id, KeyMapping mapping)
@@ -113,20 +130,48 @@ public partial class App : Application
         if (Profiles.Find(id) is { } profile && profile.Keyboard != mapping) Attempt(owner, () => Profiles.Save(profile with { Keyboard = mapping }));
     }
 
-    // Relace
+    // Klíče SSH
 
-    internal bool IsConnected(Guid id) => _sessions.TryGetValue(id, out var session) && session.IsBusy;
+    internal IReadOnlyList<ConnectionProfile> ProfilesUsing(SshKeyInfo key) => [.. Profiles.Profiles.Where(profile => profile.ImportedKey == key.Id)];
 
-    /// <summary>Otevře okno relace, nebo ukáže to, které už pro profil je.</summary>
+    /// <summary>Smaže klíč z počítače. Připojení, která ho používala, se vrátí k heslu.</summary>
+    internal bool DeleteKey(Window owner, SshKeyInfo key) => Attempt(owner, () =>
+    {
+        Keys.Delete(key.Id);
+        // Otevřený terminál si heslo ke klíči pamatuje pro obnovení spojení.
+        foreach (var window in _windows.Values.Where(window => window.Profile.ImportedKey == key.Id)) window.Login.ForgetPassphrase();
+        foreach (var profile in ProfilesUsing(key)) Profiles.Save(profile with { SshLogin = new SshLoginMethod.Password() });
+    });
+
+    // Schránka
+
+    /// <summary>False, když schránku právě drží jiný program.</summary>
+    internal bool TryCopy(string text) => _clipboard!.TryWrite(new(text, IsConfidential: false));
+
+    /// <param name="text">Null, když ve schránce text není.</param>
+    internal bool TryPaste(out string? text)
+    {
+        var isRead = _clipboard!.TryRead(out var content);
+        text = content?.Text;
+        return isRead;
+    }
+
+    internal const string ClipboardIsBusy = "Schránku právě používá jiný program. Zkus to znovu.";
+
+    // Připojení
+
+    internal bool IsConnected(Guid id) => _windows.TryGetValue(id, out var window) && window.IsBusy;
+
+    /// <summary>Otevře okno připojení, nebo ukáže to, které už pro profil je.</summary>
     internal void Open(ConnectionProfile profile)
     {
-        if (!_sessions.TryGetValue(profile.Id, out var window))
+        if (!_windows.TryGetValue(profile.Id, out var window))
         {
-            window = new(profile);
-            _sessions[profile.Id] = window;
+            window = profile.Kind == ProfileKind.Ssh ? new TerminalWindow(profile) : new SessionWindow(profile);
+            _windows[profile.Id] = window;
             window.Closed += (_, _) =>
             {
-                _sessions.Remove(profile.Id);
+                _windows.Remove(profile.Id);
                 SessionsChanged?.Invoke();
             };
             window.Show();
@@ -136,23 +181,34 @@ public partial class App : Application
         window.Connect();
     }
 
+    private DispatcherSynchronizationContext Ui => new(Dispatcher);
+
     internal SessionController CreateSession(ConnectionProfile profile)
     {
-        var controller = new SessionController(profile, new(CoreConnector.ConnectAsync, _secrets, new DispatcherSynchronizationContext(Dispatcher))
+        var controller = new SessionController(profile, new((request, progress, cancellation) => CoreConnector.ConnectAsync(request, _servers, progress, cancellation), _secrets, Ui)
         {
             Clipboard = _clipboard,
-            KeyText = _keys.Translate,
+            KeyText = _keyText.Translate,
+            KeyboardLayout = KeyboardState.Layout,
+            Locks = KeyboardState.Locks,
         });
         controller.StateChanged += _ => SessionsChanged?.Invoke();
         return controller;
     }
 
-    /// <summary>Rozepsaná mrtvá klávesa nesmí přejít do jiného okna.</summary>
-    internal void ResetKeys() => _keys.Reset();
+    internal TerminalController CreateTerminal(ConnectionProfile profile)
+    {
+        var controller = new TerminalController(profile, new(SshTerminalConnector.Create(_servers, Keys), _secrets, Ui) { Keys = Keys });
+        controller.StateChanged += _ => SessionsChanged?.Invoke();
+        return controller;
+    }
 
-    internal void Close(SessionController controller)
+    /// <summary>Rozepsaná mrtvá klávesa nesmí přejít do jiného okna.</summary>
+    internal void ResetKeys() => _keyText.Reset();
+
+    internal void Close(IRemoteConnection connection)
     {
         _closing.RemoveAll(task => task.IsCompleted);
-        _closing.Add(controller.CloseAsync());
+        _closing.Add(connection.CloseAsync());
     }
 }

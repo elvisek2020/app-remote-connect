@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "dependencies": {
+    "net10.0": {
+      "remoteapps.kit": {
+        "type": "Project",
+        "dependencies": {
+          "Rfb.Core": "[1.0.0, )"
+        }
+      },
+      "rfb.core": {
+        "type": "Project"
+      }
+    }
+  }
+}

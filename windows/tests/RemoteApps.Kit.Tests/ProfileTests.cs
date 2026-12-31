@@ -81,7 +81,7 @@ public sealed class ProfileTests : IDisposable
     [InlineData("windows", ProfileKind.Windows)]
     [InlineData("ssh", ProfileKind.Ssh)]
     [InlineData("demo", ProfileKind.Demo)]
-    public void KeepsKindsItCannotOpen(string name, ProfileKind kind)
+    public void KnowsEveryKind(string name, ProfileKind kind)
     {
         var profile = Decode(SwiftSimple.Replace("macScreenSharing", name));
         Assert.Equal(kind, profile.Kind);
@@ -239,6 +239,49 @@ public sealed class ProfileTests : IDisposable
         Assert.Equal("[fe80::1]:5900", (mac with { Host = "FE80::1" }).Server);
         Assert.Equal(new() { Id = mac.Id, Name = "a b", Host = "mac", Username = "jana", Tunnel = new("x", 1, "y") },
             (mac with { Name = " a b\n", Host = "\tmac ", Username = "jana\u00A0", Tunnel = new(" x", 1, "y ") }).Trimmed());
+    }
+
+    [Fact]
+    public void DefaultsPerKind()
+    {
+        var ssh = ConnectionProfile.Create(ProfileKind.Ssh) with { Host = "pi" };
+        Assert.Equal(22, ssh.Port);
+        Assert.False(ssh.IsComplete);
+        Assert.True((ssh with { Username = "pi" }).IsComplete);
+        Assert.Equal(new("pi", 22), ssh.IdentityServer);
+        Assert.True((ssh with { Port = 2222 }).InvalidatesPassword(ssh));
+        Assert.True((ssh with { Username = "root" }).InvalidatesPassword(ssh));
+
+        var windows = ConnectionProfile.Create(ProfileKind.Windows) with { Host = "pc" };
+        Assert.Equal(3389, windows.Port);
+        Assert.True(windows.IsComplete);
+        Assert.Equal(new("pc", 3389), windows.IdentityServer);
+
+        var mac = ConnectionProfile.Create(ProfileKind.MacScreenSharing) with { Host = "mac" };
+        Assert.Equal(5900, mac.Port);
+        Assert.Null(mac.IdentityServer);
+        Assert.Equal(new("mac", 22), (mac with { Tunnel = new(Username: "a") }).IdentityServer);
+        Assert.Equal(new("brana", 2222), (mac with { Tunnel = new("brana", 2222, "a") }).IdentityServer);
+        Assert.Null(ConnectionProfile.Create(ProfileKind.Demo).IdentityServer);
+    }
+
+    [Fact]
+    public void RemembersTheLoginMethod()
+    {
+        var profile = ConnectionProfile.Create(ProfileKind.Ssh) with { Host = "pi", Username = "pi" };
+        Assert.Equal(new SshLoginMethod.Password(), profile.SshLogin);
+        var id = Guid.NewGuid();
+        profile = profile with { SshLogin = new SshLoginMethod.ImportedKey(id) };
+        var json = Encoding.UTF8.GetString(ProfileFile.Encode(profile, null));
+        Assert.Contains($"\"importedKey\": \"{id.ToString().ToUpperInvariant()}\"", json);
+        Assert.Equal(new SshLoginMethod.ImportedKey(id), Decode(json).SshLogin);
+        profile = profile with { SshLogin = new SshLoginMethod.DeviceKey() };
+        json = Encoding.UTF8.GetString(ProfileFile.Encode(profile, Encoding.UTF8.GetBytes(json)));
+        Assert.Contains("\"usesDeviceKey\": true", json);
+        Assert.DoesNotContain("importedKey", json);
+        Assert.Equal(profile, Decode(json));
+        profile = profile with { SshLogin = new SshLoginMethod.Password() };
+        Assert.Equal((null, null), (profile.UsesDeviceKey, profile.ImportedKey));
     }
 
     [Fact]

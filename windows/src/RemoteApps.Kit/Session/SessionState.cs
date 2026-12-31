@@ -4,7 +4,7 @@ namespace RemoteApps.Kit;
 
 /// <summary>Otevře relaci. Chybu hlásí jako <see cref="ConnectionFailedException"/>.</summary>
 public delegate Task<IDesktopSession> SessionConnector(
-    ConnectionProfile profile, CredentialProvider credentials, IProgress<ConnectionPhase> progress, CancellationToken cancellation);
+    ConnectRequest request, IProgress<ConnectionPhase> progress, CancellationToken cancellation);
 
 public abstract record SessionState
 {

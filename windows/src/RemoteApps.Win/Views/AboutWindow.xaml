@@ -1,0 +1,31 @@
+<Window x:Class="RemoteApps.Win.Views.AboutWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="O aplikaci" Width="760" Height="560" MinWidth="480" MinHeight="320" ShowInTaskbar="False" UseLayoutRounding="True" WindowStartupLocation="CenterOwner">
+    <DockPanel Margin="20,16,20,20">
+        <StackPanel DockPanel.Dock="Top" Orientation="Horizontal">
+            <Image x:Name="Logo" Width="64" Height="64" Margin="0,0,16,0" />
+            <StackPanel VerticalAlignment="Center">
+                <TextBlock Text="RemoteApps" FontSize="24" FontWeight="SemiBold" AutomationProperties.HeadingLevel="Level1" />
+                <TextBlock x:Name="Version" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+            </StackPanel>
+        </StackPanel>
+        <Button DockPanel.Dock="Bottom" Content="Zavřít" IsCancel="True" IsDefault="True" MinWidth="80" HorizontalAlignment="Right" Margin="0,16,0,0" />
+        <Label DockPanel.Dock="Top" Content="_Licence použitých součástí" Target="{Binding ElementName=Components}" Padding="0,16,0,4" />
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="220" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <ListBox x:Name="Components" SelectionChanged="OnSelected" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                <ListBox.ItemTemplate>
+                    <DataTemplate>
+                        <TextBlock Text="{Binding}" TextTrimming="CharacterEllipsis" />
+                    </DataTemplate>
+                </ListBox.ItemTemplate>
+            </ListBox>
+            <TextBox x:Name="License" Grid.Column="1" Margin="8,0,0,0" IsReadOnly="True" TextWrapping="Wrap" FontFamily="Cascadia Mono, Consolas" FontSize="12"
+                     VerticalScrollBarVisibility="Auto" VerticalContentAlignment="Top" AutomationProperties.Name="Text licence" />
+        </Grid>
+    </DockPanel>
+</Window>

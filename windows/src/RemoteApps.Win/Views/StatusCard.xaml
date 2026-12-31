@@ -1,0 +1,86 @@
+<UserControl x:Class="RemoteApps.Win.Views.StatusCard"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             HorizontalAlignment="Center" VerticalAlignment="Center" Margin="16" Focusable="True" IsTabStop="False" FocusVisualStyle="{x:Null}"
+             KeyboardNavigation.TabNavigation="Cycle">
+    <Border CornerRadius="8" Background="{DynamicResource SolidBackgroundFillColorBaseBrush}"
+            BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}" BorderThickness="1">
+        <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False" Padding="24">
+            <Grid>
+                <StackPanel x:Name="Status" Width="332">
+                    <TextBlock x:Name="StatusIcon" Text="&#xE7BA;" FontFamily="{StaticResource Icons}" FontSize="32" HorizontalAlignment="Center" Margin="0,0,0,12"
+                               Foreground="{DynamicResource SystemFillColorCautionBrush}" AutomationProperties.Name="Upozornění" />
+                    <ProgressBar x:Name="StatusProgress" IsIndeterminate="True" Margin="0,0,0,16" AutomationProperties.Name="Probíhá připojování" />
+                    <TextBlock x:Name="StatusTitle" FontSize="16" FontWeight="SemiBold" TextAlignment="Center" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+                    <TextBlock x:Name="StatusAdvice" TextAlignment="Center" TextWrapping="Wrap" Margin="0,8,0,0" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                    <TextBox x:Name="StatusDetail" IsReadOnly="True" TextAlignment="Center" TextWrapping="Wrap" FontSize="12" MaxHeight="120" Margin="0,12,0,0"
+                             VerticalScrollBarVisibility="Auto" BorderThickness="0" Background="Transparent" AutomationProperties.Name="Podrobnosti" />
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,20,0,0">
+                        <Button x:Name="CloseButton" Click="OnClose" MinWidth="100" />
+                        <Button x:Name="RetryButton" Click="OnRetry" MinWidth="100" Margin="8,0,0,0" Style="{DynamicResource AccentButtonStyle}" />
+                    </StackPanel>
+                </StackPanel>
+
+                <StackPanel x:Name="LoginForm" Width="332" Visibility="Collapsed">
+                    <TextBlock x:Name="LoginTitle" FontSize="16" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" AutomationProperties.HeadingLevel="Level1" />
+                    <TextBlock x:Name="LoginAccount" TextWrapping="Wrap" Margin="0,2,0,0" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                    <TextBlock x:Name="LoginHint" TextWrapping="Wrap" Margin="0,8,0,0" />
+                    <TextBlock x:Name="LoginProblem" TextWrapping="Wrap" Margin="0,8,0,0" Foreground="{DynamicResource SystemFillColorCriticalBrush}"
+                               AutomationProperties.LiveSetting="Assertive" />
+                    <StackPanel x:Name="LoginNameField">
+                        <Label Content="_Uživatel" Target="{Binding ElementName=LoginName}" Padding="0,12,0,4" />
+                        <TextBox x:Name="LoginName" TextChanged="OnLoginNameChanged" />
+                    </StackPanel>
+                    <Label Content="_Heslo" Target="{Binding ElementName=LoginPassword}" Padding="0,12,0,4" />
+                    <PasswordBox x:Name="LoginPassword" PasswordChanged="OnLoginPasswordChanged" />
+                    <CheckBox x:Name="LoginRemember" Content="U_ložit heslo v tomto počítači" IsChecked="True" Margin="0,12,0,0"
+                              ToolTip="Heslo uloží Správce přihlašovacích údajů Windows." />
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,20,0,0">
+                        <Button x:Name="LoginButton" Content="Připojit" IsDefault="True" Click="OnLogin" MinWidth="100" Style="{DynamicResource AccentButtonStyle}" />
+                        <Button Content="Zrušit" IsCancel="True" Click="OnCancelPrompt" MinWidth="100" Margin="8,0,0,0" />
+                    </StackPanel>
+                </StackPanel>
+
+                <StackPanel x:Name="PassphraseForm" Width="332" Visibility="Collapsed">
+                    <TextBlock x:Name="PassphraseTitle" FontSize="16" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" AutomationProperties.HeadingLevel="Level1" />
+                    <TextBlock x:Name="PassphraseKey" TextWrapping="Wrap" Margin="0,2,0,0" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                    <TextBlock x:Name="PassphraseProblem" Text="Heslo ke klíči nesouhlasí." TextWrapping="Wrap" Margin="0,8,0,0"
+                               Foreground="{DynamicResource SystemFillColorCriticalBrush}" AutomationProperties.LiveSetting="Assertive" />
+                    <Label Content="_Heslo ke klíči" Target="{Binding ElementName=Passphrase}" Padding="0,12,0,4" />
+                    <PasswordBox x:Name="Passphrase" PasswordChanged="OnPassphraseChanged" />
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,20,0,0">
+                        <Button x:Name="PassphraseButton" Content="Připojit" IsDefault="True" Click="OnPassphrase" MinWidth="100" Style="{DynamicResource AccentButtonStyle}" />
+                        <Button Content="Zrušit" IsCancel="True" Click="OnCancelPrompt" MinWidth="100" Margin="8,0,0,0" />
+                    </StackPanel>
+                </StackPanel>
+
+                <StackPanel x:Name="TrustForm" Width="460" Visibility="Collapsed">
+                    <TextBlock x:Name="TrustTitle" FontSize="16" FontWeight="SemiBold" TextWrapping="Wrap" AutomationProperties.HeadingLevel="Level1" />
+                    <TextBlock x:Name="TrustServer" TextWrapping="Wrap" Margin="0,2,0,0" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                    <TextBlock x:Name="TrustChanged" TextWrapping="Wrap" Margin="0,12,0,0" Foreground="{DynamicResource SystemFillColorCriticalBrush}" />
+                    <TextBlock x:Name="TrustExplanation" TextWrapping="Wrap" Margin="0,12,0,0" />
+                    <!-- Otisk se porovnává znak po znaku a kopíruje, proto pevná šířka písmen a pole místo textu. -->
+                    <StackPanel x:Name="TrustPrevious">
+                        <Label Content="Uložený otisk" Target="{Binding ElementName=TrustPreviousFingerprint}" Padding="0,12,0,4" />
+                        <TextBox x:Name="TrustPreviousFingerprint" IsReadOnly="True" TextWrapping="Wrap" FontFamily="Cascadia Mono, Consolas" FontSize="14" />
+                    </StackPanel>
+                    <Label x:Name="TrustLabel" Target="{Binding ElementName=TrustFingerprint}" Padding="0,12,0,4" />
+                    <TextBox x:Name="TrustFingerprint" IsReadOnly="True" TextWrapping="Wrap" FontFamily="Cascadia Mono, Consolas" FontSize="14" />
+                    <Expander x:Name="TrustHelp" Header="Jak otisk zjistit" Margin="0,12,0,0">
+                        <StackPanel Margin="0,8,0,0">
+                            <TextBlock x:Name="TrustHelpText" TextWrapping="Wrap" Margin="0,0,0,8" />
+                            <TextBox x:Name="TrustCommand" IsReadOnly="True" TextWrapping="Wrap" FontFamily="Cascadia Mono, Consolas" FontSize="12" AutomationProperties.Name="Příkaz" />
+                        </StackPanel>
+                    </Expander>
+                    <!-- Tlačítka, která serveru věří, nejsou výchozí a nemají přístupovou klávesu: ta ve WPF platí i bez Altu, takže by
+                         důvěru odkliklo psaní, které mířilo jinam. -->
+                    <WrapPanel HorizontalAlignment="Right" Margin="0,16,0,0">
+                        <Button x:Name="TrustOnceButton" Content="Připojit jen teď" Click="OnTrustOnce" Margin="8,4,0,0" />
+                        <Button x:Name="TrustButton" Content="Důvěřovat a zapamatovat" Click="OnTrust" Margin="8,4,0,0" />
+                        <Button x:Name="TrustCancelButton" IsCancel="True" Click="OnCancelPrompt" MinWidth="100" Margin="8,4,0,0" />
+                    </WrapPanel>
+                </StackPanel>
+            </Grid>
+        </ScrollViewer>
+    </Border>
+</UserControl>

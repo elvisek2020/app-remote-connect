@@ -4,6 +4,7 @@ resolver = "3"
 exclude = ["vendor"]
 
 [patch.crates-io]
+ironrdp-egfx-native = { path = "vendor/ironrdp-egfx-native" }
 ironrdp-tls = { path = "vendor/ironrdp-tls" }
 
 # Knihovna pro aplikaci: malá a rychlá, ale s čitelným pádem.

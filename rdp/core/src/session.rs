@@ -48,14 +48,17 @@ pub enum Command {
     Close,
 }
 
-/// Relace kreslí a přijímá vstup, nesmí čekat za úlohami na pozadí.
+/// Relace kreslí a přijímá vstup, nesmí čekat za úlohami na pozadí. Windows dávají novému vláknu běžnou prioritu.
 pub fn raise_priority() {
-    unsafe extern "C" {
-        fn pthread_set_qos_class_self_np(class: u32, relative: i32) -> i32;
+    #[cfg(target_vendor = "apple")]
+    {
+        unsafe extern "C" {
+            fn pthread_set_qos_class_self_np(class: u32, relative: i32) -> i32;
+        }
+        const USER_INITIATED: u32 = 0x19;
+        // SAFETY: systémové volání, které mění jen prioritu tohoto vlákna.
+        unsafe { pthread_set_qos_class_self_np(USER_INITIATED, 0) };
     }
-    const USER_INITIATED: u32 = 0x19;
-    // SAFETY: systémové volání, které mění jen prioritu tohoto vlákna.
-    unsafe { pthread_set_qos_class_self_np(USER_INITIATED, 0) };
 }
 
 pub fn run(options: Options, commands: UnboundedReceiver<Command>, callbacks: RdpCallbacks) -> Outcome {
@@ -224,7 +227,11 @@ fn configure(options: Options, callbacks: RdpCallbacks, refused: Arc<AtomicBool>
         .with_client_build(0)
         // Některé servery podle této cesty poznávají běžného klienta; stejnou posílají i ukázky IronRDP.
         .with_client_dir("C:\\Windows\\System32\\mstscax.dll")
-        .with_platform(if cfg!(target_os = "ios") { MajorPlatformType::IOS } else { MajorPlatformType::MACINTOSH })
+        .with_platform(match std::env::consts::OS {
+            "ios" => MajorPlatformType::IOS,
+            "windows" => MajorPlatformType::WINDOWS,
+            _ => MajorPlatformType::MACINTOSH,
+        })
         .with_keyboard_layout(options.keyboard_layout)
         .with_desktop_width(options.width)
         .with_desktop_height(options.height)
@@ -236,6 +243,8 @@ fn configure(options: Options, callbacks: RdpCallbacks, refused: Arc<AtomicBool>
         // Ukazatel kreslí aplikace sama, aby sledoval ruku bez zpoždění.
         .with_server_pointer(true)
         .with_pointer_software_rendering(false)
+        // Na Applu žádný dekodér H.264 není a ve Windows je v knihovně vynechaný.
+        .with_h264_decoder(None)
         .with_clipboard(if options.clipboard { ClipboardType::Enable } else { ClipboardType::Disable })
         .with_certificate_validation_callback(Arc::new(move |der, _, _| {
             let callbacks = &callbacks;

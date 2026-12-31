@@ -1,6 +1,6 @@
 # Plán: klient pro vzdálený přístup na iPadu, iPhonu, Macu a Windows
 
-Stav k 30. 12. 2026. Vychází z PRD v této složce, rozšiřuje ho o iPhone a macOS a opravuje body, které se při ověřování ukázaly jako neplatné. Etapy níže nahrazují etapy E1–E6 z PRD.
+Stav k 31. 12. 2026. Vychází z PRD v této složce, rozšiřuje ho o iPhone a macOS a opravuje body, které se při ověřování ukázaly jako neplatné. Etapy níže nahrazují etapy E1–E6 z PRD.
 
 ## 1. Shrnutí
 
@@ -31,7 +31,7 @@ flowchart TB
     UI2["WPF: knihovna, záložky"]
     CORE["Rfb.Core v C#"]
     SSH["SSH.NET a xterm.js"]
-    RDP2["RDP: ovladač Microsoftu"]
+    RDP2["RDP: IronRDP, stejná knihovna"]
     UI2 --> CORE
     UI2 --> SSH
     UI2 --> RDP2
@@ -50,7 +50,8 @@ flowchart TB
 | Windows jádro | C#, `net10.0`, bez závislosti na Windows | Přepis přihlášení a obrazu z Marionette; testuje se už na Macu |
 | Windows logika | C#, `net10.0`, knihovna `RemoteApps.Kit` | Profily, relace, převod kláves, schránka; testuje se už na Macu |
 | Windows aplikace | WPF, `net10.0-windows`, vykreslování přes `WriteableBitmap`; Direct3D 11 jen když by to nestačilo | Okna, klávesnice, Credential Manager |
-| Terminál na Windows | SSH.NET a xterm.js ve WebView2 | SSH terminál a tunel pro VNC |
+| Terminál na Windows | SSH.NET 2026.0.1 a xterm.js 6 ve WebView2 | SSH terminál; tunel pro VNC zatím chybí |
+| RDP na Windows | Stejná knihovna `rdp/core` jako na Apple, přeložená do `remote_rdp.dll` | Relace Windows přímo v okně aplikace |
 | Společné testy | Vzorky a vektory vytvořené Swiftem, zkušební Mac `testing/mac` | Obě jádra musí projít stejnými testy |
 
 ### Proč ne jiná varianta
@@ -165,14 +166,15 @@ Jádro `windows/src/Rfb.Core` je přepis z Marionette. Umí jen přihlášení t
 
 **Záloha:** pokud bude dekodér v C# pomalý, použijeme jen pro něj malou knihovnu v Rustu z projektu zdesk (MIT).
 
-### Etapa 5: aplikace pro Windows (první verze funguje, přibývá SSH a RDP)
+### Etapa 5: aplikace pro Windows (Mac funguje, SSH a RDP čekají na zkoušku)
 
 - [x] Knihovna připojení, úprava, přihlášení, relace s obrazem, klávesnicí, myší a schránkou, ukázkový Mac
 - [x] `windows/build.sh` sestaví na Macu jeden soubor `RemoteApps.exe`
 - [x] Průchod ve Wine: přihlášení ke zkušebnímu Macu, obraz, Ctrl+C jako ⌘C, Alt+Tab jako ⌘Tab, schránka, uložené heslo
 - [x] Skutečné Windows proti skutečnému Macu (potvrzeno 31. 12. 2026)
 - [ ] Projít zvlášť české klávesy, schránku, dva displeje a výpadek podle `windows/README.md`
-- [ ] SSH tunel, ikona, instalační balíček MSIX a podpis
+- [x] Logo a ikona
+- [ ] SSH tunel k Macu, instalační balíček MSIX a podpis
 
 **Hotovo, když:**
 - platí cíle pro obraz a odezvu z etapy 1, měřené na skutečném PC, ne ve virtuálu;
@@ -193,19 +195,26 @@ Jádro `windows/src/Rfb.Core` je přepis z Marionette. Umí jen přihlášení t
 - [ ] Skutečný iPhone a iPad, `tmux`
 - [x] Import vlastních klíčů Ed25519, RSA a ECDSA (OpenSSH, PEM, PKCS#8, i chráněné heslem), ze souboru nebo schránky; nezávislá kontrola, všechny nálezy opravené
 - [ ] Podle potřeby: klíče i pro SSH tunel k Macu, bezpečnostní klíče (YubiKey), soubory PuTTY
-- [ ] Windows (SSH.NET a xterm.js, spolu s etapou 5)
+- [x] Aplikace pro Windows: terminál i import klíčů, 143 testů proti OpenSSH v Dockeru, stránka terminálu vyzkoušená v Chromu
+- [ ] Terminál na skutečných Windows; WebView2 se nikde jinde vyzkoušet nedá
 
 ### Etapa 7: VNC pro Linux a Raspberry Pi (M)
 
 **Hotovo, když:** TigerVNC a wayvnc fungují ze všech aplikací s heslem VNC i s VeNCrypt, a nešifrované spojení je jasně označené a nabídne SSH tunel. PRD mělo tuto část v MVP; pokud ji potřebuješ dřív, jde přesunout za etapu 1.
 
-### Etapa 8: RDP přímo v aplikaci pro Windows (M)
+### Etapa 8: RDP přímo v aplikaci pro Windows (zapojeno, čeká na skutečné Windows)
 
-Vestavěný ovladač Microsoftu přes balíček Devolutions.MsRdpEx. **Firemní počítače až po písemném souhlasu firemní bezpečnosti.**
+Místo ovladače Microsoftu používáme stejnou knihovnu jako na Apple zařízeních. Certifikát se tak schvaluje a připíná všude stejně a opravuje se jen jeden kód. **Firemní počítače až po písemném souhlasu firemní bezpečnosti.**
+
+- [x] `remote_rdp.dll` bez dalších závislostí, sestavení v Dockeru (`rdp/build-windows.sh`)
+- [x] 43 testů proti FreeRDP a vlastnímu serveru: přihlášení, certifikát, obraz, změna velikosti, klávesy, schránka
+- [x] Přihlášení a obraz ve Wine
+- [x] Nezávislá kontrola SSH, RDP a oken, všech 9 potvrzených nálezů opraveno
+- [ ] Skutečné Windows proti skutečným Windows podle `windows/README.md`
 
 ### Etapa 9: volitelné doplňky
 
-Jen to, co bude po několika týdnech používání skutečně chybět: zachytávání systémových zkratek na Macu, sdílená složka s profily, typ 33, SSH agent, zvuk, přenos souborů, RDP přímo v Apple aplikaci.
+Jen to, co bude po několika týdnech používání skutečně chybět: zachytávání systémových zkratek na Macu, sdílená složka s profily, typ 33, SSH agent, zvuk, přenos souborů.
 
 ## 5. Struktura repozitáře
 
@@ -213,7 +222,7 @@ Jen to, co bude po několika týdnech používání skutečně chybět: zachytá
 apple/            project.yml, App/{Shared,iOS,macOS}, Packages/
 rdp/              knihovna RDP v Rustu (core), zkušební nástroj (spike)
 vendor/marionette/  9 balíčků, NOTICE, licence, vlastní úpravy v patches/
-windows/          Rfb.Core (jádro), Rfb.Cli (zkoušky), RemoteApps.Kit (logika), RemoteApps.Win (okna), tests
+windows/          Rfb.Core (Mac), RemoteApps.Ssh, RemoteApps.Rdp, RemoteApps.Kit (logika), RemoteApps.Win (okna), Rfb.Cli (zkoušky), tests
 testing/          zkušební Mac, SSH a RDP servery, Wine pro okna Windows
 docs/             PRD, tento plán
 ```
@@ -270,6 +279,6 @@ Kontrola v CI: sestavení selže, pokud se do aplikace dostane kód pod GPL. Nes
 - [Soukromí místní sítě, TN3179](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy)
 - [Poznámky k macOS 27.3](https://developer.apple.com/documentation/macos-release-notes/macos-27_3-release-notes)
 - [Porovnání Apple účtů](https://developer.apple.com/support/compare-memberships/)
-- [Devolutions.MsRdpEx](https://github.com/Devolutions/MsRdpEx), [IronRDP](https://github.com/Devolutions/IronRDP)
+- [IronRDP](https://github.com/Devolutions/IronRDP)
 - [Azure Artifact Signing](https://learn.microsoft.com/en-us/azure/artifact-signing/quickstart)
 - [SwiftTerm](https://github.com/migueldeicaza/SwiftTerm)

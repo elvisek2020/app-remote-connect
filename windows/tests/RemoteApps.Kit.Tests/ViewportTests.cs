@@ -55,6 +55,27 @@ public class ViewportTests
         Assert.Equal(model.ContentFrame, model.DrawFrame);
     }
 
+    [Fact]
+    public void ADesktopThatFollowsTheWindowIsNeverEnlarged()
+    {
+        // Lichá šířka okna, plocha smí mít jen sudou.
+        var model = new Viewport { Enlarges = false, DeviceScale = 1.5, ViewSize = new(1281 / 1.5, 800 / 1.5), ContentSize = new(1280, 800) };
+        Assert.Equal(ZoomMode.Fit, model.Mode);
+        Near(1, model.Magnification);
+        Near(Math.Round(model.DrawFrame.X * 1.5), model.DrawFrame.X * 1.5);
+        Assert.Equal(new(0, 0), model.ToPicture(new(model.DrawFrame.X, model.DrawFrame.Y)));
+
+        // Zvětšené okno plochu do jejího přizpůsobení jen vystředí, zmenšené ji zmenší celou.
+        model.ViewSize = new(1600 / 1.5, 1000 / 1.5);
+        Near(1, model.Magnification);
+        Near(160 / 1.5, model.DrawFrame.X);
+        model.ViewSize = new(640 / 1.5, 800 / 1.5);
+        Near(0.5, model.Magnification);
+        model.ViewSize = new(1600 / 1.5, 1000 / 1.5);
+        model.Enlarges = true;
+        Near(1.25, model.Magnification);
+    }
+
     /// <summary>Roh plochy patří Docku a aktivním rohům, takže na něj ukazatel musí dojet v každém měřítku.</summary>
     [Theory]
     [InlineData(5120, 2880, 1920, 1080, 1)]

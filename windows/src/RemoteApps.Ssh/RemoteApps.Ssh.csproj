@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Přesná verze: SshInternals sahá na neveřejné členy, u nové verze je potřeba je znovu ověřit. -->
+    <PackageReference Include="SSH.NET" Version="[2026.0.1]" />
+    <ProjectReference Include="../RemoteApps.Kit/RemoteApps.Kit.csproj" />
+    <InternalsVisibleTo Include="RemoteApps.Ssh.Tests" />
+  </ItemGroup>
+</Project>

@@ -9,9 +9,9 @@ public class KeyboardMapperTests
     private const int Tab = 0x0F, Enter = 0x1C, A = 0x1E, C = 0x2E, V = 0x2F, Delete = 0x153, Fake = 0x21D;
 
     /// <summary>Klávesnice v zadaném rozložení; vrací stručný zápis toho, co dostal Mac.</summary>
-    private sealed class Keys(KeyTextSource? text = null)
+    private sealed class Keys(KeyTextSource? text = null, bool isRemoteWindows = false)
     {
-        public readonly KeyboardMapper Mapper = new(text);
+        public readonly KeyboardMapper Mapper = new(text) { IsRemoteWindows = isRemoteWindows };
         public KeyboardResult Last;
 
         public string Down(int key, int vk = 0, bool injected = false) => Send(key, vk, true, injected);
@@ -422,16 +422,105 @@ public class KeyboardMapperTests
         Assert.Equal([0x46, 0x48, 0xE5], all.GroupBy(usage => (int)usage).Where(group => group.Count() > 1).Select(group => group.Key).Order());
     }
 
-    /// <summary>Ať se děje cokoli, na Macu se stisky a uvolnění střídají a po ztrátě fokusu nic nezůstane.</summary>
-    [Fact]
-    public void EveryPressIsReleasedExactlyOnce()
+    // Vzdálené Windows
+
+    /// <summary>Zdejší rozložení se nesmí ptát: znaky i mrtvé klávesy si složí vzdálené Windows.</summary>
+    private static Keys ForWindows() => new(_ => throw new InvalidOperationException(), isRemoteWindows: true);
+
+    [Theory]
+    [InlineData(KeyMapping.Shortcuts)]
+    [InlineData(KeyMapping.Swapped)]
+    public void WindowsGetEveryKeyAsItIs(KeyMapping mapping)
     {
-        int[] pool = [Ctrl, RCtrl, Alt, AltGr, Fake, Shift, RShift, 0x22A, Win, RWin, Tab, Enter, A, C, V, Delete, 0x47, 0x147, 0x53, 0x0D, 0x145, 0x130];
+        var keys = ForWindows();
+        keys.Mapper.Mapping = mapping;
+        foreach (var (key, usage) in new[]
+        {
+            (Ctrl, 0xE0), (Shift, 0xE1), (Alt, 0xE2), (Win, 0xE3), (RCtrl, 0xE4), (RShift, 0xE5), (AltGr, 0xE6), (RWin, 0xE7),
+            (A, 0x04), (Tab, 0x2B), (0x0D, 0x2E), (0x56, 0x64), (0x15D, 0x65), (0x01, 0x29), (0x137, 0x46), (0x3B, 0x3A),
+        })
+        {
+            keys.Down(key);
+            Assert.Equal([new KeyInput((ushort)usage, KeyPhase.Down, null)], keys.Last.Keys);
+            Assert.True(keys.Last.Swallow);
+            keys.Up(key);
+            Assert.Equal([new KeyInput((ushort)usage, KeyPhase.Up, null)], keys.Last.Keys);
+            Assert.True(keys.Last.Swallow);
+        }
+    }
+
+    [Fact]
+    public void WindowsShortcutsAreNotTranslated()
+    {
+        var keys = ForWindows();
+        Assert.Equal("+⌥+Tab-Tab+Tab-Tab-⌥", keys.Down(Alt) + keys.Down(Tab) + keys.Up(Tab) + keys.Down(Tab) + keys.Up(Tab) + keys.Up(Alt));
+        Assert.Equal("+⌥+[3D]-[3D]-⌥", keys.Down(Alt) + keys.Down(0x3E) + keys.Up(0x3E) + keys.Up(Alt));
+        Assert.Equal("+⌃+C=C-C+Tab-Tab-⌃", keys.Down(Ctrl) + keys.Down(C) + keys.Down(C) + keys.Up(C) + keys.Down(Tab) + keys.Up(Tab) + keys.Up(Ctrl));
+        Assert.Equal("+⌘-⌘", keys.Down(Win) + keys.Up(Win));
+        // AltGr bez levého Ctrl, který si Windows vymyslely; vzdálené si vymyslí vlastní.
+        Assert.Equal("+⌥R+V-V-⌥R", keys.Down(Fake) + keys.Down(AltGr) + keys.Down(V) + keys.Up(V) + keys.Up(Fake) + keys.Up(AltGr));
+        Assert.Equal("🐎", keys.Mapper.Handle(new(0xD83D, false, 0xE7, true, true)).Text + keys.Mapper.Handle(new(0xDC0E, false, 0xE7, true, true)).Text);
+        Assert.Equal("", keys.Down(0x130, 0xAF));
+        Assert.False(keys.Last.Swallow);
+    }
+
+    [Fact]
+    public void WindowsDecideAboutTheNumericPadThemselves()
+    {
+        var keys = ForWindows();
+        Assert.Equal("+[5F]-[5F]", keys.Down(0x47, 0x24) + keys.Up(0x47, 0x24));
+        Assert.Equal("+[4A]-[4A]", keys.Down(0x147, 0x24) + keys.Up(0x147, 0x24));
+        Assert.Equal("+[5D]-[5D]", keys.Down(0x4C, 0x0C) + keys.Up(0x4C, 0x0C));
+    }
+
+    [Theory]
+    [InlineData(0x3A, 0x14, "[39]")]
+    [InlineData(0x145, 0x90, "[53]")]
+    [InlineData(0x46, 0x91, "[47]")]
+    public void LocksGoToBothWindows(int scan, int vk, string name)
+    {
+        var keys = ForWindows();
+        Assert.Equal($"+{name}", keys.Down(scan, vk));
+        Assert.Equal((false, false), (keys.Last.Swallow, keys.Last.ChangesLocks));
+        Assert.Equal("", keys.Down(scan, vk));
+        Assert.False(keys.Last.Swallow);
+        Assert.Equal($"-{name}", keys.Up(scan, vk));
+        Assert.Equal((false, true), (keys.Last.Swallow, keys.Last.ChangesLocks));
+        // Stisk viděl ještě jiný program, stav se ale změnil.
+        Assert.Equal("", keys.Up(scan, vk));
+        Assert.True(keys.Last.ChangesLocks);
+    }
+
+    [Theory]
+    [InlineData(Enter, 0, LocalCommand.ToggleFullScreen, true)]
+    [InlineData(0x147, 0x24, LocalCommand.FocusToolbar, true)]
+    [InlineData(0x47, 0x24, LocalCommand.FocusToolbar, false)]
+    [InlineData(0x147, 0x24, LocalCommand.FocusToolbar, false)]
+    public void LocalShortcutsStayHere(int key, int vk, LocalCommand command, bool isRemoteWindows)
+    {
+        var keys = new Keys(isRemoteWindows: isRemoteWindows);
+        keys.Down(Ctrl);
+        keys.Down(Alt);
+        Assert.Equal("", keys.Down(key, vk));
+        Assert.Equal((true, command), (keys.Last.Swallow, keys.Last.Command));
+        Assert.Equal("", keys.Down(key, vk));
+        Assert.Equal((true, LocalCommand.None), (keys.Last.Swallow, keys.Last.Command));
+        Assert.Equal("", keys.Up(key, vk));
+        Assert.True(keys.Last.Swallow);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void EveryPressIsReleasedExactlyOnce(bool isRemoteWindows)
+    {
+        // Ať se děje cokoli, na druhé straně se stisky a uvolnění střídají a po ztrátě fokusu nic nezůstane.
+        int[] pool = [Ctrl, RCtrl, Alt, AltGr, Fake, Shift, RShift, 0x22A, Win, RWin, Tab, Enter, A, C, V, Delete, 0x47, 0x147, 0x53, 0x0D, 0x145, 0x3A, 0x130];
         for (var seed = 0; seed < 300; seed++)
         {
             var random = new Random(seed);
             var isDead = false;
-            var keys = new Keys(_ => new("x", isDead = random.Next(6) == 0));
+            var keys = new Keys(_ => new("x", isDead = random.Next(6) == 0), isRemoteWindows);
             HashSet<ushort> down = [];
             for (var step = 0; step < 400; step++)
             {
@@ -443,7 +532,7 @@ public class KeyboardMapperTests
                     case 2: keys.Mapper.Mapping = (KeyMapping)random.Next(2); continue;
                     default:
                         var key = pool[random.Next(pool.Length)];
-                        var vk = key is 0x47 or 0x53 && random.Next(2) == 0 ? 0x24 : 0;
+                        var vk = key is 0x47 or 0x53 && random.Next(2) == 0 ? 0x24 : key == 0x145 ? 0x90 : key == 0x3A ? 0x14 : 0;
                         if (random.Next(2) == 0) keys.Down(key, vk, random.Next(10) == 0); else keys.Up(key, vk, random.Next(10) == 0);
                         sent = keys.Last.Keys;
                         break;

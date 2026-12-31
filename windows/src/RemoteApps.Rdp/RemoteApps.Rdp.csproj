@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../RemoteApps.Kit/RemoteApps.Kit.csproj" />
+    <InternalsVisibleTo Include="RemoteApps.Rdp.Tests" />
+    <!-- Sestaví ji rdp/build-windows.sh. Přes odkaz na projekt se dostane i do výstupu a publikace aplikace. -->
+    <None Include="../../native/win-x64/remote_rdp.dll" Link="remote_rdp.dll" Condition="Exists('../../native/win-x64/remote_rdp.dll')"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

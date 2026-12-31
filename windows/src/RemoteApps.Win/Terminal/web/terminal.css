@@ -1,0 +1,53 @@
+html, body, #terminal {
+    height: 100%;
+    margin: 0;
+    overflow: hidden;
+}
+
+body {
+    background: #0c0c0c;
+    color: #e6e6e6;
+}
+
+body.light {
+    background: #ffffff;
+    color: #1f1f1f;
+}
+
+/* Okraj patří terminálu, aby klepnutí do něj nebralo klávesnici. */
+.xterm {
+    box-sizing: border-box;
+    height: 100%;
+    padding: 6px;
+}
+
+/* Zbylý posuvník a černé pozadí pod okrajem; posouvá vlastní lišta xterm. */
+.xterm .xterm-viewport {
+    overflow: hidden;
+    background: transparent;
+}
+
+#link {
+    position: fixed;
+    left: 0;
+    bottom: 0;
+    z-index: 20;
+    max-width: 80%;
+    padding: 4px 8px;
+    overflow: hidden;
+    border: 1px solid #808080;
+    background: inherit;
+    font: 12px "Segoe UI", sans-serif;
+    overflow-wrap: anywhere;
+    pointer-events: none;
+}
+
+#link[hidden] {
+    display: none;
+}
+
+/* Pod ukazatelem by zakrývalo odkaz na posledním řádku. */
+#link.top {
+    top: 0;
+    bottom: auto;
+}

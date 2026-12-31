@@ -92,8 +92,8 @@ required-features = ["rustls-no-provider"]
 version = "0.8"
 optional = true
 
-# RemoteApps: na Apple zařízeních ověřuje certifikát systém.
-[target.'cfg(target_vendor = "apple")'.dependencies.rustls-platform-verifier]
+# RemoteApps: na Apple zařízeních a ve Windows ověřuje certifikát systém.
+[target.'cfg(any(target_vendor = "apple", windows))'.dependencies.rustls-platform-verifier]
 version = "0.7"
 optional = true
 

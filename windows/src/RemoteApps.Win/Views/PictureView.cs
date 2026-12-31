@@ -10,7 +10,7 @@ using Rfb.Core.Desktop;
 
 namespace RemoteApps.Win.Views;
 
-/// <summary>Obraz vzdáleného Macu, jeho kurzor a vstup z myši.</summary>
+/// <summary>Obraz vzdáleného počítače, jeho kurzor a vstup z myši.</summary>
 public sealed class PictureView : FrameworkElement
 {
     /// <summary>O kolik přiblíží jeden zoubek kolečka s Ctrl.</summary>
@@ -24,7 +24,7 @@ public sealed class PictureView : FrameworkElement
     private TimeSpan? _lastFrame;
     private PointerButtons _buttons;
     private ViewPoint _pointer;
-    /// <summary>Kurzor vyrobený z tvaru od Macu a z čeho vznikl; po výměně se musí uvolnit.</summary>
+    /// <summary>Kurzor vyrobený z tvaru z druhé strany a z čeho vznikl; po výměně se musí uvolnit.</summary>
     private Cursor? _remoteCursor;
     private (CursorImage Image, double Scale)? _cursorSource;
     private bool _isLive;
@@ -61,6 +61,7 @@ public sealed class PictureView : FrameworkElement
     {
         Detach();
         _controller = controller;
+        _viewport.Enlarges = controller.Profile.Kind != ProfileKind.Windows;
         controller.LayoutChanged += OnLayoutChanged;
         controller.PictureChanged += OnPictureChanged;
         controller.CursorChanged += OnCursorChanged;
@@ -291,7 +292,7 @@ public sealed class PictureView : FrameworkElement
     protected override void OnMouseMove(MouseEventArgs e)
     {
         base.OnMouseMove(e);
-        // Přejezd přes okno v pozadí nemá na Macu nic dělat.
+        // Přejezd přes okno v pozadí nemá na druhé straně nic dělat.
         if (_isLive && Window.GetWindow(this)?.IsActive == true) SendPointer(e);
     }
 

@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <IsPackable>false</IsPackable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.*" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="3.*" />
+    <Using Include="Xunit" />
+    <ProjectReference Include="../../src/RemoteApps.Rdp/RemoteApps.Rdp.csproj" />
+    <!-- Testy běží na Macu proti stejnému jádru; sestaví ho rdp/build-windows.sh. -->
+    <None Include="../../native/osx-arm64/libremote_rdp.dylib" Link="libremote_rdp.dylib" Condition="Exists('../../native/osx-arm64/libremote_rdp.dylib')"
+          CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>
