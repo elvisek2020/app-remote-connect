@@ -1,6 +1,7 @@
 import XCTest
 
-/// Projde ukázkovou relaci tak, jak by ji ovládal člověk, a uloží snímky obrazovky.
+/// Skutečná relace proti zkušebnímu Macu. Spouští ji testing/mac/ui-test.sh, který pak ověří, co na Mac dorazilo. Bez něj se
+/// přeskočí.
 @MainActor
 final class SessionUITests: XCTestCase {
     override func setUp() { continueAfterFailure = false }
@@ -12,10 +13,22 @@ final class SessionUITests: XCTestCase {
         add(attachment)
     }
 
-    func testDemoSession() {
+    func testMacSession() throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard let password = environment["REMOTEAPPS_STANDIN_PASSWORD"] else { throw XCTSkip("zkušební Mac neběží") }
         let app = XCUIApplication()
-        app.launchArguments = ["-demo"]
         app.launch()
+        // Připojení uloží skript: port zkušebního Macu se v aplikaci zadat nedá.
+        let row = app.staticTexts["Zkušební Mac"].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        row.tap()
+        let secret = app.secureTextFields["Heslo"]
+        XCTAssertTrue(secret.waitForExistence(timeout: 20))
+        secret.tap()
+        secret.typeText(password)
+        let save = app.switches["Uložit do Klíčenky"].firstMatch
+        if save.value as? String == "1" { save.switches.firstMatch.tap() }
+        app.buttons["Připojit"].tap()
         let screen = app.descendants(matching: .any)["Obrazovka vzdáleného počítače"].firstMatch
         XCTAssertTrue(screen.waitForExistence(timeout: 20))
         let keyboardButton = app.buttons["Klávesnice"].firstMatch
@@ -25,11 +38,11 @@ final class SessionUITests: XCTestCase {
         screen.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6)).tap()
         keyboardButton.tap()
         XCTAssertTrue(app.buttons["lista.Command"].waitForExistence(timeout: 10))
-        if app.keyboards.keys["a"].waitForExistence(timeout: 5) {
-            app.keyboards.keys["a"].tap()
-            app.keyboards.keys["h"].tap()
-            app.keyboards.keys["o"].tap()
-        }
+        // Nový iPhone místo kláves nejdřív ukáže nápovědu.
+        let hint = app.buttons.matching(NSPredicate(format: "label IN {'Continue', 'Pokračovat'}")).firstMatch
+        if hint.waitForExistence(timeout: 3) { hint.tap() }
+        XCTAssertTrue(app.keyboards.keys["a"].waitForExistence(timeout: 5), "klávesnice se neukázala")
+        for key in ["a", "h", "o"] { app.keyboards.keys[key].tap() }
         // Česká klávesnice iOS: háček se píše až za písmeno.
         if app.keyboards.keys["ˇ"].exists {
             app.keyboards.keys["c"].tap()
@@ -45,12 +58,14 @@ final class SessionUITests: XCTestCase {
         snapshot("3-priblizeni")
 
         app.buttons["Odpojit"].firstMatch.tap()
-        XCTAssertTrue(app.staticTexts["Zatím žádné připojení"].waitForExistence(timeout: 10))
+        XCTAssertTrue(row.waitForExistence(timeout: 10))
     }
 
     func testAddingAMac() {
         let app = XCUIApplication()
         app.launch()
+        XCTAssertTrue(app.staticTexts["Zatím žádné připojení"].waitForExistence(timeout: 10))
+        snapshot("0-prazdna-knihovna")
         app.buttons["Přidat Mac"].firstMatch.tap()
         let save = app.buttons["Uložit"]
         XCTAssertTrue(save.waitForExistence(timeout: 10))

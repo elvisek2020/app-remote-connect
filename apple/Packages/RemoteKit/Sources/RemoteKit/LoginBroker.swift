@@ -106,7 +106,7 @@ public final class LoginBroker {
 
     private func knownCredentials(_ kind: SecretKind) -> Credentials? {
         if let known = verified[kind] { return known }
-        guard profile.kind != .demo, let saved = try? secrets.credentials(for: profile.id, kind: kind) else { return nil }
+        guard let saved = try? secrets.credentials(for: profile.id, kind: kind) else { return nil }
         // Heslo platí jen pro server a účet, u kterých prošlo.
         guard let server = saved.server, server == profile.server(for: kind) else { return nil }
         let expected = profile.username(for: kind)

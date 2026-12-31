@@ -22,10 +22,6 @@ final class AppModel {
     @ObservationIgnored private let importedKeys = KeychainSSHKeyStore()
     @ObservationIgnored let pasteboard = SystemPasteboard()
 
-    static let demo = ConnectionProfile(
-        id: UUID(uuidString: "00000000-0000-0000-0000-00000000DE00")!, kind: .demo, name: "Ukázkový Mac", host: "demo"
-    )
-
     init() {
         profiles = ProfileStore(directory: ProfileStore.defaultDirectory())
         secrets = KeychainSecretStore()
@@ -33,12 +29,10 @@ final class AppModel {
         reloadKeys()
     }
 
-    private func profile(_ id: UUID) -> ConnectionProfile? { id == Self.demo.id ? Self.demo : profiles[id] }
-
     /// Relace pro profil: běžící, nebo nová.
     func session(for id: UUID) -> (any RemoteConnection)? {
-        if let session = sessions[id], session.isBusy || session.profile == profile(id) { return session }
-        guard let profile = profile(id) else { return nil }
+        if let session = sessions[id], session.isBusy || session.profile == profiles[id] { return session }
+        guard let profile = profiles[id] else { return nil }
         if let old = sessions[id] { Task { await old.close() } }
         let services = SessionServices(secrets: secrets, hostKeys: hostKeys, deviceKeys: deviceKeys, importedKeys: importedKeys)
         let session: any RemoteConnection = profile.kind == .ssh

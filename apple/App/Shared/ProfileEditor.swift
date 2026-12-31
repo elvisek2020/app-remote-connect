@@ -18,7 +18,7 @@ struct ProfileEditor: View {
                 switch profile.kind {
                 case .windows: windows
                 case .ssh: ssh
-                case .macScreenSharing, .demo: mac
+                case .macScreenSharing: mac
                 }
                 if !isNew {
                     Section {
@@ -59,7 +59,7 @@ struct ProfileEditor: View {
         return switch profile.kind {
         case .windows: "Nové Windows"
         case .ssh: "Nový SSH server"
-        case .macScreenSharing, .demo: "Nový Mac"
+        case .macScreenSharing: "Nový Mac"
         }
     }
 

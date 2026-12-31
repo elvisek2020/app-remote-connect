@@ -49,10 +49,6 @@ struct LibraryView: View {
             }
         }
         #endif
-        .task {
-            // Spuštění rovnou do ukázky, pro kontrolu obrazu bez sítě.
-            if ProcessInfo.processInfo.arguments.contains("-demo") { open(AppModel.demo) }
-        }
     }
 
     @ViewBuilder private var content: some View {
@@ -65,7 +61,6 @@ struct LibraryView: View {
                 Button("Přidat Mac") { edited = ConnectionProfile() }.buttonStyle(.borderedProminent)
                 Button("Přidat Windows") { edited = ConnectionProfile(kind: .windows) }.buttonStyle(.borderedProminent)
                 Button("Přidat SSH server") { edited = ConnectionProfile(kind: .ssh) }.buttonStyle(.borderedProminent)
-                Button("Vyzkoušet ukázku") { open(AppModel.demo) }
             }
         } else {
             List {
@@ -122,7 +117,7 @@ private struct ProfileRow: View {
         switch profile.kind {
         case .windows: "pc"
         case .ssh: "terminal"
-        case .macScreenSharing, .demo: "macbook"
+        case .macScreenSharing: "macbook"
         }
     }
 

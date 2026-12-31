@@ -1,7 +1,6 @@
 import AppleScreenSharing
 import Foundation
 import RemoteDesktopCore
-import RemoteDesktopSimulated
 import RemoteDesktopTransport
 import RdpBackend
 
@@ -36,13 +35,6 @@ public struct SessionServices: Sendable {
         case .macScreenSharing: return AppleScreenSharingBackend()
         case .windows: return RdpBackend(certificates: hostKeys)
         case .ssh: preconditionFailure("terminál nemá plochu, patří mu TerminalModel")
-        case .demo:
-            var scenario = SimulationScenario.twoDisplays
-            scenario.remoteName = "Ukázkový Mac"
-            scenario.account = nil
-            scenario.playsTone = false
-            scenario.provesServerIdentity = true
-            return SimulatedBackend(scenario: scenario)
         }
     }
 }

@@ -28,7 +28,7 @@ Pak vytvoř projekt a otevři ho:
 cd apple && xcodegen generate && open RemoteApps.xcodeproj
 ```
 
-Schéma `RemoteApps` spustíš na Macu, v simulátoru i na zařízení. Bez vzdáleného Macu jde aplikace vyzkoušet přes „Vyzkoušet ukázku“.
+Schéma `RemoteApps` spustíš na Macu, v simulátoru i na zařízení.
 
 ## Testy
 
@@ -46,7 +46,13 @@ testing/rdp/app-test.sh
 testing/ssh/test.sh
 ```
 
-Testy ovládání běží v simulátoru přes schéma `iOSUITests`. Testy převzatých balíčků spustí `vendor/test.sh`.
+Ovládání na iPhonu a iPadu proti zkušebnímu Macu, v dočasných simulátorech:
+
+```bash
+testing/mac/ui-test.sh
+```
+
+Testy převzatých balíčků spustí `vendor/test.sh`.
 
 ## Struktura
 

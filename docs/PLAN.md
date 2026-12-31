@@ -101,7 +101,7 @@ Každá etapa končí něčím, co jde spustit. Velikost je relativní.
 - [x] Lokální git repozitář, převzatých 9 balíčků, sestavení jedním skriptem
 - [x] Testy balíčků na tomto Macu. Jediný neprojde kvůli síti: čeká na adresu, která mlčí, ale místní síť ji hned odmítne.
 - [x] Jádro `RemoteKit`: profily, Klíčenka, klíče SSH serverů, relace, obnovení spojení, schránka
-- [x] Aplikace se spustí na Macu a v simulátorech iPhonu a iPadu, ovládání ověřené na ukázkovém Macu
+- [x] Aplikace se spustí na Macu a v simulátorech iPhonu a iPadu, ovládání ověřené na zkušebním Macu (`testing/mac/ui-test.sh`)
 - [ ] Přihlášení ke skutečnému Macu 20× z 20, medián do 2 s
 - [ ] Špatné heslo skončí chybou do 3 s a v logu Macu není pokus o typ 30
 - [ ] Spuštění na skutečném iPhonu a iPadu
@@ -268,7 +268,7 @@ Kontrola v CI: sestavení selže, pokud se do aplikace dostane kód pod GPL. Nes
 
 **Ověřeno ve zdrojovém kódu Marionette v1.0.2:** licence jednotlivých balíčků, deklarované platformy, podporované typy přihlášení, výchozí bezpečnostní nastavení, chybějící odesílání škálování a chybějící terminál.
 
-**Ověřeno spuštěním:** sestavení a testy balíčků, vlastní testy, ovládání ukázkového Macu v simulátorech.
+**Ověřeno spuštěním:** sestavení a testy balíčků, vlastní testy, ovládání zkušebního Macu v simulátorech.
 
 **Neověřeno:** přihlášení ke skutečnému Macu, běh na skutečném iPadu a iPhonu, IronRDP na Apple zařízeních. Odezva a fps jsou cíle, ne naměřené hodnoty.
 

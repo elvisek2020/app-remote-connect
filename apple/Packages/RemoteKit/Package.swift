@@ -26,7 +26,6 @@ let package = Package(
             name: "RemoteKit",
             dependencies: [
                 .product(name: "RemoteDesktopCore", package: "RemoteDesktopCore"),
-                .product(name: "RemoteDesktopSimulated", package: "RemoteDesktopCore"),
                 .product(name: "RemoteDesktopInteraction", package: "RemoteDesktopInteraction"),
                 .product(name: "RemoteDesktopRender", package: "RemoteDesktopMedia"),
                 .product(name: "RemoteDesktopTransport", package: "RemoteDesktopTransport"),
@@ -60,6 +59,7 @@ let package = Package(
             name: "RemoteKitTests",
             dependencies: [
                 "RemoteKit",
+                .product(name: "RemoteDesktopSimulated", package: "RemoteDesktopCore"),
                 .product(name: "ARDProtocol", package: "AppleScreenSharing"),
             ]
         ),

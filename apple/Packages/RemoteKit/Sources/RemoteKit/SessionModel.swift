@@ -3,7 +3,6 @@ import Observation
 import RemoteDesktopCore
 import RemoteDesktopInteraction
 import RemoteDesktopRender
-import RemoteDesktopSimulated
 import RemoteDesktopTransport
 
 /// Jedno připojení od otázky na heslo po odpojení: stav pro obrazovku, vstup a obnovování spojení.
@@ -133,9 +132,7 @@ public final class SessionModel: RemoteConnection, Identifiable {
         let prompts = login.handler(automatic: automatic) { [weak self] in self?.generation == generation }
         var tunnel: SSHConnection?
         let transport: any TransportProvider
-        if profile.kind == .demo {
-            transport = SimulatedTransport()
-        } else if let route = profile.tunnelRoute, let login = profile.tunnel {
+        if let route = profile.tunnelRoute, let login = profile.tunnel {
             report(.openingTunnel, generation: generation)
             do {
                 let connection = try await SSHConnection.establish(
@@ -167,7 +164,7 @@ public final class SessionModel: RemoteConnection, Identifiable {
         }
         // Knihovna uvnitř SSH tunelu šifrování nevyžaduje, jenže tunel může končit až na jiném
         // počítači a zbytek cesty by byl čitelný. Do téhle chvíle odešlo jen přihlášení.
-        if profile.kind != .demo, !session.info.isEncrypted {
+        if !session.info.isEncrypted {
             await session.disconnect()
             await tunnel?.close()
             throw .notEncrypted(detail: "")

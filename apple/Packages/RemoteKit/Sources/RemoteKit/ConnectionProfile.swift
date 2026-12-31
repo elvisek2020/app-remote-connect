@@ -13,8 +13,6 @@ public struct ConnectionProfile: Codable, Sendable, Hashable, Identifiable {
         case windows
         /// Terminál přes SSH.
         case ssh
-        /// Ukázka bez sítě.
-        case demo
     }
 
     public enum PictureMode: String, Codable, Sendable, CaseIterable {
@@ -106,7 +104,6 @@ public struct ConnectionProfile: Codable, Sendable, Hashable, Identifiable {
     }
 
     public var isComplete: Bool {
-        if kind == .demo { return true }
         guard !host.isEmpty, port != 0 else { return false }
         if kind == .ssh { return !username.isEmpty }
         if kind == .macScreenSharing, let tunnel { return !tunnel.username.isEmpty && tunnel.port != 0 }
@@ -144,7 +141,6 @@ public struct ConnectionProfile: Codable, Sendable, Hashable, Identifiable {
         switch kind {
         case .windows, .ssh: endpoint
         case .macScreenSharing: tunnelRoute?.server
-        case .demo: nil
         }
     }
 
@@ -177,7 +173,7 @@ public struct ConnectionProfile: Codable, Sendable, Hashable, Identifiable {
 extension ConnectionProfile.Kind {
     public var defaultPort: UInt16 {
         switch self {
-        case .macScreenSharing, .demo: 5900
+        case .macScreenSharing: 5900
         case .windows: 3389
         case .ssh: 22
         }

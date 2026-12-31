@@ -90,7 +90,7 @@ public struct KeychainSecretStore: SecretStore {
     }
 }
 
-/// Jen v paměti; pro testy a ukázku.
+/// Jen v paměti; pro testy.
 public final class InMemorySecretStore: SecretStore {
     private let items = Mutex<[String: Credentials]>([:])
 
