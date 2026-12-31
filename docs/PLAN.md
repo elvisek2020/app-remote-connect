@@ -96,7 +96,7 @@ flowchart TB
 
 Každá etapa končí něčím, co jde spustit. Velikost je relativní.
 
-### Etapa 0: základ (hotovo až na zkoušku se skutečným Macem)
+### Etapa 0: základ (hotovo až na měření přihlášení a zkoušku iPhonu)
 
 - [x] Git repozitář, převzatých 9 balíčků, sestavení jedním skriptem
 - [x] Testy balíčků na tomto Macu. Jediný neprojde kvůli síti: čeká na adresu, která mlčí, ale místní síť ji hned odmítne.
@@ -104,7 +104,8 @@ Každá etapa končí něčím, co jde spustit. Velikost je relativní.
 - [x] Aplikace se spustí na Macu a v simulátorech iPhonu a iPadu, ovládání ověřené na zkušebním Macu (`testing/mac/ui-test.sh`)
 - [ ] Přihlášení ke skutečnému Macu 20× z 20, medián do 2 s
 - [ ] Špatné heslo skončí chybou do 3 s a v logu Macu není pokus o typ 30
-- [ ] Spuštění na skutečném iPhonu a iPadu podle [ZKOUSKA-IPAD.md](ZKOUSKA-IPAD.md); podepsané sestavení a skript na nahrání jsou hotové
+- [x] Skutečný iPad: ovládání Macu, schránka, obnovení spojení, Vysoký výkon a SSH, viz [ZKOUSKA-IPAD.md](ZKOUSKA-IPAD.md) (potvrzeno 31. 12. 2026)
+- [ ] Skutečný iPhone
 - [ ] Chování Macu, který spí, nemá monitor nebo po restartu čeká na FileVault
 
 ### Etapa 1: Mac (L)
@@ -192,7 +193,8 @@ Jádro `windows/src/Rfb.Core` je přepis z Marionette. Umí jen přihlášení t
 - [x] Nezávislá kontrola kódu, všech 9 nálezů opraveno
 - [x] Skutečný server (potvrzeno 30. 12. 2026)
 - [ ] Projít zvlášť Raspberry Pi a Synology, klíčem i heslem
-- [ ] Skutečný iPhone a iPad, `tmux`
+- [x] Skutečný iPad, `tmux` (potvrzeno 31. 12. 2026)
+- [ ] Skutečný iPhone
 - [x] Import vlastních klíčů Ed25519, RSA a ECDSA (OpenSSH, PEM, PKCS#8, i chráněné heslem), ze souboru nebo schránky; nezávislá kontrola, všechny nálezy opravené
 - [ ] Podle potřeby: klíče i pro SSH tunel k Macu, bezpečnostní klíče (YubiKey), soubory PuTTY
 - [x] Aplikace pro Windows: terminál i import klíčů, 143 testů proti OpenSSH v Dockeru, stránka terminálu vyzkoušená v Chromu
@@ -270,7 +272,9 @@ Kontrola v CI: sestavení selže, pokud se do aplikace dostane kód pod GPL. Nes
 
 **Ověřeno spuštěním:** sestavení a testy balíčků, vlastní testy, ovládání zkušebního Macu v simulátorech.
 
-**Neověřeno:** přihlášení ke skutečnému Macu, běh na skutečném iPadu a iPhonu, IronRDP na Apple zařízeních. Odezva a fps jsou cíle, ne naměřené hodnoty.
+**Ověřeno na skutečném iPadu:** ovládání Macu a SSH terminál.
+
+**Neověřeno:** běh na skutečném iPhonu, RDP na skutečném iPhonu a iPadu. Odezva a fps jsou cíle, ne naměřené hodnoty.
 
 ## Hlavní zdroje
 

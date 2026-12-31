@@ -18,7 +18,7 @@ Při prvním připojení se aplikace zeptá na přístup k místní síti. Povol
 
 ## Co projít
 
-Odškrtnuté body prošly 31. 12. 2026 na iPadu Air (5. generace) s iPadOS 27.3.1 proti skutečnému Macu.
+Odškrtnuté body prošly 31. 12. 2026 na iPadu Air (5. generace) s iPadOS 27.3.1 proti skutečnému Macu a SSH serveru.
 
 Mac (nejdřív obraz Standardní):
 
@@ -34,13 +34,13 @@ Mac (nejdřív obraz Standardní):
 - [x] Odchod do jiné aplikace na půl minuty: obraz se po návratu obnoví sám.
 - [ ] Totéž po 5 minutách.
 - [x] Vypnutí a zapnutí Wi‑Fi: spojení se obnoví samo.
-- [ ] Obraz Vysoký výkon: plynulost a jestli se po odpojení displeje Macu zase rozsvítí.
+- [x] Obraz Vysoký výkon: plynulost a jestli se po odpojení displeje Macu zase rozsvítí.
 
 SSH:
 
-- [ ] Přihlášení heslem a klíčem.
-- [ ] Čeština, `tmux`, `htop`, šipky a Ctrl+C z lišty i z připojené klávesnice.
-- [ ] Odchod do jiné aplikace a zpět.
+- [x] Přihlášení heslem a klíčem.
+- [x] Čeština, `tmux`, `htop`, šipky a Ctrl+C z lišty i z připojené klávesnice.
+- [x] Odchod do jiné aplikace a zpět.
 
 Windows, až bude k čemu se připojit:
 
