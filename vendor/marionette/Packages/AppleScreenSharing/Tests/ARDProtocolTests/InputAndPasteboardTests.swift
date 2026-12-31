@@ -180,6 +180,7 @@ import Testing
         #expect(try PasteboardArchive.decode(Data()).isEmpty)
     }
 
+    // RemoteApps: test navíc proti originálu.
     @Test func emptyConfidentialMarkerIsKept() throws {
         var writer = WireWriter()
         writer.u32(2)

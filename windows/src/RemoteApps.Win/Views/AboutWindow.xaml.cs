@@ -2,10 +2,10 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Reflection;
-using System.Text;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media.Imaging;
+using System.Windows.Navigation;
 
 namespace RemoteApps.Win.Views;
 
@@ -26,26 +26,13 @@ public partial class AboutWindow : Window
         if (e.Key == Key.Escape) Close();
     }
 
-    /// <summary>Licence musí jít s programem, který je jediný soubor. Uloží se proto vedle nastavení a otevřou jako obyčejný
-    /// text, protože program pro Markdown ve Windows být nemusí.</summary>
-    private void OnLicenses(object sender, RoutedEventArgs e)
+    private void OnLink(object sender, RequestNavigateEventArgs e)
     {
-        var path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RemoteApps", "licence.txt");
-        try
+        e.Handled = true;
+        try { Process.Start(new ProcessStartInfo(e.Uri.AbsoluteUri) { UseShellExecute = true })?.Dispose(); }
+        catch (Exception error) when (error is Win32Exception or FileNotFoundException)
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            using (var text = Assembly.GetExecutingAssembly().GetManifestResourceStream("THIRD_PARTY_LICENSES.md")!)
-            using (var file = File.Create(path))
-            {
-                // Bez značky UTF-8 by starší Poznámkový blok zkomolil diakritiku.
-                file.Write(Encoding.UTF8.Preamble);
-                text.CopyTo(file);
-            }
-            Process.Start(new ProcessStartInfo(path) { UseShellExecute = true })?.Dispose();
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or Win32Exception)
-        {
-            MessageBox.Show(this, $"Soubor s licencemi se nepodařilo otevřít:\n{path}", "O aplikaci", MessageBoxButton.OK, MessageBoxImage.Warning);
+            MessageBox.Show(this, $"Stránku se nepodařilo otevřít:\n{e.Uri.AbsoluteUri}", "O aplikaci", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
     }
 }
