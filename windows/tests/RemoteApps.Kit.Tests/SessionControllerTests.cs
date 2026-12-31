@@ -219,16 +219,6 @@ public sealed class SessionControllerTests
         _ui.Until("otázka", () => controller.Login.Pending is not null);
     }
 
-    [Fact]
-    public void DemoNeitherAsksNorStores()
-    {
-        var controller = Make(DemoSession.ConnectAsync, new() { Kind = ProfileKind.Demo });
-        controller.Connect();
-        _ui.Until("ukázka", () => controller.State is SessionState.Connected);
-        Assert.Equal(1u, controller.SelectedDisplay);
-        _ = controller.CloseAsync();
-    }
-
     // Bezpečnost a chyby
 
     [Theory]

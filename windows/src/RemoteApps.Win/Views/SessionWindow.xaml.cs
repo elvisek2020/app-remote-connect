@@ -144,7 +144,11 @@ public partial class SessionWindow : ConnectionWindow
 
     // Velikost vzdálené plochy
 
-    private void OnPictureResized(object sender, SizeChangedEventArgs e) => FitDisplay();
+    private void OnPictureResized(object sender, SizeChangedEventArgs e)
+    {
+        Notice.MaxWidth = Math.Clamp(e.NewSize.Width / 3, 180, 420);
+        FitDisplay();
+    }
 
     protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi)
     {

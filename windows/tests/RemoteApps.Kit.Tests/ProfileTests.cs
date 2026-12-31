@@ -80,7 +80,6 @@ public sealed class ProfileTests : IDisposable
     [Theory]
     [InlineData("windows", ProfileKind.Windows)]
     [InlineData("ssh", ProfileKind.Ssh)]
-    [InlineData("demo", ProfileKind.Demo)]
     public void KnowsEveryKind(string name, ProfileKind kind)
     {
         var profile = Decode(SwiftSimple.Replace("macScreenSharing", name));
@@ -235,7 +234,6 @@ public sealed class ProfileTests : IDisposable
         Assert.False((mac with { Tunnel = new() }).IsComplete);
         Assert.True((mac with { Tunnel = new(Username: "a") }).IsComplete);
         Assert.False((mac with { Kind = ProfileKind.Ssh }).IsComplete);
-        Assert.True(new ConnectionProfile { Kind = ProfileKind.Demo }.IsComplete);
         Assert.Equal("[fe80::1]:5900", (mac with { Host = "FE80::1" }).Server);
         Assert.Equal(new() { Id = mac.Id, Name = "a b", Host = "mac", Username = "jana", Tunnel = new("x", 1, "y") },
             (mac with { Name = " a b\n", Host = "\tmac ", Username = "jana\u00A0", Tunnel = new(" x", 1, "y ") }).Trimmed());
@@ -262,7 +260,6 @@ public sealed class ProfileTests : IDisposable
         Assert.Null(mac.IdentityServer);
         Assert.Equal(new("mac", 22), (mac with { Tunnel = new(Username: "a") }).IdentityServer);
         Assert.Equal(new("brana", 2222), (mac with { Tunnel = new("brana", 2222, "a") }).IdentityServer);
-        Assert.Null(ConnectionProfile.Create(ProfileKind.Demo).IdentityServer);
     }
 
     [Fact]

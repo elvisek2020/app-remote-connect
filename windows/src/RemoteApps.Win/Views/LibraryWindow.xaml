@@ -34,7 +34,7 @@
 
         <StackPanel x:Name="EmptyHint" Grid.Row="1" Margin="0,20,0,8">
             <TextBlock Text="Zatím žádné připojení" FontSize="16" FontWeight="SemiBold" />
-            <TextBlock Text="Přidej Mac se Sdílením obrazovky, počítač s Windows a Vzdálenou plochou nebo SSH server. Vyzkoušet si aplikaci můžeš na ukázce bez sítě." TextWrapping="Wrap" Margin="0,4,0,0"
+            <TextBlock Text="Přidej Mac se Sdílením obrazovky, počítač s Windows a Vzdálenou plochou nebo SSH server." TextWrapping="Wrap" Margin="0,4,0,0"
                        Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
         </StackPanel>
 

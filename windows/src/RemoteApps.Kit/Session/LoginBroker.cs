@@ -224,7 +224,6 @@ public sealed class LoginBroker
 
     private Credentials? Saved()
     {
-        if (_profile.Kind == ProfileKind.Demo) return null;
         SavedCredentials? saved;
         try { saved = _secrets.Load(_profile.Id); } catch (SecretStoreException) { return null; }
         if (saved is null || saved.Server != _profile.Server) return null;
@@ -254,7 +253,7 @@ public sealed class LoginBroker
         if (_entered is { } entered)
         {
             _verified = entered.Credentials;
-            if (_profile.Kind != ProfileKind.Demo) notice = Store(entered.Credentials, entered.Remember);
+            notice = Store(entered.Credentials, entered.Remember);
         }
         else if (_supplied is not null)
         {

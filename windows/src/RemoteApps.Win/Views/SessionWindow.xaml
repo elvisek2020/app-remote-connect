@@ -31,6 +31,7 @@
         </Border>
 
         <views:StatusCard x:Name="Card" Grid.Row="1" />
-        <views:NoticeBar x:Name="Notice" Grid.Row="1" HorizontalAlignment="Center" VerticalAlignment="Bottom" MaxWidth="560" Margin="16,16,16,32" />
+        <!-- V rohu a úzké (OnPictureResized): macOS i Windows mají přihlášení uprostřed. -->
+        <views:NoticeBar x:Name="Notice" Grid.Row="1" HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="16" />
     </Grid>
 </views:ConnectionWindow>

@@ -15,7 +15,10 @@ if [[ ! -f $RDP || -n "$(find ../rdp/core ../rdp/vendor ../rdp/Cargo.toml ../rdp
 fi
 
 rm -rf out
-dotnet publish src/RemoteApps.Win/RemoteApps.Win.csproj -c Release -p:DebugType=none -o out
+VERSION="$(date +%Y%m%d.%H%M)"
+# Vlastnosti souboru ve Windows chtějí čísla do 65535 bez nul na začátku.
+FILE_VERSION="$((10#${VERSION:0:4})).$((10#${VERSION:4:4})).$((10#${VERSION:9:4})).0"
+dotnet publish src/RemoteApps.Win/RemoteApps.Win.csproj -c Release -p:DebugType=none -p:AppVersion="$VERSION" -p:AppFileVersion="$FILE_VERSION" -o out
 
 # Program je jeden soubor, takže chybějící knihovna by se poznala až při připojení.
 python3 -I - out/RemoteApps.exe $RDP artifacts.nosync/bin/RemoteApps.Win/release_win-x64/WebView2Loader.dll <<'PYTHON'
@@ -33,4 +36,5 @@ if extra:
     sys.exit(f"Vedle programu zůstaly další soubory: {', '.join(extra)}")
 print("Knihovny pro RDP a terminál jsou uvnitř.")
 PYTHON
+echo "Verze $VERSION"
 ls -lh out

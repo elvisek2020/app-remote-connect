@@ -83,6 +83,8 @@ public abstract class ConnectionWindow : Window
     private void OnNotice(SessionNotice notice)
     {
         if (notice.Text() is { Length: > 0 } text) _notice.Show(text);
+        // Heslo je zadané, takže sdělení, že na něj Mac čeká, už neplatí.
+        else if (notice.Kind == NoticeKind.SecureInputOff) _notice.Hide(new SessionNotice(NoticeKind.SecureInputOn).Text());
     }
 
     // Fokus

@@ -30,5 +30,11 @@ public partial class NoticeBar : UserControl
         Visibility = Visibility.Collapsed;
     }
 
+    /// <summary>Skryje jen tohle sdělení; novější nechá být.</summary>
+    public void Hide(string? text)
+    {
+        if (Message.Text == text) Hide();
+    }
+
     private void OnDismiss(object sender, RoutedEventArgs e) => Hide();
 }

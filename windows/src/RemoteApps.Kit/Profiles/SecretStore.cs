@@ -21,7 +21,7 @@ public interface ISecretStore
     void Delete(Guid profile);
 }
 
-/// <summary>Jen v paměti; pro testy a ukázku.</summary>
+/// <summary>Jen v paměti; pro testy.</summary>
 public sealed class InMemorySecretStore : ISecretStore
 {
     private readonly ConcurrentDictionary<Guid, SavedCredentials> _items = new();

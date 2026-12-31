@@ -166,9 +166,9 @@ Jádro `windows/src/Rfb.Core` je přepis z Marionette. Umí jen přihlášení t
 
 **Záloha:** pokud bude dekodér v C# pomalý, použijeme jen pro něj malou knihovnu v Rustu z projektu zdesk (MIT).
 
-### Etapa 5: aplikace pro Windows (Mac funguje, SSH a RDP čekají na zkoušku)
+### Etapa 5: aplikace pro Windows (Mac a SSH fungují, RDP čeká na zkoušku)
 
-- [x] Knihovna připojení, úprava, přihlášení, relace s obrazem, klávesnicí, myší a schránkou, ukázkový Mac
+- [x] Knihovna připojení, úprava, přihlášení, relace s obrazem, klávesnicí, myší a schránkou
 - [x] `windows/build.sh` sestaví na Macu jeden soubor `RemoteApps.exe`
 - [x] Průchod ve Wine: přihlášení ke zkušebnímu Macu, obraz, Ctrl+C jako ⌘C, Alt+Tab jako ⌘Tab, schránka, uložené heslo
 - [x] Skutečné Windows proti skutečnému Macu (potvrzeno 31. 12. 2026)
@@ -196,7 +196,7 @@ Jádro `windows/src/Rfb.Core` je přepis z Marionette. Umí jen přihlášení t
 - [x] Import vlastních klíčů Ed25519, RSA a ECDSA (OpenSSH, PEM, PKCS#8, i chráněné heslem), ze souboru nebo schránky; nezávislá kontrola, všechny nálezy opravené
 - [ ] Podle potřeby: klíče i pro SSH tunel k Macu, bezpečnostní klíče (YubiKey), soubory PuTTY
 - [x] Aplikace pro Windows: terminál i import klíčů, 143 testů proti OpenSSH v Dockeru, stránka terminálu vyzkoušená v Chromu
-- [ ] Terminál na skutečných Windows; WebView2 se nikde jinde vyzkoušet nedá
+- [x] Terminál na skutečných Windows včetně české diakritiky (potvrzeno 31. 12. 2026)
 
 ### Etapa 7: VNC pro Linux a Raspberry Pi (M)
 

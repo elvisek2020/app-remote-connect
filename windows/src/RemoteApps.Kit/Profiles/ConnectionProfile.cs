@@ -10,8 +10,6 @@ public enum ProfileKind
     Windows,
     /// <summary>Terminál přes SSH.</summary>
     Ssh,
-    /// <summary>Ukázka bez sítě.</summary>
-    Demo,
 }
 
 public static class ProfileKinds
@@ -100,7 +98,6 @@ public sealed record ConnectionProfile
 
     public bool IsComplete => Kind switch
     {
-        ProfileKind.Demo => true,
         _ when Host.Length == 0 || Port == 0 => false,
         ProfileKind.Ssh => Username.Length > 0,
         ProfileKind.MacScreenSharing when Tunnel is { } tunnel => tunnel.Username.Length > 0 && tunnel.Port != 0,

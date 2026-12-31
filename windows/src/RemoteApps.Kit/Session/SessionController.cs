@@ -85,8 +85,7 @@ public sealed class SessionController : RemoteConnection<IDesktopSession>
 
     /// <summary>Pojistka: jen šifrovaně a jen k počítači, který se prokázal.</summary>
     private protected override SessionState.Failed? Refusal(IDesktopSession session) =>
-        Profile.Kind == ProfileKind.Demo ? null
-        : !session.Info.IsEncrypted ? new(FailureKind.NotEncrypted)
+        !session.Info.IsEncrypted ? new(FailureKind.NotEncrypted)
         : !session.Info.IsServerAuthenticated ? new(FailureKind.IdentityUnverifiable)
         : null;
 

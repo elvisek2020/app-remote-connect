@@ -1,6 +1,6 @@
 namespace Rfb.Core.Desktop;
 
-// Rozhraní mezi jádrem a aplikací. Aplikace za ním nevidí protokol; ukázka i Mac vypadají stejně.
+// Rozhraní mezi jádrem a aplikací. Aplikace za ním nevidí protokol.
 
 public readonly record struct Endpoint(string Host, ushort Port)
 {

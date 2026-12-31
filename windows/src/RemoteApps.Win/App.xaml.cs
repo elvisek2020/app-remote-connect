@@ -12,11 +12,6 @@ namespace RemoteApps.Win;
 /// <summary>Profily, otevřená připojení a úložiště společné pro celou aplikaci.</summary>
 public partial class App : Application
 {
-    internal static readonly ConnectionProfile Demo = new()
-    {
-        Id = new("00000000-0000-0000-0000-00000000DE00"), Kind = ProfileKind.Demo, Name = "Ukázkový Mac", Host = "demo",
-    };
-
     private readonly Dictionary<Guid, ConnectionWindow> _windows = [];
     private readonly List<Task> _closing = [];
     private readonly CredentialStore _secrets = new();
@@ -64,8 +59,6 @@ public partial class App : Application
         Profiles = new(ProfileStore.DefaultDirectory, _secrets);
         _clipboard = new();
         new LibraryWindow().Show();
-        // Rovnou do ukázky, pro kontrolu obrazu bez sítě.
-        if (e.Args.Contains("-demo")) Open(Demo);
     }
 
     protected override void OnExit(ExitEventArgs e)
@@ -93,7 +86,7 @@ public partial class App : Application
 
     // Profily
 
-    internal ConnectionProfile? Find(Guid id) => id == Demo.Id ? Demo : Profiles.Find(id);
+    internal ConnectionProfile? Find(Guid id) => Profiles.Find(id);
 
     /// <summary>Provede změnu na disku nebo ve Správci přihlašovacích údajů a případnou chybu ukáže.</summary>
     internal static bool Attempt(Window owner, Action work)
@@ -124,7 +117,7 @@ public partial class App : Application
 
     internal bool ForgetServer(Window owner, Endpoint server) => Attempt(owner, () => _servers.Forget(server));
 
-    /// <summary>Volba klávesnice platí pro připojení i příště. Ukázka se neukládá.</summary>
+    /// <summary>Volba klávesnice platí pro připojení i příště.</summary>
     internal void Remember(Window owner, Guid id, KeyMapping mapping)
     {
         if (Profiles.Find(id) is { } profile && profile.Keyboard != mapping) Attempt(owner, () => Profiles.Save(profile with { Keyboard = mapping }));

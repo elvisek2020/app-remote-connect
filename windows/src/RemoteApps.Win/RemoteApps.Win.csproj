@@ -13,7 +13,12 @@
     <AssemblyName>RemoteApps</AssemblyName>
     <RootNamespace>RemoteApps.Win</RootNamespace>
     <Product>RemoteApps</Product>
-    <Version>0.2.0</Version>
+    <!-- Verze je čas sestavení RRRRMMDD.HHMM jako u ostatních projektů, dosazuje ji build.sh. -->
+    <AppVersion Condition="'$(AppVersion)' == ''">z vývoje</AppVersion>
+    <AppFileVersion Condition="'$(AppFileVersion)' == ''">1.0.0.0</AppFileVersion>
+    <InformationalVersion>$(AppVersion)</InformationalVersion>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <FileVersion>$(AppFileVersion)</FileVersion>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <ApplicationIcon>app.ico</ApplicationIcon>
@@ -24,6 +29,6 @@
     <ProjectReference Include="../RemoteApps.Rdp/RemoteApps.Rdp.csproj" />
     <ProjectReference Include="../RemoteApps.Ssh/RemoteApps.Ssh.csproj" />
     <EmbeddedResource Include="Terminal/web/*.html;Terminal/web/*.css;Terminal/web/*.js" LogicalName="Terminal/%(Filename)%(Extension)" />
-    <EmbeddedResource Include="app.ico;Licenses/licenses.txt" LogicalName="%(Filename)%(Extension)" />
+    <EmbeddedResource Include="app.ico;../../THIRD_PARTY_LICENSES.md" LogicalName="%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>

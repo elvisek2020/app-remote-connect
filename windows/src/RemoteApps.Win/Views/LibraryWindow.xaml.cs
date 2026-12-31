@@ -8,15 +8,11 @@ namespace RemoteApps.Win.Views;
 /// <summary>Řádek seznamu připojení.</summary>
 public sealed record ProfileRow(ConnectionProfile Profile, bool IsConnected)
 {
-    /// <summary>Ukázka nemá co měnit ani mazat.</summary>
-    public bool IsEditable => Profile.Kind != ProfileKind.Demo;
-
     public string Title => Profile.DisplayName;
     public string Detail
     {
         get
         {
-            if (Profile.Kind == ProfileKind.Demo) return "Vyzkoušej si ovládání bez sítě";
             var server = Profile.Port == Profile.Kind.DefaultPort() ? Profile.Host : Profile.Endpoint.ToString();
             var text = Profile.Username.Length == 0 ? server : $"{Profile.Username} na {server}";
             return Texts.Limitation(Profile) is null ? text : text + " přes SSH";
@@ -61,17 +57,20 @@ public partial class LibraryWindow : Window
     private void Refresh()
     {
         var app = App.Current;
-        List<ProfileRow> rows = [.. app.Profiles.Profiles.Append(App.Demo).Select(profile => new ProfileRow(profile, app.IsConnected(profile.Id)))];
+        List<ProfileRow> rows = [.. app.Profiles.Profiles.Select(profile => new ProfileRow(profile, app.IsConnected(profile.Id)))];
         if (List.ItemsSource is not List<ProfileRow> old || !old.SequenceEqual(rows))
         {
             var selected = Selected?.Profile.Id;
             // Fokus okna, ne klávesnice: ta je v okně relace, ale po návratu mají šipky fungovat dál.
             var hadFocus = _needsFocus || FocusManager.GetFocusedElement(this) is ListBoxItem;
             List.ItemsSource = rows;
-            List.SelectedItem = rows.Find(row => row.Profile.Id == selected) ?? rows[0];
+            List.SelectedItem = rows.Find(row => row.Profile.Id == selected) ?? rows.FirstOrDefault();
+            EmptyHint.Visibility = rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+            List.Visibility = rows.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+            // Prázdný seznam změnu výběru neohlásí.
+            ShowSelection();
             if (hadFocus && IsActive) FocusSelection(); else _needsFocus = hadFocus;
         }
-        EmptyHint.Visibility = app.Profiles.Profiles.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         var unreadable = app.Profiles.UnreadableFiles;
         Unreadable.Text = unreadable.Count == 0 ? "" : $"Nešlo načíst: {string.Join(", ", unreadable)}";
     }
@@ -80,15 +79,19 @@ public partial class LibraryWindow : Window
     private void FocusSelection()
     {
         _needsFocus = false;
+        if (!List.IsVisible)
+        {
+            AddButton.Focus();
+            return;
+        }
         List.UpdateLayout();
         if (List.ItemContainerGenerator.ContainerFromItem(List.SelectedItem) is ListBoxItem item) item.Focus(); else List.Focus();
     }
 
-    private void OnSelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        EditButton.IsEnabled = EditItem.IsEnabled = DeleteButton.IsEnabled = DeleteItem.IsEnabled = Selected?.IsEditable == true;
-        ConnectButton.IsEnabled = Selected is not null;
-    }
+    private void OnSelectionChanged(object sender, SelectionChangedEventArgs e) => ShowSelection();
+
+    private void ShowSelection() =>
+        EditButton.IsEnabled = EditItem.IsEnabled = DeleteButton.IsEnabled = DeleteItem.IsEnabled = ConnectButton.IsEnabled = Selected is not null;
 
     private void OnDoubleClick(object sender, MouseButtonEventArgs e)
     {
@@ -142,12 +145,12 @@ public partial class LibraryWindow : Window
 
     private void Edit()
     {
-        if (Selected is { IsEditable: true } row) new ProfileEditor(row.Profile, isNew: false) { Owner = this }.ShowDialog();
+        if (Selected is { } row) new ProfileEditor(row.Profile, isNew: false) { Owner = this }.ShowDialog();
     }
 
     private void Delete()
     {
-        if (Selected is not { IsEditable: true, Profile: var profile }) return;
+        if (Selected is not { Profile: var profile }) return;
         var answer = MessageBox.Show(this, $"Smazat připojení {profile.DisplayName}?\n\nSmaže se i uložené heslo.", "Smazat připojení", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No);
         if (answer == MessageBoxResult.Yes) App.Current.Delete(this, profile);
     }

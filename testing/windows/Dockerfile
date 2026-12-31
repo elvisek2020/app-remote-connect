@@ -1,6 +1,6 @@
 # Wine s písmy, aby v něm šlo okno WPF spustit a vyfotit (Xvfb, openbox, xdotool, import). Skutečné Windows nenahrazuje.
 #   docker build --platform linux/amd64 -t remoteapps-wine-test testing/windows
-# Ukázkový Mac běží s hotovým RemoteApps.exe. Pro připojení po síti je na Macu potřeba zkušební kopie zdrojáků:
+# Knihovna připojení a editory běží s hotovým RemoteApps.exe. Pro připojení po síti je na Macu potřeba zkušební kopie zdrojáků:
 # TcpConnector s blokujícím soketem (Rosetta na asynchronním padá) a PBKDF2 počítané v C# (Wine 10 ho neumí).
 FROM debian:trixie-slim
 RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends \

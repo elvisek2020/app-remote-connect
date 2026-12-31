@@ -12,7 +12,7 @@ windows/build.sh
 
 SSH terminál zobrazuje WebView2, který Windows 11 i aktuální Windows 10 mají. Když chybí, aplikace to napíše i s adresou ke stažení. Nic jiného instalovat není potřeba.
 
-Po změně závislostí je nutné obnovit přehled licencí, který ukazuje „O aplikaci“:
+Verze v okně „O aplikaci“ je čas sestavení. Po změně závislostí je nutné obnovit [licence třetích stran](THIRD_PARTY_LICENSES.md), na které okno odkazuje:
 
 ```bash
 python3 windows/src/RemoteApps.Win/Licenses/generate.py
@@ -65,12 +65,12 @@ Profily a otisky serverů jsou v `%LOCALAPPDATA%\RemoteApps`, SSH klíče tamté
 
 ## Zkouška na skutečných Windows
 
-Připojení ke skutečnému Macu na skutečných Windows funguje (31. 12. 2026, verze 0.1.0). SSH a RDP jsou vyzkoušené jen na Macu proti zkušebním serverům, okna jen ve Wine. Aplikace není podepsaná, takže Windows při prvním spuštění nejspíš varují.
+Na skutečných Windows funguje připojení ke skutečnému Macu i SSH terminál včetně české diakritiky (31. 12. 2026). RDP je zatím vyzkoušené jen na Macu proti zkušebním serverům. Aplikace není podepsaná, takže Windows při prvním spuštění nejspíš varují.
 
 **SSH terminál**
 
 1. **První připojení:** ukáže otisk klíče serveru, po schválení se zeptá na heslo a objeví se terminál.
-2. **Klávesy:** ě š č ř ž, háček a čárka s písmenem, AltGr (@ # & { } |), šipky a F1 až F12 ve `vim` nebo `htop`.
+2. **Klávesy:** diakritika a zvláštní znaky fungují (31. 12. 2026). Zbývají šipky a F1 až F12 ve `vim` nebo `htop`.
 3. **Kopírování:** Ctrl+C s výběrem kopíruje, bez výběru přeruší program. Ctrl+V a pravé tlačítko vloží, více řádků až po potvrzení.
 4. **Okno:** změna velikosti, Alt+F4, Ctrl+Alt+Home na lištu a Esc zpět, Alt+Tab jinam a zpět, světlý a tmavý režim.
 5. **Klíče:** přihlášení klíčem počítače a importovaným klíčem ze souboru i ze schránky.
@@ -85,10 +85,9 @@ Připojení ke skutečnému Macu na skutečných Windows funguje (31. 12. 2026, 
 
 **Mac** (okno relace se kvůli RDP přepracovalo)
 
-1. **Ukázka bez sítě:** `RemoteApps.exe -demo`. Míč se pohybuje plynule a ikony v tlačítkách nejsou prázdné čtverečky.
-2. **Čeština:** ě š č ř ž ý á í é, háček a čárka s velkým i malým písmenem, AltGr, Caps Lock, numerická klávesnice.
-3. **Klávesy pro Mac:** Ctrl+C a Ctrl+V, Alt+Tab, Ctrl+Tab. Po přepnutí do jiného programu tam musí Ctrl, Alt, Shift i klávesa Windows fungovat normálně, i po Win+L.
-4. **Cesta ven z obrazu:** Ctrl+Alt+Home přejde na lištu, Ctrl+Alt+Enter přepne celou obrazovku.
-5. **Skutečný Mac:** přihlášení, špatné a pak správné heslo, plynulost, dva displeje, kurzor.
-6. **Schránka:** text oběma směry včetně diakritiky a emoji. Heslo ze správce hesel se přenést nemá.
-7. **Výpadek:** vypnout a zapnout Wi-Fi, uspat a probudit počítač. Připojení se má obnovit bez ptaní na heslo.
+1. **Čeština:** ě š č ř ž ý á í é, háček a čárka s velkým i malým písmenem, AltGr, Caps Lock, numerická klávesnice.
+2. **Klávesy pro Mac:** Ctrl+C a Ctrl+V, Alt+Tab, Ctrl+Tab. Po přepnutí do jiného programu tam musí Ctrl, Alt, Shift i klávesa Windows fungovat normálně, i po Win+L.
+3. **Cesta ven z obrazu:** Ctrl+Alt+Home přejde na lištu, Ctrl+Alt+Enter přepne celou obrazovku.
+4. **Skutečný Mac:** přihlášení, špatné a pak správné heslo, plynulost, dva displeje, kurzor.
+5. **Schránka:** text oběma směry včetně diakritiky a emoji. Heslo ze správce hesel se přenést nemá.
+6. **Výpadek:** vypnout a zapnout Wi-Fi, uspat a probudit počítač. Připojení se má obnovit bez ptaní na heslo.
