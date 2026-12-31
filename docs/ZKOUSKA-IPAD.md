@@ -18,16 +18,21 @@ Při prvním připojení se aplikace zeptá na přístup k místní síti. Povol
 
 ## Co projít
 
+Odškrtnuté body prošly 31. 12. 2026 na iPadu Air (5. generace) s iPadOS 27.3.1 proti skutečnému Macu.
+
 Mac (nejdřív obraz Standardní):
 
-- [ ] Přihlášení účtem Macu. Druhé připojení s uloženým heslem se už neptá.
-- [ ] Dotyk: klepnutí, tažení, posun dvěma prsty, zvětšení štípnutím, pravé tlačítko klepnutím dvěma prsty.
+- [x] Přihlášení účtem Macu.
+- [ ] Druhé připojení s uloženým heslem se už neptá.
+- [x] Dotyk: klepnutí, tažení, posun dvěma prsty, zvětšení štípnutím, pravé tlačítko klepnutím dvěma prsty.
 - [ ] Obě volby v nabídce Zobrazení a dotyk: Přímo na obraz a Jako trackpad.
-- [ ] Klávesnice na obrazovce: čeština s háčky a čárkami, lišta s ⌘, ⌥, ⌃ a šipkami, text nad klávesnicí je vidět.
+- [x] Klávesnice na obrazovce: čeština s háčky a čárkami.
+- [ ] Lišta nad klávesnicí s ⌘, ⌥, ⌃ a šipkami, text nad klávesnicí je vidět.
 - [ ] Připojená klávesnice a trackpad: psaní česky, ⌘C a ⌘V, Option+Tab přepne aplikaci na Macu, kolečko a pravé tlačítko.
 - [ ] Schránka oběma směry: text z Macu do iPadu a zpět tlačítkem Vložit.
 - [ ] Otočení zařízení a okno zmenšené vedle jiné aplikace.
-- [ ] Odchod do jiné aplikace na půl minuty a na 5 minut: obraz se po návratu obnoví sám.
+- [x] Odchod do jiné aplikace na půl minuty: obraz se po návratu obnoví sám.
+- [ ] Totéž po 5 minutách.
 - [ ] Vypnutí a zapnutí Wi‑Fi: spojení se obnoví samo.
 - [ ] Obraz Vysoký výkon: plynulost a jestli se po odpojení displeje Macu zase rozsvítí.
 
