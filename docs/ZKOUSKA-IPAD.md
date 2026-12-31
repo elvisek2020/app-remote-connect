@@ -28,12 +28,12 @@ Mac (nejdřív obraz Standardní):
 - [ ] Obě volby v nabídce Zobrazení a dotyk: Přímo na obraz a Jako trackpad.
 - [x] Klávesnice na obrazovce: čeština s háčky a čárkami.
 - [ ] Lišta nad klávesnicí s ⌘, ⌥, ⌃ a šipkami, text nad klávesnicí je vidět.
-- [ ] Připojená klávesnice a trackpad: psaní česky, ⌘C a ⌘V, Option+Tab přepne aplikaci na Macu, kolečko a pravé tlačítko.
-- [ ] Schránka oběma směry: text z Macu do iPadu a zpět tlačítkem Vložit.
-- [ ] Otočení zařízení a okno zmenšené vedle jiné aplikace.
+- [x] Připojená klávesnice a trackpad: psaní česky, ⌘C a ⌘V, Option+Tab přepne aplikaci na Macu, kolečko a pravé tlačítko.
+- [x] Schránka oběma směry: text z Macu do iPadu a zpět tlačítkem Vložit.
+- [x] Otočení zařízení a okno zmenšené vedle jiné aplikace.
 - [x] Odchod do jiné aplikace na půl minuty: obraz se po návratu obnoví sám.
 - [ ] Totéž po 5 minutách.
-- [ ] Vypnutí a zapnutí Wi‑Fi: spojení se obnoví samo.
+- [x] Vypnutí a zapnutí Wi‑Fi: spojení se obnoví samo.
 - [ ] Obraz Vysoký výkon: plynulost a jestli se po odpojení displeje Macu zase rozsvítí.
 
 SSH:
