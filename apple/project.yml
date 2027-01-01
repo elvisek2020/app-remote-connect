@@ -43,7 +43,7 @@ targets:
         CFBundleDisplayName: RemoteApps
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
-        NSHumanReadableCopyright: © 2026 ElvisEK
+        NSHumanReadableCopyright: © 2027 ElvisEK
         CFBundleDevelopmentRegion: cs
         NSLocalNetworkUsageDescription: "RemoteApps se přes místní síť připojuje k tvým počítačům."
         NSFaceIDUsageDescription: "Před exportem hesel a SSH klíčů se ověří, že jsi to ty."

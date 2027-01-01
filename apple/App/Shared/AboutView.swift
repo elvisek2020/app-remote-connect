@@ -5,7 +5,7 @@ enum AppInfo {
     static let name = "RemoteApps"
     static let author = "Autor: ElvisEK"
     static let summary = "Vzdálený přístup k Macu, Windows a SSH"
-    static let copyright = "© 2026 ElvisEK"
+    static let copyright = "© 2027 ElvisEK"
     static let licensesTitle = "Licence použitých součástí"
     static let project = URL(string: "https://github.com/elvisek2020/app-remote-connect")!
     static let projectTitle = "github.com/elvisek2020/app-remote-connect"

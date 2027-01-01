@@ -9,7 +9,7 @@
         <TextBlock Text="Autor: ElvisEK" Margin="0,16,0,0" />
         <TextBlock Margin="0,4,0,0"><Hyperlink NavigateUri="https://github.com/elvisek2020/app-remote-connect" RequestNavigate="OnLink">github.com/elvisek2020/app-remote-connect</Hyperlink></TextBlock>
         <TextBlock Text="Vzdálený přístup k Macu, Windows a SSH" TextWrapping="Wrap" Margin="0,16,0,0" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-        <TextBlock Text="© 2026 ElvisEK" Margin="0,16,0,0" />
+        <TextBlock Text="© 2027 ElvisEK" Margin="0,16,0,0" />
         <TextBlock Margin="0,4,0,0"><Hyperlink NavigateUri="https://github.com/elvisek2020/app-remote-connect/blob/main/windows/THIRD_PARTY_LICENSES.md" RequestNavigate="OnLink">Licence použitých součástí</Hyperlink></TextBlock>
     </StackPanel>
 </Window>
