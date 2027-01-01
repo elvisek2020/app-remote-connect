@@ -224,7 +224,7 @@ Místo ovladače Microsoftu používáme stejnou knihovnu jako na Apple zaříze
 - [x] Synchronizace mezi skutečným iPhonem a iPadem, stažení připojení a složky do skutečného Macu (31. 12. 2026)
 - [x] Složky do tří úrovní, pořadí přetažením, duplikování, Oblíbené s filtrem, kratší editory a jednotné názvy druhů připojení
 - [x] Přístupové údaje a SSH tunely spravované zvlášť, v připojení se jen vyberou; starší tunely se převedou samy
-- [x] Nezávislá kontrola předchozích dvou bodů: 32 nálezů, všechny opravené
+- [x] Nezávislá kontrola předchozích dvou bodů: 32 nálezů; 31 opravených, na převzetí údajů vedle starší verze aplikace upozorňuje
 - [ ] Nový seznam, přístupové údaje a tunely na skutečných zařízeních podle [ZKOUSKA-IPAD.md](ZKOUSKA-IPAD.md)
 - [ ] SSH tunel v aplikaci pro Windows; zatím ho jen uchová a připojení přes něj odmítne
 - [ ] Zbylé body synchronizace podle [ZKOUSKA-IPAD.md](ZKOUSKA-IPAD.md)
