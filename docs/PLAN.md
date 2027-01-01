@@ -232,11 +232,11 @@ Místo ovladače Microsoftu používáme stejnou knihovnu jako na Apple zaříze
 
 **Proč Klíčenka, a ne úložiště iCloudu:** osobnímu týmu zdarma Apple oprávnění pro iCloud nepovolí. Položky v Klíčence na iCloudu ho nepotřebují a jsou šifrované mezi zařízeními. Klíč zařízení, schválené klíče serverů a certifikáty se nepřenášejí nikdy.
 
-### Etapa V: verze a aktualizace na Macu (hotovo až na první vydání)
+### Etapa V: verze a aktualizace na Macu (hotovo)
 
 - [x] Verze je čas sestavení, okno O aplikaci je na všech zařízeních stejné
 - [x] Aplikace pro Mac hledá novou verzi na GitHubu a před výměnou ověří podpis, tým, oprávnění a profil; když se nová nespustí, vrátí původní (`testing/mac/update-test.sh`)
-- [ ] První veřejné vydání (`apple/publish.sh`). Balíček by zveřejnil jméno z certifikátu, číslo týmu a identifikátory registrovaných Maců, a běžel by jen na nich.
+- [x] První veřejné vydání `v20270101.0919` (`apple/publish.sh`). Zveřejňuje jméno z certifikátu, číslo týmu a identifikátory registrovaných Maců a běží jen na nich; cesty do domovské složky v něm nejsou.
 
 ### Etapa 9: volitelné doplňky
 
