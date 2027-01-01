@@ -38,6 +38,7 @@ signing=(-allowProvisioningUpdates -allowProvisioningDeviceRegistration); [[ -z 
 # Bez ladicích údajů: jsou v nich cesty z tohoto Macu.
 xcodebuild build -project RemoteApps.xcodeproj -scheme RemoteApps -configuration Release -destination "platform=macOS,arch=arm64" -derivedDataPath "$DATA" \
     MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="$VERSION" DEPLOYMENT_POSTPROCESSING=YES STRIP_STYLE=non-global \
+    OTHER_CFLAGS="\$(inherited) -ffile-prefix-map=$HOME=/build" \
     ${signing[@]+"${signing[@]}"} >"$OUT/build.log" 2>&1 ||
     { grep -E "error: " "$OUT/build.log" | sort -u >&2 || tail -20 "$OUT/build.log" >&2; exit 1; }
 # Generování projektu přepisuje Info.plist, z commitu se nesmí lišit.
@@ -64,15 +65,16 @@ days = (profile["ExpirationDate"] - datetime.datetime.now(datetime.timezone.utc)
 if days < 30: print(f"POZOR: aplikace se přestane spouštět už za {days} dní, do té doby musí vyjít další vydání.")
 devices = len(profile.get("ProvisionedDevices", []))
 print(f"Platí {days} dní (do {profile['ExpirationDate']:%d. %m. %Y}) a spustí se jen na {devices} registrovaných Macích.")
-home = os.path.expanduser("~").encode()
-paths = open(app + "/Contents/MacOS/" + info["CFBundleExecutable"], "rb").read().count(home)
+# Prozradila by jméno účtu na tomhle Macu. Odstraňuje ji sestavení výš, v knihovnách rdp/build.sh a vendor/marionette/Scripts/build-deps.sh.
+home = os.path.expanduser("~")
+def has_home(path):
+    content = open(path, "rb").read()
+    return any(home.encode(encoding) in content for encoding in ("utf-8", "utf-16-le"))
+for path in [os.path.join(folder, name) for folder, _, names in os.walk(app) for name in names] + exe:
+    if has_home(path): sys.exit(f"V souboru {os.path.basename(path)} zůstala cesta do domovské složky.")
 print("Zveřejní se i tyhle osobní údaje:")
 print("  - v podpisu: jméno certifikátu (jméno nebo e-mail vývojářského účtu), číslo týmu a jméno držitele")
 print(f"  - v profilu: jméno týmu, {len(profile['DeveloperCertificates'])}x certifikát a identifikátory zařízení ({devices})")
-print(f"  - v programu: {paths}x cesta do domovské složky, tedy jméno účtu na tomhle Macu" if paths else "  - v programu: žádná cesta do domovské složky")
-if exe:
-    content = open(exe[0], "rb").read()
-    if any(home.decode().encode(encoding) in content for encoding in ("utf-8", "utf-16-le")): sys.exit("V RemoteApps.exe zůstala cesta do domovské složky.")
 PYTHON
 rm -rf "$OUT/kontrola" "$OUT/opravneni.plist" "$OUT/profil.plist"
 

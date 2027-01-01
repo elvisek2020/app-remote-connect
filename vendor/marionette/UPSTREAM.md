@@ -19,6 +19,7 @@ V kódu jsou označené slovem `RemoteApps`. Při přechodu na novější verzi 
 - `TCPByteStream.map` hlásí přerušené spojení (reset) jako ztrátu sítě, ne jako řádné ukončení, aby se obnovilo samo.
 
 - V testech balíčku AppleScreenSharing je naše `StandInServer.swift`: zpřístupní `ScriptedMac` přes TCP pro klienta ve Windows (`testing/mac/serve.sh`). `ScriptedMac.swift` kvůli tomu zná schránku od klienta a volbu `takesOver`; bez ní se chová jako dřív.
+- `Scripts/build-deps.sh` dává OpenSSL jako místo pro nastavení prázdnou systémovou složku. Původně to byla složka sestavení, takže cesta do domovské složky zůstala v aplikaci a knihovna by z ní nastavení četla.
 
 ## Knihovny třetích stran
 

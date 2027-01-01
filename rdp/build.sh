@@ -7,6 +7,8 @@ export PATH="$HOME/.cargo/bin:$PATH"
 OUTPUT=../apple/Packages/RdpBackend/RemoteRDP.xcframework
 STAMP=../apple/Packages/RdpBackend/RemoteRDP.stamp
 export MACOSX_DEPLOYMENT_TARGET=26.0 IPHONEOS_DEPLOYMENT_TARGET=26.0
+# Jinak by v hotové aplikaci zůstaly cesty do domovské složky, a tím jméno účtu na tomto Macu.
+export CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=$HOME=/build" CFLAGS="-ffile-prefix-map=$HOME=/build"
 
 arguments=()
 for target in aarch64-apple-darwin aarch64-apple-ios aarch64-apple-ios-sim; do

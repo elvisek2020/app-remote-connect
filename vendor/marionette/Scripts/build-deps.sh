@@ -34,9 +34,12 @@ SLICES=(
 # No visionOS slice: OpenSSL 3.6 has no configuration for it, and its iOS ones reject the SDK.
 # Features this project has no use for: fewer features, less code parsing untrusted input.
 OPTIONS=(no-shared no-tests no-apps no-docs no-engine no-dso no-async no-ui-console no-comp no-ssl3 no-dtls no-srp no-psk no-idea no-rc5 no-md2 no-mdc2 no-whirlpool no-sm2 no-sm3 no-sm4 no-gost no-zlib)
+# Where the library looks for its configuration and modules at run time. RemoteApps: an empty system
+# folder instead of the build folder, whose path would reveal the account name and could be written to.
+PREFIX=/private/var/empty/openssl
 
 # The stamp names everything that decides the output; a build is skipped only when it matches.
-STAMP="openssl=$(git -C "$SOURCE" rev-parse HEAD) xcode=$(xcodebuild -version | tr '\n' ' ') deployment=$DEPLOYMENT slices=${SLICES[*]} options=${OPTIONS[*]}"
+STAMP="openssl=$(git -C "$SOURCE" rev-parse HEAD) xcode=$(xcodebuild -version | tr '\n' ' ') deployment=$DEPLOYMENT slices=${SLICES[*]} options=${OPTIONS[*]} prefix=$PREFIX"
 if [[ "${1:-}" != "--force" && -d "$OUTPUT" && -f "$STAMP_FILE" && "$(cat "$STAMP_FILE")" == "$STAMP" ]]; then
     echo "OpenSSL.xcframework is up to date."
     exit 0
@@ -54,7 +57,7 @@ for slice in "${SLICES[@]}"; do
     fi
     build="$WORK/$name"
     install="$WORK/$name-install"
-    slice_stamp="$(git -C "$SOURCE" rev-parse HEAD) $slice ${OPTIONS[*]} $(xcodebuild -version | tr '\n' ' ')"
+    slice_stamp="$(git -C "$SOURCE" rev-parse HEAD) $slice ${OPTIONS[*]} $PREFIX $(xcodebuild -version | tr '\n' ' ')"
     if [[ -f "$install/libOpenSSL.a" && -f "$install/stamp" && "$(cat "$install/stamp")" == "$slice_stamp" ]]; then
         echo "==> OpenSSL for $name (already built)"
         ARGS+=(-library "$install/libOpenSSL.a" -headers "$install/include")
@@ -69,10 +72,11 @@ for slice in "${SLICES[@]}"; do
         export CROSS_TOP="$(dirname "$(dirname "$SDKROOT_PATH")")"
         export CROSS_SDK="$(basename "$SDKROOT_PATH")"
         # shellcheck disable=SC2086
-        "$SOURCE/Configure" "$target" "${OPTIONS[@]}" --prefix="$install" --openssldir="$install/ssl" \
+        "$SOURCE/Configure" "$target" "${OPTIONS[@]}" --prefix="$PREFIX" --openssldir="$PREFIX/ssl" \
             -isysroot "$SDKROOT_PATH" $flags >configure.log 2>&1
         make -j"$JOBS" build_libs >build.log 2>&1
-        make install_dev >install.log 2>&1
+        make install_dev DESTDIR="$build/root" >install.log 2>&1
+        mv "$build/root$PREFIX" "$install"
     ) || { echo "build failed for $name; see $build/*.log" >&2; tail -20 "$build/build.log" >&2 || true; exit 1; }
     libtool -static -o "$install/libOpenSSL.a" "$install/lib/libssl.a" "$install/lib/libcrypto.a" 2>/dev/null
     echo "$slice_stamp" >"$install/stamp"
