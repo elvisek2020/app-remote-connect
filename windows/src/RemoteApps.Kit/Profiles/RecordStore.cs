@@ -107,11 +107,7 @@ public abstract class RecordStore<T> where T : class
     {
         if (_batches == 0)
         {
-            items.Sort((left, right) =>
-            {
-                var order = NaturalOrder.Compare(TitleOf(left), TitleOf(right));
-                return order != 0 ? order : string.CompareOrdinal(JsonFile.Name(IdOf(left)), JsonFile.Name(IdOf(right)));
-            });
+            items.Sort((left, right) => Ordering.CompareTitles(TitleOf(left), IdOf(left), TitleOf(right), IdOf(right)));
         }
         Items = items;
         if (_batches == 0) Changed?.Invoke();

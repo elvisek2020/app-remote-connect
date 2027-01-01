@@ -17,7 +17,7 @@ internal static class ProfileFile
 
     internal static ConnectionProfile Decode(JsonElement root)
     {
-        RequireKnownSchema(root, "Připojení");
+        RequireKnownSchema(root, "Připojení", ConnectionProfile.CurrentSchema);
         return new()
         {
             Id = Required(root, "id").GetGuid(),
@@ -36,7 +36,11 @@ internal static class ProfileFile
                 ? new(String(tunnel, "host"), Required(tunnel, "port").GetUInt16(), String(tunnel, "username"))
                 : null,
             SharesClipboard = Required(root, "sharesClipboard").GetBoolean(),
+            SshTunnel = Optional(root, "sshTunnel")?.GetGuid(),
+            Login = Optional(root, "login")?.GetGuid(),
             Folder = Optional(root, "folder")?.GetGuid(),
+            Order = Order(root),
+            IsFavorite = Optional(root, "favorite") is { ValueKind: JsonValueKind.True },
             // Neznámá hodnota nestojí za to, aby se připojení neotevřelo.
             Keyboard = Optional(root, "windowsKeyboard") is { ValueKind: JsonValueKind.String } keyboard && keyboard.GetString() == "swapped" ? KeyMapping.Swapped : KeyMapping.Shortcuts,
             UsesFullResolution = Optional(root, "usesFullResolution")?.GetBoolean(),
@@ -57,7 +61,7 @@ internal static class ProfileFile
     /// <inheritdoc cref="JsonFile.Encode"/>
     public static byte[] Encode(ConnectionProfile profile, ReadOnlyMemory<byte>? existing) => JsonFile.Encode(old => new()
     {
-        ["schema"] = ConnectionProfile.CurrentSchema,
+        ["schema"] = profile.Schema,
         ["id"] = Text(profile.Id),
         ["kind"] = profile.Kind switch
         {
@@ -78,10 +82,14 @@ internal static class ProfileFile
             })
             : null,
         ["sharesClipboard"] = profile.SharesClipboard,
+        ["sshTunnel"] = profile.SshTunnel is { } sshTunnel ? Text(sshTunnel) : null,
+        ["login"] = profile.Login is { } login ? Text(login) : null,
+        ["order"] = profile.Order,
+        ["favorite"] = profile.IsFavorite ? true : null,
         ["folder"] = profile.Folder is { } folder ? Text(folder) : null,
         ["windowsKeyboard"] = profile.Keyboard == KeyMapping.Swapped ? "swapped" : null,
         ["usesFullResolution"] = profile.UsesFullResolution,
         ["usesDeviceKey"] = profile.UsesDeviceKey,
         ["importedKey"] = profile.ImportedKey is { } key ? Text(key) : null,
-    }, existing, "Připojení");
+    }, existing, "Připojení", ConnectionProfile.CurrentSchema);
 }

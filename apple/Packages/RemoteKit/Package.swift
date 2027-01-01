@@ -10,6 +10,7 @@ let package = Package(
     products: [
         .library(name: "RemoteKit", targets: ["RemoteKit"]),
         .library(name: "RemoteSurface", targets: ["RemoteSurface"]),
+        .library(name: "Updates", targets: ["Updates"]),
     ],
     dependencies: [
         .package(path: "\(vendor)/RemoteDesktopCore"),
@@ -56,6 +57,9 @@ let package = Package(
             ],
             swiftSettings: [.defaultIsolation(MainActor.self)]
         ),
+        // Aktualizace aplikace pro Mac z GitHubu.
+        .target(name: "Updates"),
+        .testTarget(name: "UpdatesTests", dependencies: ["Updates"]),
         .testTarget(
             name: "RemoteSurfaceTests",
             dependencies: [

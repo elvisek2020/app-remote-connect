@@ -1,0 +1,32 @@
+<!-- SSH klíč na jednom řádku; všechno, co s ním jde dělat, je v nabídce. -->
+<UserControl x:Class="RemoteApps.Win.Views.KeyCard"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Focusable="False">
+    <Border Padding="12,5,5,5" CornerRadius="6" Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
+            BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}" BorderThickness="1">
+        <StackPanel>
+            <DockPanel>
+                <TextBlock Text="&#xE8D7;" FontFamily="{StaticResource Icons}" FontSize="16" VerticalAlignment="Center" Margin="0,0,12,0"
+                           Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}" />
+                <Button x:Name="MoreButton" DockPanel.Dock="Right" Click="OnMore" VerticalAlignment="Center" Margin="8,0,0,0" ToolTip="Možnosti klíče"
+                        Background="Transparent" BorderBrush="Transparent" Content="&#xE712;" FontFamily="{StaticResource Icons}">
+                    <Button.ContextMenu>
+                        <ContextMenu Placement="Bottom">
+                            <MenuItem Header="_Zkopírovat veřejný klíč" Click="OnCopy" />
+                            <MenuItem x:Name="FingerprintItem" Click="OnFingerprint" />
+                            <Separator x:Name="DeleteSeparator" />
+                            <MenuItem x:Name="DeleteItem" Header="_Smazat klíč…" Click="OnDelete" />
+                        </ContextMenu>
+                    </Button.ContextMenu>
+                </Button>
+                <StackPanel VerticalAlignment="Center">
+                    <TextBlock x:Name="KeyName" TextTrimming="CharacterEllipsis" />
+                    <TextBlock x:Name="Detail" FontSize="12" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                               AutomationProperties.LiveSetting="Polite" />
+                </StackPanel>
+            </DockPanel>
+            <TextBox x:Name="FullFingerprint" Visibility="Collapsed" IsReadOnly="True" TextWrapping="Wrap" FontFamily="Cascadia Mono, Consolas" FontSize="12" Margin="0,4,7,4"
+                     AutomationProperties.Name="Otisk klíče" />
+        </StackPanel>
+    </Border>
+</UserControl>

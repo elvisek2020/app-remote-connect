@@ -8,12 +8,18 @@ namespace RemoteApps.Win.Platform;
 /// <summary>Hesla ve Správci přihlašovacích údajů Windows. Zůstávají na tomto počítači a účtu, do domény se nešíří.</summary>
 internal sealed unsafe class CredentialStore : ISecretStore
 {
-    private static string Target(Guid profile) => $"RemoteApps/screen-sharing/{profile:D}";
+    /// <summary>Jméno u připojení se nesmí změnit, uživatelé pod ním už hesla mají.</summary>
+    private static string Target(Guid id, SecretKind kind) => kind switch
+    {
+        SecretKind.Connection => $"RemoteApps/screen-sharing/{id:D}",
+        SecretKind.Login => $"RemoteApps/login/{id:D}",
+        _ => throw new ArgumentOutOfRangeException(nameof(kind)),
+    };
 
-    public SavedCredentials? Load(Guid profile)
+    public SavedCredentials? Load(Guid id, SecretKind kind = SecretKind.Connection)
     {
         Native.Credential* credential;
-        if (!Native.CredRead(Target(profile), Native.CredentialTypeGeneric, 0, &credential))
+        if (!Native.CredRead(Target(id, kind), Native.CredentialTypeGeneric, 0, &credential))
         {
             var error = Marshal.GetLastPInvokeError();
             return error == Native.ErrorNotFound ? null : throw Failure("přečíst", error);
@@ -33,7 +39,7 @@ internal sealed unsafe class CredentialStore : ISecretStore
         }
     }
 
-    public void Save(Guid profile, SavedCredentials credentials)
+    public void Save(Guid id, SavedCredentials credentials, SecretKind kind = SecretKind.Connection)
     {
         // Připnuté pole sběrač paměti nepřesune, takže po něm nikde nezůstane nesmazaná kopie.
         var blob = GC.AllocateArray<byte>(Encoding.UTF8.GetByteCount(credentials.Server) + 1 + Encoding.UTF8.GetByteCount(credentials.Password), pinned: true);
@@ -42,7 +48,7 @@ internal sealed unsafe class CredentialStore : ISecretStore
             if (blob.Length > Native.CredentialMaximumSize) throw new SecretStoreException("Heslo je pro Správce přihlašovacích údajů moc dlouhé.");
             var separator = Encoding.UTF8.GetBytes(credentials.Server, blob);
             Encoding.UTF8.GetBytes(credentials.Password, blob.AsSpan(separator + 1));
-            fixed (char* target = Target(profile), username = credentials.Username)
+            fixed (char* target = Target(id, kind), username = credentials.Username)
             fixed (byte* bytes = blob)
             {
                 var credential = new Native.Credential
@@ -63,9 +69,9 @@ internal sealed unsafe class CredentialStore : ISecretStore
         }
     }
 
-    public void Delete(Guid profile)
+    public void Delete(Guid id, SecretKind kind = SecretKind.Connection)
     {
-        if (Native.CredDelete(Target(profile), Native.CredentialTypeGeneric, 0)) return;
+        if (Native.CredDelete(Target(id, kind), Native.CredentialTypeGeneric, 0)) return;
         var error = Marshal.GetLastPInvokeError();
         if (error != Native.ErrorNotFound) throw Failure("smazat", error);
     }

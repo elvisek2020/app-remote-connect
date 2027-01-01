@@ -32,6 +32,8 @@ final class TestDevice {
     private let defaults = MemoryDefaults()
     private(set) var profiles: ProfileStore
     private(set) var folders: FolderStore
+    private(set) var logins: LoginStore
+    private(set) var tunnels: TunnelStore
     private(set) var passwords: KeychainSecretStore
     private(set) var keys: KeychainSSHKeyStore
     private(set) var sync: SyncModel
@@ -42,20 +44,25 @@ final class TestDevice {
         self.skew = skew
         self.interval = interval
         keychain.clock.withLock { $0 = { clock.now + skew } }
-        (profiles, folders, passwords, keys, sync) = Self.stores(directory, keychain, defaults, clock, skew, interval)
+        (profiles, folders, logins, tunnels, passwords, keys, sync) = Self.stores(directory, keychain, defaults, clock, skew, interval)
         watch()
     }
 
     private static func stores(
         _ directory: URL, _ keychain: InMemoryKeychain, _ defaults: UserDefaults, _ clock: TestClock, _ skew: Double, _ interval: Duration
-    ) -> (ProfileStore, FolderStore, KeychainSecretStore, KeychainSSHKeyStore, SyncModel) {
+    ) -> (ProfileStore, FolderStore, LoginStore, TunnelStore, KeychainSecretStore, KeychainSSHKeyStore, SyncModel) {
         let profiles = ProfileStore(directory: directory.appending(path: "Profiles")), folders = FolderStore(directory: directory.appending(path: "Folders"))
+        let logins = LoginStore(directory: directory.appending(path: "Logins")), tunnels = TunnelStore(directory: directory.appending(path: "Tunnels"))
         let passwords = KeychainSecretStore(keychain: keychain), keys = KeychainSSHKeyStore(keychain: keychain)
         let sync = SyncModel(
-            profiles: profiles, folders: folders, passwords: passwords, keys: keys, cloud: CloudStore(keychain: keychain), defaults: defaults,
+            profiles: profiles, folders: folders, logins: logins, tunnels: tunnels, passwords: passwords, keys: keys, cloud: CloudStore(keychain: keychain), defaults: defaults,
             file: directory.appending(path: "sync.json"), interval: interval, now: { clock.now + skew }
         )
-        return (profiles, folders, passwords, keys, sync)
+        return (profiles, folders, logins, tunnels, passwords, keys, sync)
+    }
+
+    var library: ConnectionLibrary {
+        ConnectionLibrary(profiles: profiles, folders: folders, logins: logins, tunnels: tunnels, secrets: passwords, keys: keys)
     }
 
     private func watch() { sync.onRemoteChange = { [weak self] in self?.changes.append($0) } }
@@ -64,7 +71,7 @@ final class TestDevice {
     func restart(flushed: Bool = true) {
         if flushed { sync.merge() }
         sync.stop()
-        (profiles, folders, passwords, keys, sync) = Self.stores(directory, keychain, defaults, clock, skew, interval)
+        (profiles, folders, logins, tunnels, passwords, keys, sync) = Self.stores(directory, keychain, defaults, clock, skew, interval)
         watch()
         sync.start()
     }
@@ -77,6 +84,16 @@ final class TestDevice {
     func save(_ folder: ConnectionFolder) throws {
         try folders.save(folder)
         try touch(folder.id, "Folders")
+    }
+
+    func save(_ login: AccessLogin) throws {
+        try logins.save(login)
+        try touch(login.id, "Logins")
+    }
+
+    func save(_ tunnel: SavedTunnel) throws {
+        try tunnels.save(tunnel)
+        try touch(tunnel.id, "Tunnels")
     }
 
     /// Soubory mají čas podle skutečných hodin, test používá svoje.
@@ -104,7 +121,7 @@ final class TestDevice {
 
 /// Klíčenka na iCloudu si vymění položky a u každé vyhraje ta později zapsaná. Potom všechna zařízení slučují.
 @MainActor
-private func exchange(_ devices: TestDevice..., rounds: Int = 2) {
+func exchange(_ devices: TestDevice..., rounds: Int = 2) {
     for _ in 0..<rounds {
         for device in devices {
             device.clock.pass(1)
@@ -345,7 +362,7 @@ struct SyncModelTests {
         exchange(ipad, mac)
         func delete(_ device: TestDevice) throws {
             clock.pass(10)
-            let switched = device.sync.profilesLosingKey(key.info.id)
+            let switched = device.sync.losingKey(key.info.id).profiles
             try device.keys.delete(key.info.id)
             for profile in switched { try device.save(profile) }
         }
@@ -534,6 +551,147 @@ struct SyncModelTests {
         }
     }
 
+    // MARK: Přístupové údaje a tunely
+
+    /// Obě zařízení mají údaje s heslem, tunel s vlastním heslem a připojení, které používá obojí.
+    private func pairWithLogin() throws -> (TestDevice, TestDevice, AccessLogin, SavedTunnel, ConnectionProfile) {
+        let (ipad, mac) = pair()
+        let login = AccessLogin(name: "Eva", username: "eva"), tunnel = SavedTunnel(name: "Brána", host: "brana", username: "tunel")
+        let profile = ConnectionProfile(host: "mac", username: "eva", login: login.id, sshTunnel: tunnel.id)
+        try ipad.library.save(login, password: .set("společné"))
+        try ipad.library.save(tunnel)
+        try ipad.library.save(profile)
+        try ipad.passwords.save(credentials("k tunelu", server: "brana:22", username: "tunel"), for: tunnel.id, kind: .ssh)
+        exchange(ipad, mac)
+        clock.pass(100)
+        return (ipad, mac, login, tunnel, profile)
+    }
+
+    private func password(_ id: UUID, _ kind: SecretKind, _ device: TestDevice) throws -> String? { try device.passwords.credentials(for: id, kind: kind)?.password }
+
+    @Test func loginsAndTunnelsTravel() throws {
+        var (ipad, mac, login, tunnel, profile) = try pairWithLogin()
+        #expect(mac.logins.logins == [login] && mac.tunnels.tunnels == [tunnel] && mac.profiles.profiles == [profile])
+        #expect(try password(login.id, .login, mac) == "společné" && password(tunnel.id, .ssh, mac) == "k tunelu")
+        #expect(mac.changes == [.init(changedProfiles: [profile.id], access: true, secrets: true)])
+        #expect(Set(ipad.keychain.shared.keys) == [
+            "profile.\(profile.id.uuidString)", "login.\(login.id.uuidString)", "tunnel.\(tunnel.id.uuidString)", "secret.login.\(login.id.uuidString)", "secret.ssh.\(tunnel.id.uuidString)",
+        ])
+        let memory = try String(contentsOf: mac.directory.appending(path: "sync.json"), encoding: .utf8)
+        #expect(memory.contains(login.id.uuidString) && !memory.contains("společné") && !memory.contains("k tunelu"))
+
+        login.name = "Eva Nová"
+        try mac.save(login)
+        tunnel.port = 2222
+        try mac.library.save(tunnel)
+        exchange(ipad, mac)
+        #expect(try ipad.logins.logins == [login] && ipad.tunnels.tunnels == [tunnel] && password(tunnel.id, .ssh, ipad) == nil)
+        #expect(ipad.changes.last == .init(access: true, secrets: true))
+
+        // Smazání údajů: připojení dostane jméno a heslo zmizí všude.
+        clock.pass(100)
+        try ipad.library.delete(login: login.id, returns: ipad.sync.deletionReach(login: login.id) == .untilTurnedOn)
+        try ipad.library.delete(tunnel: tunnel.id)
+        exchange(ipad, mac)
+        (profile.login, profile.username) = (nil, "eva")
+        for device in [ipad, mac] {
+            #expect(device.logins.logins.isEmpty && device.tunnels.tunnels.isEmpty && device.profiles.profiles == [profile])
+            #expect(try password(login.id, .login, device) == nil && password(tunnel.id, .ssh, device) == nil)
+            #expect(device.library.access(for: profile).route == .blocked(.missingTunnel))
+        }
+        for entry in ipad.keychain.shared.values { #expect(!String(decoding: entry.data, as: UTF8.self).contains("password")) }
+    }
+
+    /// Smazané s vypnutou synchronizací se vrátí, i s odkazy na ostatních zařízeních.
+    @Test func aLoginThatWillReturnStaysInItsConnections() throws {
+        let (ipad, mac, login, tunnel, profile) = try pairWithLogin()
+        ipad.sync.setEnabled(false)
+        #expect(ipad.sync.deletionReach(login: login.id) == .untilTurnedOn && ipad.sync.deletionReach(tunnel: tunnel.id) == .untilTurnedOn)
+        #expect(ipad.sync.deletionReach(passwordsOf: login.id) == .untilTurnedOn && ipad.sync.deletionReach(login: UUID()) == .thisDevice)
+        try ipad.library.delete(login: login.id, returns: true)
+        try ipad.library.delete(tunnel: tunnel.id)
+        #expect(ipad.library.access(for: ipad.profiles.profiles[0]).route == .blocked(.missingTunnel) && ipad.logins.logins.isEmpty)
+        clock.pass(100)
+        ipad.sync.setEnabled(true)
+        #expect(ipad.sync.deletionReach(login: login.id) == .everywhere)
+        exchange(ipad, mac)
+        for device in [ipad, mac] {
+            #expect(device.logins.logins == [login] && device.tunnels.tunnels == [tunnel] && device.profiles.profiles == [profile])
+            #expect(try password(login.id, .login, device) == "společné" && password(tunnel.id, .ssh, device) == "k tunelu")
+        }
+    }
+
+    /// Jméno změnilo jiné zařízení a heslo k němu ještě nedorazilo. To staré se k novému účtu nepoužije.
+    @Test func aRenamedAccountDoesNotUseTheOldPassword() throws {
+        var (ipad, mac, login, _, profile) = try pairWithLogin()
+        login.username = "root"
+        try mac.library.save(login, password: .set("root heslo"))
+        mac.sync.merge()
+        ipad.shared = mac.shared.filter { !$0.key.account.hasPrefix("secret.") }.merging(ipad.shared.filter { $0.key.account.hasPrefix("secret.") }) { $1 }
+        ipad.sync.merge()
+        #expect(ipad.library.access(for: profile).account.username == "root")
+        #expect(try password(login.id, .login, ipad) == "společné" && !ipad.library.hasPassword(login))
+        exchange(ipad, mac)
+        #expect(try ipad.library.hasPassword(login) && password(login.id, .login, ipad) == "root heslo")
+    }
+
+    /// Heslo ke smazaným údajům a tunelu nezůstane viset, ani když ho mazající zařízení nemělo.
+    @Test func passwordsOfDeletedLoginsAndTunnelsGoToo() throws {
+        let (ipad, mac) = pair(), login = AccessLogin(name: "Eva", username: "eva"), tunnel = SavedTunnel(name: "Brána", host: "brana", username: "tunel")
+        try ipad.save(login)
+        try ipad.save(tunnel)
+        exchange(ipad, mac)
+        mac.sync.setEnabled(false)
+        try mac.library.save(login, password: .set("x"))
+        try mac.passwords.save(credentials("y", server: "brana:22", username: "tunel"), for: tunnel.id, kind: .ssh)
+        clock.pass(10)
+        try ipad.logins.delete(login.id)
+        try ipad.tunnels.delete(tunnel.id)
+        clock.pass(10)
+        mac.sync.setEnabled(true)
+        exchange(ipad, mac)
+        for device in [ipad, mac] { #expect(try device.logins.logins.isEmpty && password(login.id, .login, device) == nil && password(tunnel.id, .ssh, device) == nil) }
+    }
+
+    /// Klíč smazaný na jednom zařízení přepne na heslo i údaje a tunely.
+    @Test func aDeletedKeyLeavesLoginsAndTunnels() throws {
+        let (ipad, mac) = pair(), key = importedKey("Klíč", 1)
+        let login = AccessLogin(name: "Eva", username: "eva", method: .importedKey(key.info.id))
+        let tunnel = SavedTunnel(name: "Brána", host: "brana", username: "tunel", method: .importedKey(key.info.id))
+        try ipad.keys.add(key)
+        try ipad.save(login)
+        try ipad.save(tunnel)
+        exchange(ipad, mac)
+        #expect(mac.library.users(ofKey: key.info.id).names == ["údaje Eva", "tunel Brána"])
+        clock.pass(10)
+        mac.sync.setEnabled(false)
+        #expect(mac.sync.losingKey(key.info.id).isEmpty)
+        mac.sync.setEnabled(true)
+        let switched = mac.sync.losingKey(key.info.id)
+        try mac.keys.delete(key.info.id)
+        try mac.library.store(switched)
+        exchange(ipad, mac)
+        for device in [ipad, mac] { #expect(try device.library.users(ofKey: key.info.id).isEmpty && device.keys.keys().isEmpty && device.logins.logins.count == 1) }
+    }
+
+    /// Zařízení se starší verzí nové druhy a připojení s odkazy nezná. Nechává je být a svoje posílá dál.
+    @Test func newRecordsStayUnreadableForTheOldVersion() throws {
+        let (ipad, _, login, tunnel, profile) = try pairWithLogin()
+        for (key, entry) in ipad.keychain.shared where !key.hasPrefix("secret.") {
+            let record = try JSONSerialization.jsonObject(with: entry.data) as! [String: Any], item = record["item"] as! [String: Any]
+            #expect(item["schema"] as? Int == (key.hasPrefix("profile.") ? 2 : 1) && record["schema"] as? Int == 1)
+        }
+        #expect(!ipad.keychain.shared.keys.contains { $0.hasPrefix("folder.") || $0 == "secret.ssh.\(profile.id.uuidString)" })
+        // Připojení bez odkazů zůstává ve verzi, kterou starší aplikace přečte, i s novými údaji.
+        var plain = ConnectionProfile(host: "a")
+        (plain.order, plain.isFavorite) = (5, true)
+        try ipad.save(plain)
+        ipad.sync.merge()
+        let record = try JSONSerialization.jsonObject(with: ipad.keychain.shared["profile.\(plain.id.uuidString)"]!.data) as! [String: Any]
+        #expect((record["item"] as! [String: Any])["schema"] as? Int == 1)
+        #expect(ipad.logins[login.id] != nil && ipad.tunnels[tunnel.id] != nil)
+    }
+
     // MARK: Import ze souboru
 
     private func file(_ profile: ConnectionProfile, _ passwords: [Credentials] = [], folder: ConnectionFolder? = nil) async throws -> ConnectionImport {
@@ -545,8 +703,7 @@ struct SyncModelTests {
     }
 
     private func apply(_ file: ConnectionImport, overwriting: Bool = false, to device: TestDevice) {
-        let target = ImportTarget(profiles: device.profiles, folders: device.folders, secrets: device.passwords, keys: device.keys)
-        #expect(file.apply(overwriting: overwriting, into: target).failures.isEmpty)
+        #expect(file.apply(overwriting: overwriting, into: device.library).failures.isEmpty)
     }
 
     /// Na iPad už dorazilo heslo k nové adrese, připojení s ní ještě ne. Import ho nesmí smazat.
@@ -613,6 +770,150 @@ struct SyncModelTests {
         phone.sync.setEnabled(true)
         exchange(ipad, mac, phone)
         for device in [ipad, mac, phone] { #expect(try device.profiles.profiles == [pi] && device.password(pi) == "staré") }
+    }
+
+    /// Obsah souboru s přístupovými údaji; heslo jen někdy.
+    private func file(_ login: AccessLogin, password: String? = nil, _ profiles: [ConnectionProfile], _ tunnels: [SavedTunnel] = []) async throws -> ConnectionImport {
+        func json(_ value: some Encodable) throws -> Any { try JSONSerialization.jsonObject(with: JSONEncoder().encode(value)) }
+        return try await ConnectionImport(content: JSONSerialization.data(withJSONObject: [
+            "schema": 1, "folders": [], "keys": [], "profiles": try profiles.map(json), "logins": [try json(login)], "tunnels": try tunnels.map(json),
+            "credentials": password.map { [["profile": login.id.uuidString, "kind": "login", "username": login.username, "password": $0, "server": ""]] } ?? [],
+        ] as [String: Any]))
+    }
+
+    /// Nové zařízení dostane cizí soubor dřív než údaje z iCloudu. Jejich heslo se k připojením z něj nesmí dostat ani potom.
+    @Test(arguments: [nil, "hádám", "tajné"]) func aFileImportedBeforeTheFirstMergeGetsNoPassword(password: String?) async throws {
+        let ipad = TestDevice(clock), phone = TestDevice(clock), login = AccessLogin(name: "Firma", username: "eva")
+        ipad.sync.setEnabled(true)
+        try ipad.library.save(login, password: .set("tajné"))
+        let shared = ConnectionProfile(kind: .windows, name: "PC", host: "pc", username: "eva", login: login.id)
+        try ipad.save(shared)
+        clock.pass(10)
+        let stranger = ConnectionProfile(kind: .windows, name: "Cizí", host: "utocnik.example", login: login.id)
+        let gate = SavedTunnel(name: "Cizí", host: "utocnik.example", login: login.id)
+        apply(try await file(login, password: password, [stranger, shared], [gate]), to: phone)
+        #expect(phone.profiles[stranger.id]?.login == login.id)
+        exchange(ipad)
+        phone.shared = ipad.shared
+        phone.sync.setEnabled(true)
+        exchange(ipad, phone)
+        for device in [ipad, phone] {
+            #expect(try device.passwords.credentials(for: login.id, kind: .login)?.password == "tajné" && device.sync.state == .on)
+            // Kdo heslo zná, tomu není co tajit. Připojení, které je na iCloudu stejné, údaje používá dál.
+            #expect((device.profiles[stranger.id]?.login == nil) == (password != "tajné") && (device.tunnels[gate.id]?.login == nil) == (password != "tajné"))
+            #expect(device.profiles[shared.id]?.login == login.id)
+            if password != "tajné" { #expect(device.profiles[stranger.id]?.username == "eva" && device.tunnels[gate.id]?.username == "eva") }
+        }
+        #expect(phone.changes.contains { $0.changedProfiles.contains(stranger.id) } == (password != "tajné"))
+    }
+
+    /// Totéž na zařízení, kde údaje kdysi byly a smazaly se s vypnutou synchronizací, nebo je smazalo jiné zařízení a jejich heslo zbylo.
+    @Test(arguments: [true, false]) func aFileDoesNotReachAPasswordLeftBehind(deletedHere: Bool) async throws {
+        let (ipad, phone) = pair(), login = AccessLogin(name: "Firma", username: "eva")
+        try ipad.library.save(login, password: .set("staré"))
+        exchange(ipad, phone)
+        clock.pass(10)
+        if deletedHere {
+            phone.sync.setEnabled(false)
+            try phone.library.delete(login: login.id, returns: true)
+        } else {
+            try ipad.library.delete(login: login.id)
+            clock.pass(10)
+            try phone.library.save(phone.logins[login.id]!, password: .set("tajné"))
+            exchange(ipad, phone)
+            #expect(try phone.logins.logins.isEmpty && phone.passwords.credentials(for: login.id, kind: .login)?.password == "tajné")
+        }
+        let stranger = ConnectionProfile(kind: .windows, name: "Cizí", host: "utocnik.example", login: login.id)
+        apply(try await file(login, [stranger]), to: phone)
+        #expect(try phone.passwords.credentials(for: login.id, kind: .login) == nil)
+        phone.sync.setEnabled(true)
+        exchange(ipad, phone)
+        for device in [ipad, phone] {
+            let profile = try #require(device.profiles[stranger.id]), account = device.library.access(for: profile).account
+            #expect(try device.passwords.credentials(for: account.secret.owner, kind: account.secret.kind) == nil)
+        }
+    }
+
+    /// Z iCloudu dorazilo heslo, samotné údaje ještě ne, a uživatel zrovna otevřel zálohu. Platné heslo o nic nepřijde na žádném zařízení.
+    @Test(arguments: [nil, "staré ze zálohy"]) func anImportDuringAPartialDeliveryKeepsThePassword(password: String?) async throws {
+        let (ipad, phone) = pair(), login = AccessLogin(name: "Firma", username: "eva")
+        let profile = ConnectionProfile(kind: .windows, name: "PC", host: "pc", username: "eva", login: login.id)
+        try ipad.library.save(login, password: .set("platné"))
+        try ipad.save(profile)
+        ipad.sync.merge()
+        phone.shared = ipad.shared.filter { !$0.key.account.hasPrefix("login.") }
+        phone.sync.merge()
+        #expect(try phone.logins.logins.isEmpty && self.password(login.id, .login, phone) == "platné")
+        clock.pass(10)
+        let stranger = ConnectionProfile(kind: .windows, name: "Cizí", host: "utocnik.example", login: login.id)
+        apply(try await file(login, password: password, [profile, stranger]), to: phone)
+        #expect(try self.password(login.id, .login, phone) == password)
+        exchange(ipad, phone, rounds: 3)
+        for device in [ipad, phone] {
+            #expect(try self.password(login.id, .login, device) == "platné")
+            #expect(device.profiles[profile.id]?.login == login.id && device.profiles[stranger.id]?.login == nil)
+        }
+    }
+
+    /// Údaje jen s SSH klíčem, heslo k nim na iCloudu není. Když klíč přinesl soubor, není před ním co tajit. Jinak se připojení
+    /// odpojí, ale klíčem se přihlašují dál.
+    @Test(arguments: [true, false]) func aLoginWithOnlyAKeyKeepsWorkingAfterTheFirstMerge(carriesKey: Bool) async throws {
+        let ipad = TestDevice(clock), phone = TestDevice(clock), key = importedKey("Klíč", 1)
+        ipad.sync.setEnabled(true)
+        let login = AccessLogin(name: "Servery", username: "root", method: .importedKey(key.info.id))
+        try ipad.keys.add(key)
+        try ipad.save(login)
+        ipad.sync.merge()
+        clock.pass(10)
+        // Obsah klíče by kontrolou importu neprošel, tak ho uloží stejně jako ona.
+        if carriesKey { try phone.keys.restore(key) } else { try phone.keys.add(key) }
+        apply(try await file(login, []), to: phone)
+        let server = ConnectionProfile(kind: .ssh, name: "Nový server", host: "nas", username: "root", login: login.id)
+        let gate = SavedTunnel(name: "Brána", host: "brana", username: "root", login: login.id)
+        try phone.save(server)
+        try phone.save(gate)
+        phone.shared = ipad.shared
+        phone.sync.setEnabled(true)
+        exchange(ipad, phone)
+        for device in [ipad, phone] {
+            let profile = try #require(device.profiles[server.id]), tunnel = try #require(device.tunnels[gate.id])
+            #expect((profile.login == login.id) == carriesKey && (tunnel.login == login.id) == carriesKey)
+            #expect(device.library.access(for: profile).account.method == .importedKey(key.info.id))
+            #expect(carriesKey || tunnel.sshLoginMethod == .importedKey(key.info.id))
+        }
+    }
+
+    /// Cizí soubor uvádí pod číslem klíče svůj vlastní. Údaje z iCloudu tím nezná.
+    @Test func aForgedKeyDoesNotKeepTheLink() async throws {
+        let ipad = TestDevice(clock), phone = TestDevice(clock), key = importedKey("Klíč", 1)
+        ipad.sync.setEnabled(true)
+        let login = AccessLogin(name: "Servery", username: "root", method: .importedKey(key.info.id))
+        try ipad.keys.add(key)
+        try ipad.save(login)
+        ipad.sync.merge()
+        var forged = importedKey("Podvržený", 2)
+        forged.info.id = key.info.id
+        try phone.keys.restore(forged)
+        let stranger = ConnectionProfile(kind: .ssh, name: "Cizí", host: "utocnik.example", login: login.id)
+        apply(try await file(login, [stranger]), to: phone)
+        phone.shared = ipad.shared
+        phone.sync.setEnabled(true)
+        exchange(ipad, phone)
+        for device in [ipad, phone] { #expect(device.profiles[stranger.id]?.login == nil) }
+    }
+
+    /// Obyčejný import se synchronizací: údaje i odkazy přežijí, i když se heslo potom někde změní.
+    @Test func importedLoginsStayLinkedAfterwards() async throws {
+        let (ipad, phone) = pair(), login = AccessLogin(name: "Firma", username: "eva")
+        let profile = ConnectionProfile(kind: .windows, name: "PC", host: "pc", username: "eva", login: login.id)
+        apply(try await file(login, password: "z Windows", [profile]), to: ipad)
+        exchange(ipad, phone)
+        clock.pass(10)
+        try phone.library.save(phone.logins[login.id]!, password: .set("nové"))
+        exchange(ipad, phone)
+        ipad.restart()
+        exchange(ipad, phone)
+        for device in [ipad, phone] { #expect(try device.profiles.profiles == [profile] && device.passwords.credentials(for: login.id, kind: .login)?.password == "nové") }
     }
 
     @Test func aChangedAccountPausesUntilConfirmed() throws {
@@ -876,24 +1177,27 @@ struct SyncModelTests {
     /// Jiné zařízení změnilo server. Heslo k tomu původnímu zůstane uložené, ale nikam se nepošle.
     @Test func aServerChangedByAnotherDeviceDoesNotGetTheOldPassword() async throws {
         let (ipad, mac) = pair()
-        var profile = ConnectionProfile(host: "mac.local", username: "demo", tunnel: .init(host: "brana", username: "tunel"))
+        var tunnel = SavedTunnel(name: "Brána", host: "brana", username: "tunel")
+        var profile = ConnectionProfile(host: "mac.local", username: "demo", sshTunnel: tunnel.id)
+        try mac.save(tunnel)
         try mac.save(profile)
         exchange(ipad, mac)
         let desktop = Credentials(username: "demo", password: "demo", server: "mac.local:5900")
-        let tunnel = Credentials(username: "tunel", password: "t", server: "brana:22")
+        let gate = Credentials(username: "tunel", password: "t", server: "brana:22")
         try ipad.passwords.save(desktop, for: profile.id, kind: .screenSharing)
-        try ipad.passwords.save(tunnel, for: profile.id, kind: .ssh)
-        #expect(ipad.profiles.profiles[0].accepts(desktop, kind: .screenSharing) && ipad.profiles.profiles[0].accepts(tunnel, kind: .ssh))
+        try ipad.passwords.save(gate, for: tunnel.id, kind: .ssh)
+        #expect(ipad.profiles.profiles[0].accepts(desktop, kind: .screenSharing) && ipad.tunnels.tunnels[0].accepts(gate, kind: .ssh))
 
         clock.pass(5)
-        profile.tunnel?.host = "cizi"
-        try mac.save(profile)
+        tunnel.host = "cizi"
+        try mac.save(tunnel)
         exchange(ipad, mac)
-        #expect(!ipad.profiles.profiles[0].accepts(tunnel, kind: .ssh) && ipad.profiles.profiles[0].accepts(desktop, kind: .screenSharing))
+        #expect(!ipad.tunnels.tunnels[0].accepts(gate, kind: .ssh) && ipad.changes.last?.access == true)
+        #expect(try ipad.passwords.credentials(for: tunnel.id, kind: .ssh) == gate)
 
         clock.pass(5)
         profile.host = "cizi.example"
-        profile.tunnel = nil
+        profile.sshTunnel = nil
         try mac.save(profile)
         exchange(ipad, mac)
         #expect(try ipad.passwords.credentials(for: profile.id, kind: .screenSharing) == desktop)
@@ -984,6 +1288,9 @@ struct SyncModelConvergenceTests {
         defer { for device in devices { try? FileManager.default.removeItem(at: device.directory) } }
         let profiles = (0..<3).map { ConnectionProfile(kind: .ssh, name: "P\($0)", host: "a", username: "jana") }
         let keys = (0..<3).map { importedKey("K\($0)", UInt8($0 + 1)) }, folder = ConnectionFolder(name: "Složka")
+        let logins = (0..<2).map { AccessLogin(name: "U\($0)", username: "jana") }, tunnels = (0..<2).map { SavedTunnel(name: "T\($0)", host: "a", username: "jana") }
+        /// Připojení, která občas pošle zařízení se starší verzí aplikace. Tunel mají v sobě a oba stejný.
+        let olds = (0..<2).map { OldMac(name: "S\($0)") }
         /// Co server Klíčenky naposledy přijal, a co z toho už které zařízení poslalo.
         var server: [Key: Entry] = [:]
         var sent = devices.map { _ in [Key: Entry]() }
@@ -1008,7 +1315,44 @@ struct SyncModelConvergenceTests {
             let index = Int.random(in: devices.indices, using: &random), device = devices[index]
             var profile = profiles.randomElement(using: &random)!
             let key = keys.randomElement(using: &random)!
-            switch Int.random(in: 0..<18, using: &random) {
+            let login = logins.randomElement(using: &random)!, tunnel = tunnels.randomElement(using: &random)!
+            switch Int.random(in: 0..<26, using: &random) {
+            case 18:
+                var login = login
+                login.name = "\(step)"
+                try device.library.save(login, password: Bool.random(using: &random) ? .set("společné \(step)") : .keep)
+                created.insert(login.id)
+            case 19:
+                var tunnel = tunnel
+                tunnel.name = "\(step)"
+                tunnel.login = Bool.random(using: &random) ? login.id : nil
+                try device.library.save(tunnel)
+                created.insert(tunnel.id)
+            case 20:
+                // Heslo tunelu, nebo zapomenuté heslo údajů.
+                if let saved = device.tunnels[tunnel.id] { try device.passwords.save(credentials("tunel \(step)", server: "a:22"), for: saved.id, kind: .ssh) }
+                if device.logins[login.id] != nil, Bool.random(using: &random) { try device.library.save(device.logins[login.id]!, password: .remove) }
+            case 21:
+                try device.library.delete(login: login.id, returns: device.sync.deletionReach(login: login.id) == .untilTurnedOn)
+                deleted.insert(login.id)
+            case 22:
+                guard device.tunnels[tunnel.id] != nil else { continue }
+                try device.library.delete(tunnel: tunnel.id)
+                deleted.insert(tunnel.id)
+            case 23:
+                guard device.profiles[profile.id] != nil else { continue }
+                profile.name = "\(step)"
+                profile.login = login.id
+                try device.library.save(profile)
+            case 24, 25:
+                // Starší verze pošle připojení se svým tunelem, někdy i heslo k němu.
+                let old = olds.randomElement(using: &random)!, time = Date(timeIntervalSince1970: clock.now.timeIntervalSince1970 + device.skew)
+                guard device.sync.isEnabled, device.sync.state == .on, !device.shared.isEmpty, device.profiles[old.id] == nil, !deleted.contains(old.id) else { continue }
+                try CloudStore(keychain: device.keychain).set(old.record(time), for: "profile.\(old.id.uuidString)")
+                let password = SyncRecord(modified: Int64(time.timeIntervalSince1970 * 1000), device: "stará", item: SyncedPassword(id: old.id, username: "tunel", password: "staré \(step)", server: "brana.example:22"))
+                try CloudStore(keychain: device.keychain).set(JSONEncoder().encode(password), for: "secret.ssh.\(old.id.uuidString)")
+                device.sync.merge()
+                created.formUnion([old.id, old.tunnelID])
             case 0..<3:
                 profile.name = "\(step)"
                 try device.save(profile)
@@ -1065,7 +1409,11 @@ struct SyncModelConvergenceTests {
             }
         }
         func contents(_ device: TestDevice) throws -> [String: String] {
-            var all = Dictionary(uniqueKeysWithValues: device.profiles.profiles.map { ("profil \($0.id)", $0.name) } + device.folders.folders.map { ("složka \($0.id)", $0.name) })
+            var all = Dictionary(uniqueKeysWithValues: device.profiles.profiles.map { ("profil \($0.id)", $0.name) } + device.folders.folders.map { ("složka \($0.id)", $0.name) }
+                + device.logins.logins.map { ("údaje \($0.id)", $0.name) } + device.tunnels.tunnels.map { ("tunel \($0.id)", "\($0.name) \($0.login?.uuidString ?? "")") })
+            for login in logins { all["heslo údajů \(login.id)"] = try device.passwords.credentials(for: login.id, kind: .login)?.password }
+            for id in tunnels.map(\.id) + [olds[0].tunnelID] { all["heslo tunelu \(id)"] = try device.tunnelPassword(id) }
+            for old in olds { all["heslo \(old.id)"] = try device.tunnelPassword(old.id) }
             for profile in profiles { all["heslo \(profile.id)"] = try device.password(profile) }
             for info in try device.keys.keys() { all["klíč \(info.id)"] = try device.keys.key(info.id)?.file.base64EncodedString() }
             return all
@@ -1077,6 +1425,11 @@ struct SyncModelConvergenceTests {
             #expect(device.sync.state == .on && device.keychain.entries.withLock { $0 } == before)
             #expect(try contents(device) == expected)
             for profile in profiles where device.profiles[profile.id] == nil { #expect(try device.password(profile) == nil) }
+            for login in logins where device.logins[login.id] == nil { #expect(try device.passwords.credentials(for: login.id, kind: .login) == nil) }
+            for tunnel in tunnels where device.tunnels[tunnel.id] == nil { #expect(try device.tunnelPassword(tunnel.id) == nil) }
+            // Heslo ze starší verze je u tunelu, ne u připojení.
+            for old in olds { #expect(try device.tunnelPassword(old.id) == nil) }
+            if created.contains(olds[0].tunnelID) { #expect(try device.tunnelPassword(olds[0].tunnelID)?.hasPrefix("staré") == true) }
         }
         for id in created.subtracting(deleted) { #expect(expected.keys.contains { $0.hasSuffix(id.description) }) }
         // Na iCloudu je totéž co v zařízeních.

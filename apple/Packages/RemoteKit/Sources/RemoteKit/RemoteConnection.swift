@@ -8,11 +8,17 @@ public protocol RemoteConnection: AnyObject {
     var profile: ConnectionProfile { get }
     var phase: SessionModel.Phase { get }
     var login: LoginBroker { get }
+    /// Účty a tunel, se kterými se připojoval poslední pokus.
+    var access: ConnectionAccess { get }
+    /// Proč se SSH klíč nedal při posledním pokusu použít. Nic neříká o tom, jestli ho server zná.
+    var keyFailure: String? { get }
     /// Sdělení, které spojení nepřerušuje.
     var notice: String? { get set }
 
     func connect()
     func close() async
+    /// Klíč byl smazaný: běžící relace pokračuje, ale znovu se jím nepřihlásí.
+    func forgetImportedKey()
 }
 
 extension RemoteConnection {

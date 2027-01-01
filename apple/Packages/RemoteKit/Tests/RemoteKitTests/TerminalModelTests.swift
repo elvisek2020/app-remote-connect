@@ -288,14 +288,8 @@ struct DeviceKeyTests {
         #expect(key.authorizedKeysLine(comment: "").hasPrefix("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI"))
     }
 
-    @Test @MainActor func sshProfiles() {
-        let old = ConnectionProfile(kind: .ssh, host: "pi", username: "pi")
-        #expect(old.port == 22 && old.isComplete && old.identityServer == Endpoint(host: "pi", port: 22))
-        var new = old
-        new.port = 2222
-        #expect(new.invalidatedSecrets(comparedTo: old).contains(.ssh))
-        new = old
-        new.username = "root"
-        #expect(new.invalidatedSecrets(comparedTo: old).contains(.ssh))
+    @Test func sshProfiles() {
+        let profile = ConnectionProfile(kind: .ssh, host: "pi", username: "pi")
+        #expect(profile.port == 22 && profile.isComplete && ConnectionAccess(profile).identityServer == Endpoint(host: "pi", port: 22))
     }
 }

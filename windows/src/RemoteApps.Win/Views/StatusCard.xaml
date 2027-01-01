@@ -36,6 +36,7 @@
                     <PasswordBox x:Name="LoginPassword" PasswordChanged="OnLoginPasswordChanged" />
                     <CheckBox x:Name="LoginRemember" Content="U_ložit heslo v tomto počítači" IsChecked="True" Margin="0,12,0,0"
                               ToolTip="Heslo uloží Správce přihlašovacích údajů Windows." />
+                    <TextBlock x:Name="LoginShared" TextWrapping="Wrap" FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                     <Grid Margin="0,20,0,0">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />

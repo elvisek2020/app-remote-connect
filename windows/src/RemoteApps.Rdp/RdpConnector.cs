@@ -22,7 +22,7 @@ public static class RdpConnector
     {
         var server = request.Profile.Endpoint;
         // Tunel se nesmí tiše obejít přímým spojením.
-        if (request.Profile.Tunnel is not null) throw new ConnectionFailedException(FailureKind.UnsupportedServer, "RDP přes SSH tunel aplikace zatím neumí.");
+        if (request.Profile.UsesTunnel) throw new ConnectionFailedException(FailureKind.UnsupportedServer, "RDP přes SSH tunel aplikace zatím neumí.");
         try
         {
             progress.Report(ConnectionPhase.ReachingHost);

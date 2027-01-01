@@ -84,6 +84,39 @@ public sealed class TerminalControllerTests
         _ui.Until("úklid", () => terminal.IsDisposed);
     }
 
+    // Přístupové údaje
+
+    [Fact]
+    public void ASharedLoginBringsItsAccountKeyAndPassphrase()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"remotekit-{Guid.NewGuid():N}");
+        try
+        {
+            var key = Guid.NewGuid();
+            _keys.Save(new(new(key, "Klíč", "ssh-ed25519", [1], false), [1], "heslo ke klíči"));
+            var login = new SharedLogin { Name = "Servery", Username = "root", ImportedKey = key };
+            var logins = new LoginStore(directory, _secrets);
+            logins.Save(login, _password);
+            ConnectRequest? request = null;
+            string? passphrase = null;
+            _before = async (prompts, cancellation) => { passphrase = await prompts.PassphraseAsync(new("Klíč", 1), cancellation); return false; };
+            var controller = new TerminalController(_profile with { Username = "", Login = login.Id }, new((seen, size, progress, cancellation) =>
+            {
+                request = seen;
+                return Connector(seen, size, progress, cancellation);
+            }, _secrets, _ui) { Keys = _keys, Logins = logins, Time = _time });
+            controller.Connect();
+            _ui.Until("připojení", () => controller.State is SessionState.Connected);
+            Assert.Equal(("root", new SshLoginMethod.ImportedKey(key), "heslo ke klíči"), (request!.Profile.Username, request.Profile.SshLogin, passphrase));
+
+            // Bez údajů a bez vlastního účtu není kam se hlásit.
+            var lost = new TerminalController(_profile with { Username = "", Login = Guid.NewGuid() }, new(Connector, _secrets, _ui) { Logins = logins });
+            lost.Connect();
+            Assert.IsType<SessionState.Failed>(lost.State);
+        }
+        finally { Directory.Delete(directory, true); }
+    }
+
     // Připojení
 
     [Fact]

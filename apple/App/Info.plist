@@ -32,13 +32,15 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>0.1</string>
+	<string>$(MARKETING_VERSION)</string>
 	<key>CFBundleVersion</key>
-	<string>1</string>
+	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>LSSupportsOpeningDocumentsInPlace</key>
 	<true/>
 	<key>NSFaceIDUsageDescription</key>
 	<string>Před exportem hesel a SSH klíčů se ověří, že jsi to ty.</string>
+	<key>NSHumanReadableCopyright</key>
+	<string>© 2026 ElvisEK</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>RemoteApps se přes místní síť připojuje k tvým počítačům.</string>
 	<key>UIApplicationSceneManifest</key>

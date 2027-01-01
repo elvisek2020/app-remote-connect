@@ -19,43 +19,24 @@ struct ImportView: View {
 
     /// Víc názvů než tolik nikdo číst nebude.
     private static let listed = 12
+    /// Cizí soubor se nesmí dostat k heslu, které už tu je.
+    private static let withoutLogin = "Bez přístupových údajů, zůstane jen jméno"
 
     var body: some View {
-        NavigationStack {
-            Form {
-                if let result { summary(result) } else if let preview { choices(preview) } else { unlock }
-                if let problem {
-                    Section { Label(problem, systemImage: "exclamationmark.triangle").foregroundStyle(.red) }
-                }
-            }
-            .formStyle(.grouped)
-            .navigationTitle("Import připojení")
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            #endif
-            .toolbar {
-                if result == nil {
-                    ToolbarItem(placement: .cancellationAction) { Button("Zrušit") { dismiss() } }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    if result != nil {
-                        Button("Hotovo") { dismiss() }
-                    } else if work != nil {
-                        ProgressView()
-                    } else if let preview {
-                        Button("Importovat", action: save).disabled(isEmpty(preview))
-                    } else {
-                        Button("Otevřít", action: open).disabled(password.isEmpty)
-                    }
-                }
+        FormSheet(title: "Import připojení", height: preview == nil && result == nil ? nil : 440, cancel: result == nil ? { dismiss() } : nil, confirm: confirm) {
+            if let result { summary(result) } else if let preview { choices(preview) } else { unlock }
+            if let problem {
+                Section { Label(problem, systemImage: "exclamationmark.triangle").foregroundStyle(.red) }
             }
         }
-        .interactiveDismissDisabled(work != nil)
         .onDisappear { work?.cancel() }
         .onChange(of: overwrites) { show() }
-        #if os(macOS)
-        .frame(width: 440, height: 440)
-        #endif
+    }
+
+    private var confirm: FormAction {
+        if result != nil { return .init(title: "Hotovo") { dismiss() } }
+        if let preview { return .init(title: "Importovat", isEnabled: !isEmpty(preview), isWorking: work != nil, perform: save) }
+        return .init(title: "Otevřít", isEnabled: !password.isEmpty, isWorking: work != nil, perform: open)
     }
 
     private var unlock: some View {
@@ -80,14 +61,17 @@ struct ImportView: View {
                 }
                 .pickerStyle(.inline).labelsHidden()
             } footer: {
-                Text("Přepsat znamená vzít ze souboru i adresu, účet a složku. Heslo, které v souboru není, zůstane, pokud se nezměnil server nebo účet.")
+                Text("Přepsat znamená vzít ze souboru i adresu, účet a složku, a stejně tak přístupové údaje a tunely. Heslo, které v souboru není, zůstane, pokud se nezměnil server nebo účet.")
             }
         }
         Section {
             count("Složky", preview.folderCount)
+            count("Přístupové údaje", preview.loginCount)
+            count("SSH tunely", preview.tunnelCount)
             count("Hesla", preview.passwordCount)
             count("SSH klíče", preview.keyCount)
             if preview.withoutKeyCount > 0 { count("Bez svého SSH klíče, přihlásí se heslem", preview.withoutKeyCount) }
+            if preview.withoutLoginCount > 0 { count(Self.withoutLogin, preview.withoutLoginCount) }
         } header: {
             Text("Spolu s nimi")
         } footer: {
@@ -95,6 +79,7 @@ struct ImportView: View {
                 Text(preview.skipped.isEmpty && !preview.existingProfiles.isEmpty ? "Není co importovat, všechno už tu je." : "Není co importovat.")
             }
         }
+        withoutTunnel(preview.withoutTunnel)
         if !preview.skipped.isEmpty {
             Section("Neuloží se") {
                 ForEach(ImportSkip.allCases.filter { preview.skipped[$0] != nil }, id: \.self) { count($0.text, preview.skipped[$0] ?? 0) }
@@ -112,16 +97,34 @@ struct ImportView: View {
                 if result.overwritten > 0 { count("Přepsaná", result.overwritten) }
                 if result.kept > 0 { count("Beze změny", result.kept) }
                 count("Složky", result.folders)
+                count("Přístupové údaje", result.logins)
+                count("SSH tunely", result.tunnels)
                 count("Hesla", result.passwords)
                 count("SSH klíče", result.keys)
                 if result.withoutKey > 0 { count("Bez svého SSH klíče, přihlásí se heslem", result.withoutKey) }
+                if result.withoutLogin > 0 { count(Self.withoutLogin, result.withoutLogin) }
             } footer: {
-                Text("Při prvním připojení k SSH serveru nebo k Windows ověříš jejich otisk znovu.")
+                Text("Při prvním připojení přes SSH nebo Remote Desktop ověříš otisk znovu.")
             }
+            withoutTunnel(result.withoutTunnel)
             if !result.failures.isEmpty {
                 Section("Nepodařilo se uložit") {
                     ForEach(Array(result.failures.enumerated()), id: \.offset) { Text($0.element).font(.callout) }
                 }
+            }
+        }
+    }
+
+    /// Tunel, který si uživatel smazal, cizí soubor jeho připojením vrátit nesmí. O tom, že v nich chybí dál, se ale dozvědět musí.
+    @ViewBuilder private func withoutTunnel(_ names: [String]) -> some View {
+        if !names.isEmpty {
+            Section {
+                ForEach(Array(names.prefix(Self.listed).enumerated()), id: \.offset) { Text($0.element).lineLimit(1) }
+                if names.count > Self.listed { Text("a další (\(names.count - Self.listed))").foregroundStyle(.secondary) }
+            } header: {
+                Text("Dál jim chybí tunel")
+            } footer: {
+                Text("Jejich tunel tu není a ten ze souboru se ukládá jako nový. Pokud souboru věříš, vyber ho v nich.")
             }
         }
     }
@@ -146,6 +149,7 @@ struct ImportView: View {
 
     private func isEmpty(_ preview: ImportPreview) -> Bool {
         preview.newProfiles.isEmpty && !(overwrites && !preview.existingProfiles.isEmpty) && preview.folderCount == 0 && preview.keyCount == 0
+            && preview.loginCount == 0 && preview.tunnelCount == 0
     }
 
     private func open() {
@@ -187,10 +191,10 @@ struct ImportView: View {
 extension ImportSkip {
     fileprivate var text: String {
         switch self {
-        case .newerVersion: "Připojení a složky z novější verze aplikace"
+        case .newerVersion: "Položky z novější verze aplikace"
         case .unknownKind: "Položky, které tahle verze nezná"
-        case .invalid: "Připojení a složky s neplatnými údaji"
-        case .unreadableHere: "Připojení a složky, které tu jsou v poškozeném nebo novějším souboru"
+        case .invalid: "Položky s neplatnými údaji"
+        case .unreadableHere: "Položky, které tu jsou v poškozeném nebo novějším souboru"
         case .key: "SSH klíče, které neprošly kontrolou"
         case .foreignPassword: "Hesla, která patří jinému serveru nebo účtu"
         case .longPassword: "Hesla, která jsou moc dlouhá"

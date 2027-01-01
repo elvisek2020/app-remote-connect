@@ -10,6 +10,8 @@ public sealed record TerminalServices(TerminalConnector Connector, ISecretStore 
 {
     /// <summary>Odkud se bere uložené heslo k importovanému klíči.</summary>
     public ISshKeyStore? Keys { get; init; }
+    /// <inheritdoc cref="SessionServices.Logins"/>
+    public LoginStore? Logins { get; init; }
     public TimeProvider Time { get; init; } = TimeProvider.System;
     /// <summary>Prodlevy před pokusy o obnovení spojení; jejich počet je počet pokusů.</summary>
     public IReadOnlyList<TimeSpan> ReconnectDelays { get; init; } = SessionServices.StandardDelays;
@@ -51,7 +53,7 @@ public sealed class TerminalController : RemoteConnection<ITerminalSession>
 
     /// <exception cref="ArgumentException">Plocha patří do <see cref="SessionController"/>.</exception>
     public TerminalController(ConnectionProfile profile, TerminalServices services)
-        : base(profile, new(profile, services.Secrets, services.Ui, services.Keys), services.Ui, services.Time, services.ReconnectDelays)
+        : base(profile, new(profile, services.Secrets, services.Ui, services.Keys, services.Logins), services.Ui, services.Time, services.ReconnectDelays)
     {
         if (profile.Kind != ProfileKind.Ssh) throw new ArgumentException("Terminál umí jen SSH.", nameof(profile));
         _services = services;
@@ -130,7 +132,7 @@ public sealed class TerminalController : RemoteConnection<ITerminalSession>
 
     private protected override Func<IProgress<ConnectionPhase>, CancellationToken, Task<ITerminalSession>> PrepareToOpen(ISessionPrompts prompts)
     {
-        var request = new ConnectRequest(Profile, prompts);
+        var request = new ConnectRequest(Resolved, prompts);
         return (progress, cancellation) => _services.Connector(request, CurrentSize, progress, cancellation);
     }
 

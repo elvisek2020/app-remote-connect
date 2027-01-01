@@ -5,6 +5,14 @@ namespace RemoteApps.Kit;
 /// <summary>České texty ke stavům, které vrací jádro. Názvy a rady se liší podle toho, k čemu se aplikace připojovala.</summary>
 public static class Texts
 {
+    /// <summary>Jak se druh připojení jmenuje v celé aplikaci.</summary>
+    public static string Title(this ProfileKind kind) => kind switch
+    {
+        ProfileKind.Windows => "Remote Desktop",
+        ProfileKind.Ssh => "Terminal / SSH",
+        _ => "VNC / Apple Sharing",
+    };
+
     public static string Title(this ConnectionPhase phase, ProfileKind kind) => phase switch
     {
         ConnectionPhase.OpeningTunnel => "Otevírám SSH tunel",
@@ -117,7 +125,7 @@ public static class Texts
             "Zkontroluj adresu, port, síť nebo VPN a jestli na počítači běží SSH server. Na Macu je to Nastavení › Obecné › Sdílení › Vzdálené přihlášení.",
         FailureKind.TimedOut => "Zkus to znovu a zkontroluj, jestli port neblokuje firewall.",
         FailureKind.AuthenticationFailed =>
-            "Zkontroluj jméno a heslo. Pro přihlášení klíčem přidej veřejný klíč z úpravy připojení na server do souboru ~/.ssh/authorized_keys.",
+            "Zkontroluj jméno a heslo. Pro přihlášení klíčem přidej veřejný klíč na server do souboru ~/.ssh/authorized_keys. Zkopíruješ ho v úpravě připojení nebo v Přístupových údajích.",
         FailureKind.PermissionDenied => "Přihlášení prošlo, ale účet na serveru nemá povolený terminál.",
         FailureKind.UnsupportedServer => "Aplikace a server se neshodly na bezpečném šifrování nebo způsobu přihlášení. Nejspíš pomůže aktualizace serveru.",
         FailureKind.OtherProtocol => "Zkontroluj adresu a port. SSH obvykle používá port 22.",
@@ -165,18 +173,18 @@ public static class Texts
     };
 
     /// <summary>Proč se aplikace pro Windows k profilu nepřipojí, nebo null. Tunel se nesmí tiše obejít přímým
-    /// spojením, proto se profil s ním odmítne.</summary>
-    public static string? Limitation(ConnectionProfile profile) => profile is { Kind: ProfileKind.MacScreenSharing, Tunnel: not null }
-        ? "SSH tunel umí zatím jen aplikace pro Apple. Vypni ho v úpravě připojení, nebo použij VPN."
+    /// spojením, proto se profil s ním odmítne, ať je zapsaný po staru, nebo odkazem, i na tunel, který neexistuje.</summary>
+    public static string? Limitation(ConnectionProfile profile) => profile.UsesTunnel
+        ? "Tohle připojení vede přes SSH tunel a ten umí zatím jen aplikace pro Apple. Jestli se k počítači dostaneš jinak, třeba přes VPN, vypni tunel v úpravě připojení."
         : null;
 
     /// <summary>Co se z exportu neuloží a proč, s počtem.</summary>
     public static string Text(this ImportSkip skip, int count) => skip switch
     {
-        ImportSkip.NewerVersion => $"Připojení a složky z novější verze aplikace: {count}",
+        ImportSkip.NewerVersion => $"Položky z novější verze aplikace: {count}",
         ImportSkip.UnknownKind => $"Položky, které tahle verze nezná: {count}",
-        ImportSkip.Invalid => $"Připojení a složky s neplatnými údaji: {count}",
-        ImportSkip.UnreadableHere => $"Připojení a složky, které tu jsou v poškozeném nebo novějším souboru: {count}",
+        ImportSkip.Invalid => $"Položky s neplatnými údaji: {count}",
+        ImportSkip.UnreadableHere => $"Položky, které tu jsou v poškozeném nebo novějším souboru: {count}",
         ImportSkip.Key => $"SSH klíče, které neprošly kontrolou: {count}",
         ImportSkip.LongPassword => $"Hesla, která jsou moc dlouhá: {count}",
         ImportSkip.TunnelPassword => $"Hesla k SSH tunelu, ten aplikace pro Windows neumí: {count}",

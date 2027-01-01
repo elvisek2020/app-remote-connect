@@ -6,36 +6,25 @@ struct SyncView: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    Toggle("Synchronizovat přes iCloud", isOn: .init(get: { app.sync.isEnabled }, set: { app.sync.setEnabled($0) }))
-                    if let status = SyncStatus(app.sync) { SyncStatusLabel(status: status) }
-                    if app.sync.state == .accountChanged {
-                        Button("Spojit s tímto účtem") { app.sync.confirmAccount() }
-                    }
-                } footer: {
-                    Text("Připojení, složky, hesla i importované SSH klíče jdou přes Klíčenku na iCloudu. Ta je šifruje tak, že je přečtou jen tvoje zařízení. Na každém z nich musí být zapnutá v nastavení iCloudu; jestli je, to aplikace nepozná.")
+        FormSheet(title: "Synchronizace", confirm: .init(title: "Hotovo") { dismiss() }) {
+            Section {
+                Toggle("Synchronizovat přes iCloud", isOn: .init(get: { app.sync.isEnabled }, set: { app.sync.setEnabled($0) }))
+                if let status = SyncStatus(app.sync) { SyncStatusLabel(status: status) }
+                if app.sync.state == .accountChanged {
+                    Button("Spojit s tímto účtem") { app.sync.confirmAccount() }
                 }
-                Section {
-                } footer: {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("Změny z jiných zařízení dorazí za chvíli, ne hned. První přenos může trvat pár minut.")
-                        Text("Klíč zařízení a schválené servery zůstanou tady. Na novém zařízení je ověříš znovu.")
-                        Text("Synchronizace se zapíná na každém zařízení zvlášť. Vypnutím o nic nepřijdeš: všechno zůstane v tomhle zařízení i na ostatních. Do Windows připojení přeneseš exportem.")
-                    }
+            } footer: {
+                Text("Připojení, složky, přístupové údaje, SSH tunely, hesla i importované SSH klíče jdou přes Klíčenku na iCloudu. Ta je šifruje tak, že je přečtou jen tvoje zařízení. Na každém z nich musí být zapnutá v nastavení iCloudu; jestli je, to aplikace nepozná.")
+            }
+            Section {
+            } footer: {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Změny z jiných zařízení dorazí za chvíli, ne hned. První přenos může trvat pár minut.")
+                    Text("Klíč zařízení a schválené servery zůstanou tady. Na novém zařízení je ověříš znovu.")
+                    Text("Synchronizace se zapíná na každém zařízení zvlášť. Vypnutím o nic nepřijdeš: všechno zůstane v tomhle zařízení i na ostatních. Do Windows připojení přeneseš exportem.")
                 }
             }
-            .formStyle(.grouped)
-            .navigationTitle("Synchronizace")
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            #endif
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Hotovo") { dismiss() } } }
         }
-        #if os(macOS)
-        .frame(width: 440, height: 400)
-        #endif
     }
 }
 

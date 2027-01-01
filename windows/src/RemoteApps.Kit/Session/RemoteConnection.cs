@@ -33,7 +33,7 @@ public abstract class RemoteConnection<TSession> : IRemoteConnection where TSess
 
     private protected RemoteConnection(ConnectionProfile profile, LoginBroker login, SynchronizationContext ui, TimeProvider time, IReadOnlyList<TimeSpan> delays)
     {
-        Profile = profile;
+        Profile = Resolved = profile;
         Login = login;
         Ui = ui;
         Time = time;
@@ -51,6 +51,8 @@ public abstract class RemoteConnection<TSession> : IRemoteConnection where TSess
     private protected SynchronizationContext Ui { get; }
     private protected TimeProvider Time { get; }
     private protected abstract bool HasSession { get; }
+    /// <summary>Připojení s účtem a klíčem, které pro něj opravdu platí. Obnovení spojení používá stejné jako první pokus.</summary>
+    private protected ConnectionProfile Resolved { get; private set; }
 
     /// <summary>Volá se ve vlákně rozhraní; výsledek se spustí mimo něj.</summary>
     private protected abstract Func<IProgress<ConnectionPhase>, CancellationToken, Task<TSession>> PrepareToOpen(ISessionPrompts prompts);
@@ -66,6 +68,12 @@ public abstract class RemoteConnection<TSession> : IRemoteConnection where TSess
         if (Texts.Limitation(Profile) is { } limitation)
         {
             SetState(new SessionState.Failed(FailureKind.OtherProtocol, limitation));
+            return;
+        }
+        Resolved = Login.Resolve();
+        if (Resolved is { Kind: ProfileKind.Ssh, Username.Length: 0 })
+        {
+            SetState(new SessionState.Failed(FailureKind.AuthenticationFailed, "Připojení nemá jméno účtu. Doplň ho v úpravě připojení."));
             return;
         }
         _usedDelays = 0;

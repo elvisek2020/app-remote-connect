@@ -3,7 +3,7 @@ using Rfb.Core.Desktop;
 
 namespace RemoteApps.Kit.Tests;
 
-public sealed class SessionControllerTests
+public sealed class SessionControllerTests : IDisposable
 {
     private static readonly double[] Delays = [1, 2, 4, 8, 15, 15];
 
@@ -210,9 +210,127 @@ public sealed class SessionControllerTests
 
     private sealed class BrokenSecretStore : ISecretStore
     {
-        public SavedCredentials? Load(Guid profile) => throw new SecretStoreException("Trezor je zamčený.");
-        public void Save(Guid profile, SavedCredentials credentials) => throw new SecretStoreException("Trezor je zamčený.");
-        public void Delete(Guid profile) => throw new SecretStoreException("Trezor je zamčený.");
+        public SavedCredentials? Load(Guid id, SecretKind kind) => throw new SecretStoreException("Trezor je zamčený.");
+        public void Save(Guid id, SavedCredentials credentials, SecretKind kind) => throw new SecretStoreException("Trezor je zamčený.");
+        public void Delete(Guid id, SecretKind kind) => throw new SecretStoreException("Trezor je zamčený.");
+    }
+
+    // Přístupové údaje
+
+    private readonly string _directory = Path.Combine(Path.GetTempPath(), $"remotekit-{Guid.NewGuid():N}");
+
+    public void Dispose() { if (Directory.Exists(_directory)) Directory.Delete(_directory, true); }
+
+    private (LoginStore Logins, SharedLogin Login) Shared(string? password, string username = "demo")
+    {
+        var login = new SharedLogin { Name = "Firma", Username = username };
+        var logins = new LoginStore(_directory, _secrets);
+        logins.Save(login, password);
+        return (logins, login);
+    }
+
+    private SessionController MakeShared(LoginStore logins, SharedLogin login, ProfileKind kind = ProfileKind.MacScreenSharing, Action<ConnectRequest>? seen = null) => new(
+        _profile with { Login = login.Id, Username = "zastaralé", Kind = kind },
+        new((request, progress, cancellation) =>
+        {
+            seen?.Invoke(request);
+            return Connector(request, progress, cancellation);
+        }, _secrets, _ui) { Time = _time, Logins = logins });
+
+    [Theory, InlineData(ProfileKind.MacScreenSharing), InlineData(ProfileKind.Windows)]
+    public void ASharedLoginConnectsWithoutAsking(ProfileKind kind)
+    {
+        var (logins, login) = Shared("demo");
+        // Vlastní heslo připojení se nepoužije ani nezmění.
+        Remember("vlastní", username: "zastaralé");
+        ConnectRequest? request = null;
+        var controller = MakeShared(logins, login, kind, seen => request = seen);
+        controller.Connect();
+        _ui.Until("připojení", () => controller.State is SessionState.Connected);
+        Assert.Equal("demo", request!.Profile.Username);
+        Assert.Equal("vlastní", _secrets.Load(_profile.Id)!.Password);
+    }
+
+    [Fact]
+    public void ANewSharedPasswordIsSavedToTheLogin()
+    {
+        var (logins, login) = Shared("staré");
+        var controller = MakeShared(logins, login);
+        controller.Connect();
+        _ui.Until("otázka po odmítnutí", () => Question(controller)?.Request.Attempt == 2);
+        var question = Question(controller)!;
+        Assert.Equal((login, "demo", false), (question.Shared, question.Username, question.AsksForUsername));
+        // Jiný účet se do společných údajů nedostane, ani kdyby ho okno poslalo.
+        controller.Login.Answer(question, new("petr", "demo"), remember: true);
+        _ui.Until("připojení", () => controller.State is SessionState.Connected);
+        Assert.Equal(new("demo", "demo", ""), _secrets.Load(login.Id, SecretKind.Login));
+        Assert.Null(_secrets.Load(_profile.Id));
+    }
+
+    /// <summary>Jinde to heslo může platit, takže ho odmítnutí jedním počítačem bez souhlasu nesmí smazat.</summary>
+    [Fact]
+    public void ASharedPasswordSurvivesARefusal()
+    {
+        var (logins, login) = Shared("jinde platné");
+        var controller = MakeShared(logins, login);
+        controller.Connect();
+        _ui.Until("otázka po odmítnutí", () => Question(controller)?.Request.Attempt == 2);
+        controller.Login.Answer(Question(controller)!, new("demo", "demo"));
+        _ui.Until("připojení", () => controller.State is SessionState.Connected);
+        Assert.Equal("jinde platné", _secrets.Load(login.Id, SecretKind.Login)!.Password);
+        // Pro tuhle relaci platí to, co prošlo.
+        Last.End.SetResult(new(EndKind.RemoteClosed));
+        _ui.Until("konec", () => controller.State is SessionState.Ended);
+        controller.Connect();
+        _ui.Until("připojení", () => controller.State is SessionState.Connected);
+    }
+
+    [Fact]
+    public void ALoginEditedMeanwhileIsUsedNextTime()
+    {
+        var (logins, login) = Shared("demo");
+        var controller = MakeShared(logins, login);
+        controller.Connect();
+        _ui.Until("připojení", () => controller.State is SessionState.Connected);
+        logins.Save(login, "nové");
+        _password = "nové";
+        Last.End.SetResult(new(EndKind.RemoteClosed));
+        _ui.Until("konec", () => controller.State is SessionState.Ended);
+        controller.Connect();
+        _ui.Until("připojení novým heslem", () => controller.State is SessionState.Connected);
+        // S jiným účtem se neodešle ani heslo, které je jen v paměti.
+        logins.Save(login with { Username = "petr" }, "");
+        Last.End.SetResult(new(EndKind.RemoteClosed));
+        _ui.Until("konec", () => controller.State is SessionState.Ended);
+        controller.Connect();
+        _ui.Until("otázka", () => controller.Login.Pending is not null);
+        Assert.Equal(("petr", 1), (Question(controller)!.Username, Question(controller)!.Request.Attempt));
+    }
+
+    [Fact]
+    public void APasswordForADeletedLoginIsNotSaved()
+    {
+        var (logins, login) = Shared(null);
+        var controller = MakeShared(logins, login);
+        List<SessionNotice> notices = [];
+        controller.Notice += notices.Add;
+        controller.Connect();
+        _ui.Until("otázka", () => controller.Login.Pending is not null);
+        logins.Delete(login.Id);
+        controller.Login.Answer(Question(controller)!, new("demo", "demo"), remember: true);
+        _ui.Until("připojení", () => controller.State is SessionState.Connected);
+        Assert.Null(_secrets.Load(login.Id, SecretKind.Login));
+        Assert.Contains("mezitím změnily", Assert.Single(notices).Text());
+    }
+
+    /// <summary>Údaje tu nejsou: platí účet připojení a jeho vlastní heslo.</summary>
+    [Fact]
+    public void AMissingLoginMeansTheOwnAccount()
+    {
+        Remember();
+        var controller = new SessionController(_profile with { Login = Guid.NewGuid() }, new(Connector, _secrets, _ui) { Time = _time, Logins = new(_directory, _secrets) });
+        controller.Connect();
+        _ui.Until("připojení", () => controller.State is SessionState.Connected);
     }
 
     [Fact]
@@ -276,11 +394,14 @@ public sealed class SessionControllerTests
     {
         Assert.Throws<ArgumentException>(() => Make(profile: _profile with { Kind = ProfileKind.Ssh }));
         Assert.Null(Texts.Limitation(_profile with { Kind = ProfileKind.Ssh }));
-        Assert.Null(Texts.Limitation(_profile with { Kind = ProfileKind.Windows, Tunnel = new() }));
-        var profile = _profile with { Tunnel = new(Username: "a") };
-        var controller = Make(profile: profile);
-        controller.Connect();
-        Assert.Equal(new SessionState.Failed(FailureKind.OtherProtocol, Texts.Limitation(profile)), controller.State);
+        // Starý zápis, odkaz na tunel i odkaz na tunel, který neexistuje, a to u každého druhu.
+        foreach (var profile in new[] { _profile with { Tunnel = new(Username: "a") }, _profile with { SshTunnel = Guid.NewGuid() }, _profile with { Kind = ProfileKind.Windows, Tunnel = new() } })
+        {
+            var controller = Make(profile: profile);
+            controller.Connect();
+            Assert.NotNull(Texts.Limitation(profile));
+            Assert.Equal(new SessionState.Failed(FailureKind.OtherProtocol, Texts.Limitation(profile)), controller.State);
+        }
         Assert.Equal(0, _attempts);
     }
 

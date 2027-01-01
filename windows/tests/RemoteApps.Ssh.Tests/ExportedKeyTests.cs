@@ -59,21 +59,21 @@ public sealed class ExportedKeyTests
         foreach (var junk in new byte[][] { [], [1, 2, 3], new byte[70_000], [.. "ssh-ed25519 AAAA"u8] }) Assert.Null(SshKeyFiles.Check(plain with { File = junk }));
     }
 
-    [Fact]
-    public async Task ReadsKeysFromTheSharedFixture()
+    [Theory, InlineData("sample.remoteapps", 6, 4), InlineData("sample-2.remoteapps", 13, 7)]
+    public async Task ReadsKeysFromTheSharedFixture(string name, int profiles, int passwords)
     {
         var folder = Directory.CreateTempSubdirectory("ra-export-");
         try
         {
             string? sample = null;
             for (var parent = new DirectoryInfo(AppContext.BaseDirectory); parent is not null && !File.Exists(sample); parent = parent.Parent)
-                sample = Path.Combine(parent.FullName, "testing", "export", "sample.remoteapps");
+                sample = Path.Combine(parent.FullName, "testing", "export", name);
             var (secrets, keys) = (new InMemorySecretStore(), new InMemorySshKeyStore());
             var plan = await ImportPlan.OpenAsync(ExportFile.ReadFile(sample!), "Příliš žluťoučký kůň", SshKeyFiles.Check,
-                new(Path.Combine(folder.FullName, "Profiles"), secrets), new(Path.Combine(folder.FullName, "Folders")), secrets, keys);
+                new(folder.FullName, secrets, keys));
             Assert.False(plan.Preview(false).Skipped.ContainsKey(ImportSkip.Key));
             var result = plan.Apply(false);
-            Assert.Equal((6, 2, 4), (result.Added, result.Keys, result.Passwords));
+            Assert.Equal((profiles, 2, passwords), (result.Added, result.Keys, result.Passwords));
             foreach (var info in keys.List())
             {
                 var key = keys.Load(info.Id)!;

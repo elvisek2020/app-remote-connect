@@ -26,17 +26,24 @@ targets:
         destinationFilters: [iOS]
       - path: App/macOS
         destinationFilters: [macOS]
+      # Licence musí jít s aplikací, vyrábí je licenses.py.
+      - path: THIRD_PARTY_LICENSES.md
+        buildPhase: resources
     dependencies:
       - package: RemoteKit
         products: [RemoteKit, RemoteSurface]
+      - package: RemoteKit
+        product: Updates
+        destinationFilters: [macOS]
       - package: RemoteDesktopCore
       - package: RemoteDesktopInteraction
     info:
       path: App/Info.plist
       properties:
         CFBundleDisplayName: RemoteApps
-        CFBundleShortVersionString: "0.1"
-        CFBundleVersion: "1"
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSHumanReadableCopyright: © 2026 ElvisEK
         CFBundleDevelopmentRegion: cs
         NSLocalNetworkUsageDescription: "RemoteApps se přes místní síť připojuje k tvým počítačům."
         NSFaceIDUsageDescription: "Před exportem hesel a SSH klíčů se ověří, že jsi to ty."
@@ -60,6 +67,9 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: cz.elvisek.remoteapps
+        # Čas sestavení RRRRMMDD.HHMM dosazují install.sh a publish.sh, nula zbude sestavení z Xcode.
+        MARKETING_VERSION: "0"
+        CURRENT_PROJECT_VERSION: "0"
         SWIFT_VERSION: "6.0"
         SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
         ENABLE_HARDENED_RUNTIME: YES
@@ -69,6 +79,10 @@ targets:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         GENERATE_INFOPLIST_FILE: NO
         CODE_SIGN_ENTITLEMENTS: $(APP_ENTITLEMENTS)
+      configs:
+        Release:
+          # Jinak by vydaná aplikace na Macu dovolila jiným programům číst svou paměť, a tím i hesla.
+          "CODE_SIGN_INJECT_BASE_ENTITLEMENTS[sdk=macosx*]": NO
   RemoteAppsUITests:
     type: bundle.ui-testing
     platform: iOS

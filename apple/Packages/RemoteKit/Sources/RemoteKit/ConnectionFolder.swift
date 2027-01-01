@@ -2,7 +2,7 @@ import Foundation
 import Observation
 
 /// Pojmenovaná skupina připojení. Popis formátu je v docs/FORMAT.md.
-public struct ConnectionFolder: Codable, Sendable, Hashable, Identifiable {
+public struct ConnectionFolder: Encodable, Sendable, Hashable, Identifiable {
     public static let currentSchema = 1
     public static let longestName = 60
 
@@ -37,12 +37,17 @@ public struct ConnectionFolder: Codable, Sendable, Hashable, Identifiable {
     /// Jména, jak jsou v souboru. Hodnotu z novější verze aplikace je potřeba zachovat, proto to nejsou výčty.
     public private(set) var icon: String
     public private(set) var color: String
+    /// Nadřazená složka. Když neexistuje, je složka na nejvyšší úrovni, ale údaj zůstane.
+    public var parent: UUID?
+    /// Ruční pořadí mezi sousedními složkami.
+    public var order: Int?
 
-    public init(id: UUID = UUID(), name: String, icon: Icon = .folder, color: Color = .blue) {
+    public init(id: UUID = UUID(), name: String, icon: Icon = .folder, color: Color = .blue, parent: UUID? = nil) {
         self.id = id
         self.name = name
         self.icon = icon.rawValue
         self.color = color.rawValue
+        self.parent = parent
     }
 
     /// Ikona k zobrazení; neznámá se ukáže jako složka. Změní se jen přiřazením.
@@ -59,94 +64,54 @@ public struct ConnectionFolder: Codable, Sendable, Hashable, Identifiable {
 
     /// Název bez mezer na krajích, nebo nil, když ho nejde použít.
     public static func validName(_ text: String) -> String? {
-        let name = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let name = text.trimmed
         return !name.isEmpty && name.isPlain(upTo: longestName) ? name : nil
+    }
+
+    /// Úpravy z editoru, přenesené na verzi, kterou mezitím uložilo jiné zařízení. Zařazení se mění zvlášť.
+    func rebased(from original: ConnectionFolder, onto current: ConnectionFolder) -> ConnectionFolder {
+        var result = current
+        if name != original.name { result.name = name }
+        if icon != original.icon { result.icon = icon }
+        if color != original.color { result.color = color }
+        return result
+    }
+}
+
+extension ConnectionFolder: Decodable {
+    private enum CodingKeys: CodingKey { case schema, id, name, icon, color, parent, order }
+
+    public init(from decoder: any Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        schema = try fields.decode(Int.self, forKey: .schema)
+        id = try fields.decode(UUID.self, forKey: .id)
+        name = try fields.decode(String.self, forKey: .name)
+        icon = try fields.decode(String.self, forKey: .icon)
+        color = try fields.decode(String.self, forKey: .color)
+        parent = try fields.decodeIfPresent(UUID.self, forKey: .parent)
+        order = ConnectionProfile.order(fields, .order)
     }
 }
 
 extension ConnectionFolder: StoredItem {
-    var displayName: String { name }
-    var isWellFormed: Bool { Self.validName(name) == name && icon.isPlain(upTo: 64) && color.isPlain(upTo: 64) }
+    public var displayName: String { name }
+    public var isWellFormed: Bool {
+        Self.validName(name) == name && icon.isPlain(upTo: 64) && color.isPlain(upTo: 64) && ConnectionProfile.isOrder(order)
+    }
 }
 
-/// Složky na disku se stejnými zárukami jako `ProfileStore`.
-@MainActor
+/// Složky na disku. Jak jsou zanořené a v jakém pořadí se ukážou, počítá `ConnectionTree`.
 @Observable
-public final class FolderStore {
-    public struct Section: Identifiable {
-        /// Nil jsou připojení bez složky.
-        public let folder: ConnectionFolder?
-        public let profiles: [ConnectionProfile]
-        public var id: UUID? { folder?.id }
-    }
+public final class FolderStore: ItemStore<ConnectionFolder> {
+    public var folders: [ConnectionFolder] { items }
 
-    /// Podle názvu.
-    public private(set) var folders: [ConnectionFolder] = []
-    public private(set) var unreadableFiles: [String] = []
-
-    @ObservationIgnored let files: ItemFiles<ConnectionFolder>
-    @ObservationIgnored var onEvent: ((StoreEvent) -> Void)?
-    @ObservationIgnored private var isInBatch = false
-
-    public init(directory: URL) {
-        files = ItemFiles(directory: directory)
-        reload()
-    }
-
-    public static func defaultDirectory() -> URL {
-        URL.applicationSupportDirectory.appending(path: "RemoteApps/Folders", directoryHint: .isDirectory)
-    }
-
-    public subscript(id: UUID) -> ConnectionFolder? { folders.first { $0.id == id } }
-
-    public func reload() {
-        (folders, unreadableFiles) = files.load()
-        onEvent?(.changed)
-    }
+    public static func defaultDirectory() -> URL { .remoteApps("Folders") }
 
     /// Mezery na krajích názvu odstraní; nepoužitelný název odmítne s `ProfileStoreError.folderName`.
-    public func save(_ folder: ConnectionFolder) throws {
-        guard let name = ConnectionFolder.validName(folder.name) else { throw ProfileStoreError.folderName }
-        var folder = folder
+    override func checked(_ item: ConnectionFolder) throws -> ConnectionFolder {
+        guard let name = ConnectionFolder.validName(item.name) else { throw ProfileStoreError.folderName }
+        var folder = item
         folder.name = name
-        try write(folder, modified: nil)
-    }
-
-    func write(_ folder: ConnectionFolder, modified: Date?) throws {
-        try files.write(folder, modified: modified)
-        folders = folders.filter { $0.id != folder.id } + [folder]
-        if !isInBatch { finish() }
-    }
-
-    /// Víc uložení najednou: seřadí a ohlásí je až nakonec.
-    func together(_ work: () -> Void) {
-        isInBatch = true
-        work()
-        isInBatch = false
-        finish()
-    }
-
-    private func finish() {
-        folders = ItemFiles.sorted(folders)
-        onEvent?(.changed)
-    }
-
-    /// Čemu patří soubory, které nejde přečíst. Do takových se nesmí zapisovat.
-    var unreadableIDs: Set<UUID> { ItemFiles<ConnectionFolder>.ids(of: unreadableFiles) }
-
-    /// Připojení ze smazané složky zůstanou a jsou bez složky; jejich údaj `folder` se nemění.
-    public func delete(_ id: UUID) throws {
-        onEvent?(.deleting(id))
-        try files.remove(id)
-        folders.removeAll { $0.id == id }
-    }
-
-    /// Připojení rozdělená do složek v pořadí pro seznam, i s prázdnými složkami. Připojení bez složky jsou poslední
-    /// a jejich oddíl chybí, když žádné není.
-    public func sections(of profiles: [ConnectionProfile]) -> [Section] {
-        let known = Set(folders.map(\.id))
-        let groups = Dictionary(grouping: profiles) { $0.folder.flatMap { known.contains($0) ? $0 : nil } }
-        return folders.map { Section(folder: $0, profiles: groups[$0.id] ?? []) }
-            + (groups[nil].map { [Section(folder: nil, profiles: $0)] } ?? [])
+        return folder
     }
 }

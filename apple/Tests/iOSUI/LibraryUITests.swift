@@ -28,7 +28,7 @@ final class LibraryUITests: XCTestCase {
 
         // Připojení rovnou do složky.
         app.buttons["Přidat"].firstMatch.tap()
-        app.buttons["SSH server"].firstMatch.tap()
+        app.buttons["Terminal / SSH"].firstMatch.tap()
         type("server.example", into: app.textFields["Adresa"])
         type("Zkušební", into: app.textFields["Název"])
         type("tester", into: app.textFields["Uživatel"])
@@ -83,7 +83,7 @@ final class LibraryUITests: XCTestCase {
         delete("Zkušební")
         deleteFolder("Práce")
         deleteFolder("Domácí síť")
-        XCTAssertTrue(app.staticTexts["Zatím žádné připojení"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Přidej první připojení"].waitForExistence(timeout: 5))
     }
 
     /// Soubor, který čtou i testy aplikace pro Windows, otevřený stejně jako ze Souborů nebo AirDropu.
@@ -133,7 +133,7 @@ final class LibraryUITests: XCTestCase {
         let sample = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "sample", withExtension: "remoteapps"))
         launch()
         app.buttons["Přidat"].firstMatch.tap()
-        app.buttons["Mac"].firstMatch.tap()
+        app.buttons["VNC / Apple Sharing"].firstMatch.tap()
         // Adresa vyhrazená pro dokumentaci: nikdo na ní neodpoví a relace se dál připojuje.
         type("192.0.2.1", into: app.textFields["Adresa"])
         type("Nikdo", into: app.textFields["Název"])
@@ -184,7 +184,7 @@ final class LibraryUITests: XCTestCase {
             app.buttons["OK"].firstMatch.tap()
             XCTAssertTrue(message.waitForNonExistence(timeout: 5))
         }
-        app.buttons["Přidat SSH server"].firstMatch.tap()
+        app.buttons["Terminal / SSH"].firstMatch.tap()
         type("rozdelano.example", into: app.textFields["Adresa"])
         check(app.textFields["Adresa"], holds: "rozdelano.example", "editor")
         more("Nová složka…")
@@ -245,10 +245,12 @@ final class LibraryUITests: XCTestCase {
         }
         app.buttons["Uložit"].tap()
         dismiss("uložení")
-        let forget = app.buttons["Zapomenout klíč SSH serveru"].firstMatch
+        let forget = app.buttons["Zapomenout"].firstMatch
         for _ in 0..<3 where !forget.isHittable { app.swipeUp() }
         forget.tap()
-        app.buttons["Zapomenout"].firstMatch.tap()
+        app.buttons["Klíč SSH serveru…"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["Zapomenout klíč SSH serveru?"].waitForExistence(timeout: 5))
+        app.buttons.matching(NSPredicate(format: "label == 'Zapomenout'")).allElementsBoundByIndex.last?.tap()
         dismiss("klíč serveru")
         try allowWriting(true)
         app.buttons["Uložit"].tap()
@@ -281,7 +283,7 @@ final class LibraryUITests: XCTestCase {
             // Bez velkého písma by test nic nezkoušel: běžné tlačítko má 50 bodů a tady má aspoň jedno dva řádky.
             if isTall { XCTAssertGreaterThan(buttons[0].frame.height, 120) }
         }
-        check(["Přidat Mac", "Přidat Windows", "Přidat SSH server"])
+        check(["Remote Desktop", "VNC / Apple Sharing", "Terminal / SSH"])
         snapshot("největší písmo: prázdný")
         app.swipeUp()
         snapshot("největší písmo: tlačítka")
@@ -319,7 +321,7 @@ final class LibraryUITests: XCTestCase {
         folder("Sbalená").tap()
         XCTAssertTrue(app.staticTexts["Prázdná složka"].waitForNonExistence(timeout: 5))
         app.buttons["Přidat"].firstMatch.tap()
-        app.buttons["SSH server"].firstMatch.tap()
+        app.buttons["Terminal / SSH"].firstMatch.tap()
         type("server.example", into: app.textFields["Adresa"])
         type("Schované", into: app.textFields["Název"])
         type("tester", into: app.textFields["Uživatel"])
@@ -336,7 +338,7 @@ final class LibraryUITests: XCTestCase {
         _ = try separateData()
         app.launchEnvironment["REMOTEAPPS_REMOTE_HOST"] = "localhost"
         launch()
-        app.buttons["Přidat SSH server"].firstMatch.tap()
+        app.buttons["Terminal / SSH"].firstMatch.tap()
         type("127.0.0.1", into: app.textFields["Adresa"])
         type("Vzdálená změna", into: app.textFields["Název"])
         type("tester", into: app.textFields["Uživatel"])
@@ -402,8 +404,8 @@ final class LibraryUITests: XCTestCase {
 
     func testEmptyLibraryButtons() throws {
         launch()
-        guard app.staticTexts["Zatím žádné připojení"].waitForExistence(timeout: 5) else { throw XCTSkip("nějaké připojení tu už je") }
-        let buttons = ["Přidat Mac", "Přidat Windows", "Přidat SSH server"].map { app.buttons[$0].firstMatch }
+        guard app.staticTexts["Přidej první připojení"].waitForExistence(timeout: 5) else { throw XCTSkip("nějaké připojení tu už je") }
+        let buttons = ["Remote Desktop", "VNC / Apple Sharing", "Terminal / SSH"].map { app.buttons[$0].firstMatch }
         for button in buttons {
             XCTAssertTrue(button.isHittable)
             XCTAssertEqual(button.frame.size.width, buttons[0].frame.size.width, accuracy: 0.5)
@@ -483,6 +485,598 @@ final class LibraryUITests: XCTestCase {
         app.buttons["Hotovo"].tap()
     }
 
+    // MARK: - Pořadí, oblíbené a vnoření
+
+    /// Tažením jde změnit pořadí, přesunout do složky i ven z ní, vnořit složku a přidat mezi oblíbená.
+    func testDragging() throws {
+        let data = try separateData()
+        let home = try seedFolder(data, "Doma"), work = try seedFolder(data, "Práce")
+        for name in ["Alfa", "Beta", "Cyril"] { try seed(data, name: name, host: "\(name.lowercased()).example", folder: home) }
+        try seed(data, name: "Dana", host: "dana.example", folder: work)
+        launch()
+        XCTAssertTrue(waitForOrder(["Alfa", "Beta", "Cyril", "Dana"]))
+        // Za poslední a před první.
+        drag(text("Alfa"), to: text("Cyril"), at: 1.6) { self.isOrder(["Beta", "Cyril", "Alfa", "Dana"]) }
+        drag(text("Alfa"), to: text("Beta"), at: -0.2) { self.isOrder(["Alfa", "Beta", "Cyril", "Dana"]) }
+        // Do jiné složky: na záhlaví bez čísla, tedy podle názvu, na řádek přesně vedle něj.
+        drag(text("Beta"), to: folder("Práce"), at: 0.5) { self.isOrder(["Alfa", "Cyril", "Beta", "Dana"]) }
+        drag(text("Cyril"), to: text("Beta"), at: -0.2) { self.text("Cyril").frame.minY > self.folder("Práce").frame.maxY && self.isOrder(["Alfa", "Cyril", "Beta", "Dana"]) }
+        // Ven ze složky: nadpis Bez složky se ukáže až během tažení pod posledním řádkem.
+        XCTAssertFalse(app.staticTexts["Bez složky"].exists)
+        drag(text("Alfa"), to: text("Dana"), at: 4) { self.isOrder(["Cyril", "Beta", "Dana", "Alfa"]) }
+        XCTAssertTrue(app.staticTexts["Bez složky"].exists)
+        // Složky mezi sebou a jedna do druhé.
+        drag(folder("Práce"), to: folder("Doma"), at: 0.05) { self.folder("Práce").frame.minY < self.folder("Doma").frame.minY }
+        drag(folder("Doma"), to: folder("Práce"), at: 0.5) { self.value(of: self.folder("Doma")).hasSuffix("úroveň 2") }
+        snapshot("po přetažení")
+        // Na Oblíbené, i když už tam něco je.
+        favorite("Dana")
+        let favorites = app.buttons["oblíbené"].firstMatch
+        XCTAssertTrue(favorites.waitForExistence(timeout: 5))
+        drag(text("Cyril"), to: favorites, at: 0.5) { self.value(of: favorites).hasSuffix("připojení: 2") }
+        // Zůstane to i po novém spuštění.
+        app.terminate()
+        launch()
+        XCTAssertTrue(folder("Doma").waitForExistence(timeout: 10))
+        XCTAssertTrue(value(of: folder("Doma")).hasSuffix("úroveň 2"))
+        XCTAssertTrue(value(of: favorites).hasSuffix("připojení: 2"))
+    }
+
+    /// Řádky sbalené složky zůstávají v seznamu skryté na svém starém místě. Co uživatel pustí přes ně, to do ní spadnout nesmí.
+    func testDraggingBelowACollapsedFolder() throws {
+        let data = try separateData()
+        let first = try seedFolder(data, "Aaa")
+        for index in 1...5 { try seed(data, name: "Uvnitř \(index)", host: "v.example", folder: first) }
+        let names = ["Bbb", "Ccc", "Ddd"]
+        for name in names {
+            _ = try seedFolder(data, name)
+            try seed(data, name: "Pro \(name)", host: "t.example", favorite: true)
+        }
+        launch()
+        XCTAssertTrue(text("Uvnitř 1").waitForExistence(timeout: 10))
+        folder("Aaa").tap()
+        XCTAssertTrue(text("Uvnitř 1").waitForNonExistence(timeout: 5))
+        sleep(1)
+        for name in names { drag(text("Pro \(name)"), to: folder(name), at: 0.5) { self.value(of: self.folder(name)).hasSuffix("připojení: 1") } }
+        XCTAssertTrue(value(of: folder("Aaa")).hasSuffix("připojení: 5"), value(of: folder("Aaa")))
+        // Prázdné místo hluboko pod seznamem patří k poslednímu řádku, tady k nadpisu Bez složky.
+        for name in names { folder(name).tap() }
+        sleep(1)
+        drag(text("Pro Bbb"), to: app.windows.firstMatch, at: 0.94) { self.value(of: self.folder("Bbb")).hasSuffix("připojení: 0") }
+        XCTAssertTrue(app.staticTexts["Bez složky"].waitForExistence(timeout: 5))
+        // Složka na stejném místě skončí za poslední složkou.
+        drag(folder("Aaa"), to: app.windows.firstMatch, at: 0.94) { self.folder("Aaa").frame.minY > self.folder("Ddd").frame.minY }
+        XCTAssertTrue(folder("Aaa").frame.maxY <= text("Bez složky").frame.minY && !value(of: folder("Aaa")).contains("úroveň"), value(of: folder("Aaa")))
+    }
+
+    /// Totéž, když bez složky nic není a nadpis se ukáže až během tažení.
+    func testDraggingAFolderToTheEnd() throws {
+        let data = try separateData()
+        let first = try seedFolder(data, "Aaa"), last = try seedFolder(data, "Ccc")
+        _ = try seedFolder(data, "Bbb")
+        for (name, folder) in [("Alfa", first), ("Cyril", last)] { try seed(data, name: name, host: "v.example", folder: folder) }
+        launch()
+        XCTAssertTrue(waitForOrder(["Alfa", "Cyril"]))
+        drag(folder("Aaa"), to: app.windows.firstMatch, at: 0.9) { self.isOrder(["Cyril", "Alfa"]) }
+        XCTAssertTrue(folder("Aaa").frame.minY > text("Cyril").frame.maxY && !value(of: folder("Aaa")).contains("úroveň"), value(of: folder("Aaa")))
+        snapshot("složka na konci")
+    }
+
+    /// Totéž bez tažení, z nabídky.
+    func testOrderFromTheMenu() throws {
+        let data = try separateData()
+        let home = try seedFolder(data, "Doma")
+        for name in ["Alfa", "Beta", "Cyril"] { try seed(data, name: name, host: "\(name.lowercased()).example", folder: home) }
+        launch()
+        XCTAssertTrue(text("Alfa").waitForExistence(timeout: 10))
+        order("Alfa", "Posunout dolů")
+        XCTAssertTrue(waitForOrder(["Beta", "Alfa", "Cyril"]))
+        order("Cyril", "Posunout nahoru")
+        XCTAssertTrue(waitForOrder(["Beta", "Cyril", "Alfa"]))
+        order("Alfa", "Seřadit podle názvu")
+        XCTAssertTrue(waitForOrder(["Alfa", "Beta", "Cyril"]))
+        text("Alfa").press(forDuration: 1.2)
+        app.buttons["Pořadí"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["Posunout nahoru"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Posunout nahoru"].isEnabled, "první nemá kam nahoru")
+    }
+
+    func testDuplicate() throws {
+        let data = try separateData()
+        for name in ["Alfa", "Zeta"] { try seed(data, name: name, host: "\(name.lowercased()).example") }
+        launch()
+        XCTAssertTrue(text("Alfa").waitForExistence(timeout: 10))
+        choose("Duplikovat", of: "Alfa")
+        XCTAssertTrue(app.staticTexts["Nové připojení"].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.textFields["Název"].value as? String, "Alfa – kopie")
+        XCTAssertEqual(app.textFields["Adresa"].value as? String, "alfa.example")
+        app.buttons["Zrušit"].firstMatch.tap()
+        XCTAssertFalse(text("Alfa – kopie").waitForExistence(timeout: 2), "zrušená kopie něco nechala")
+        for name in ["Alfa – kopie", "Alfa – kopie 2"] {
+            choose("Duplikovat", of: "Alfa")
+            XCTAssertTrue(app.textFields["Název"].waitForExistence(timeout: 5))
+            XCTAssertEqual(app.textFields["Název"].value as? String, name)
+            app.buttons["Uložit"].firstMatch.tap()
+            XCTAssertTrue(app.textFields["Název"].waitForNonExistence(timeout: 5))
+            XCTAssertTrue(text(name).waitForExistence(timeout: 5))
+        }
+        XCTAssertTrue(waitForOrder(["Alfa", "Alfa – kopie 2", "Alfa – kopie", "Zeta"]))
+    }
+
+    func testFavorites() throws {
+        let data = try separateData()
+        let home = try seedFolder(data, "Doma")
+        try seed(data, name: "Alfa", host: "alfa.example", folder: home)
+        try seed(data, name: "Beta", host: "beta.example")
+        launch()
+        let filter = app.navigationBars.descendants(matching: .any).matching(NSPredicate(format: "label == 'Jen oblíbené'")).firstMatch
+        XCTAssertTrue(filter.waitForExistence(timeout: 10))
+        // Prázdný výsledek se vysvětlí a jde z něj zpátky.
+        filter.tap()
+        XCTAssertTrue(app.staticTexts["Zatím tu nic není"].waitForExistence(timeout: 5))
+        XCTAssertFalse(text("Alfa").exists)
+        snapshot("žádná oblíbená")
+        app.buttons["Zobrazit vše"].tap()
+        XCTAssertTrue(text("Alfa").waitForExistence(timeout: 5))
+
+        let favorites = app.buttons["oblíbené"].firstMatch
+        XCTAssertFalse(favorites.exists)
+        favorite("Alfa")
+        XCTAssertTrue(favorites.waitForExistence(timeout: 5))
+        XCTAssertEqual(count("Alfa"), 2, "zůstává i ve své složce")
+        XCTAssertLessThan(favorites.frame.minY, folder("Doma").frame.minY)
+        snapshot("oblíbené")
+        favorites.tap()
+        XCTAssertTrue(waitFor { self.count("Alfa") == 1 })
+        favorites.tap()
+        XCTAssertTrue(waitFor { self.count("Alfa") == 2 })
+        filter.tap()
+        XCTAssertTrue(text("Beta").waitForNonExistence(timeout: 5))
+        XCTAssertTrue(text("Alfa").exists)
+        XCTAssertFalse(folder("Doma").exists)
+        snapshot("jen oblíbené")
+        // Pamatuje si to i po novém spuštění.
+        app.terminate()
+        launch()
+        XCTAssertTrue(app.buttons["Zobrazit vše"].waitForExistence(timeout: 10))
+        // Oblíbené jsou podle názvu, takže posun by na obrazovce nic neudělal.
+        text("Alfa").press(forDuration: 1.2)
+        XCTAssertTrue(app.buttons["Přesunout"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Pořadí"].exists)
+        app.buttons["Odebrat hvězdu"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["Zatím tu nic není"].waitForExistence(timeout: 5))
+        filter.tap()
+        XCTAssertTrue(text("Beta").waitForExistence(timeout: 5))
+        XCTAssertFalse(favorites.exists)
+    }
+
+    /// Co přibude, to musí být vidět, i když je zapnutý filtr. Jinak by to vypadalo, že se to neuložilo.
+    func testNewItemsTurnTheFilterOff() throws {
+        let data = try separateData()
+        try seed(data, name: "Alfa", host: "alfa.example", favorite: true)
+        try seed(data, name: "Beta", host: "beta.example")
+        launch()
+        let filter = app.navigationBars.descendants(matching: .any).matching(NSPredicate(format: "label == 'Jen oblíbené'")).firstMatch
+        XCTAssertTrue(filter.waitForExistence(timeout: 10))
+        func filtered(_ what: String, _ work: () -> Void) {
+            if !app.buttons["Zobrazit vše"].exists { filter.tap() }
+            XCTAssertTrue(app.buttons["Zobrazit vše"].waitForExistence(timeout: 5))
+            XCTAssertTrue(text("Beta").waitForNonExistence(timeout: 5))
+            work()
+            XCTAssertTrue(app.buttons["Zobrazit vše"].waitForNonExistence(timeout: 5), "\(what): filtr zůstal")
+            XCTAssertTrue(text("Beta").waitForExistence(timeout: 5))
+        }
+        func add(_ name: String, isFavorite: Bool) {
+            app.buttons["Přidat"].firstMatch.tap()
+            app.buttons["Remote Desktop"].firstMatch.tap()
+            type(name, into: app.textFields["Název"])
+            type("gama.example", into: app.textFields["Adresa"])
+            if isFavorite {
+                let toggle = app.switches["Oblíbené"].firstMatch
+                for _ in 0..<3 where !toggle.isHittable { app.swipeUp() }
+                toggle.switches.firstMatch.tap()
+            }
+            app.buttons["Uložit"].firstMatch.tap()
+        }
+        filtered("nové připojení") { add("Gama", isFavorite: false) }
+        XCTAssertTrue(text("Gama").exists)
+        filtered("duplikát") {
+            choose("Duplikovat", of: "Alfa")
+            XCTAssertTrue(app.textFields["Název"].waitForExistence(timeout: 5))
+            app.buttons["Uložit"].firstMatch.tap()
+        }
+        XCTAssertTrue(text("Alfa – kopie").exists)
+        filtered("složka") {
+            more("Nová složka…")
+            type("Nová", into: app.textFields["Název"])
+            app.buttons["Uložit"].tap()
+        }
+        XCTAssertTrue(folder("Nová").exists)
+        export(Self.password)
+        delete("Gama")
+        filtered("import") {
+            importFile(Self.password)
+            XCTAssertTrue(app.buttons["Importovat"].waitForExistence(timeout: 20))
+            app.buttons["Importovat"].tap()
+            XCTAssertTrue(app.staticTexts["Import je hotový"].waitForExistence(timeout: 10))
+            app.buttons["Hotovo"].tap()
+        }
+        XCTAssertTrue(text("Gama").exists)
+        // Nové oblíbené ve filtru vidět je, takže zůstane zapnutý.
+        filter.tap()
+        add("Delta", isFavorite: true)
+        XCTAssertTrue(text("Delta").waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Zobrazit vše"].exists)
+    }
+
+    func testNestedFolders() throws {
+        let data = try separateData()
+        let root = try seedFolder(data, "Firma")
+        try seed(data, name: "Alfa", host: "alfa.example", folder: root)
+        launch()
+        XCTAssertTrue(folder("Firma").waitForExistence(timeout: 10))
+        let place = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Umístění'")).firstMatch
+        for (parent, name) in [("Firma", "Servery"), ("Servery", "Zkušební")] {
+            folder(parent).press(forDuration: 1.2)
+            app.buttons["Nová podsložka…"].firstMatch.tap()
+            type(name, into: app.textFields["Název"])
+            XCTAssertTrue((place.label + value(of: place)).hasSuffix(parent), place.label)
+            snapshot("podsložka \(name)")
+            app.buttons["Uložit"].tap()
+            XCTAssertTrue(folder(name).waitForExistence(timeout: 5))
+        }
+        XCTAssertTrue(waitFor { self.value(of: self.folder("Zkušební")).hasSuffix("úroveň 3") }, value(of: folder("Zkušební")))
+        folder("Zkušební").press(forDuration: 1.2)
+        XCTAssertTrue(app.buttons["Upravit složku"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Nová podsložka…"].exists, "čtvrtá úroveň není")
+        snapshot("nabídka složky")
+        app.buttons["Upravit složku"].firstMatch.tap()
+        app.buttons["Zrušit"].firstMatch.tap()
+        move(text("Alfa"), to: "Zkušební")
+        XCTAssertTrue(waitFor { self.text("Alfa").frame.minY > self.folder("Zkušební").frame.maxY })
+        snapshot("tři úrovně")
+        // Nové připojení do vnořené složky ji i s nadřazenými rozbalí.
+        folder("Firma").tap()
+        XCTAssertTrue(folder("Servery").waitForNonExistence(timeout: 5))
+        app.buttons["Přidat"].firstMatch.tap()
+        app.buttons["Terminal / SSH"].firstMatch.tap()
+        type("Beta", into: app.textFields["Název"])
+        type("beta.example", into: app.textFields["Adresa"])
+        type("tester", into: app.textFields["Uživatel"])
+        choose("Zkušební")
+        app.buttons["Uložit"].tap()
+        XCTAssertTrue(text("Beta").waitForExistence(timeout: 5))
+        // Obsah smazané složky přejde do nadřazené.
+        deleteFolder("Servery", message: "Co v ní je, přejde do složky Firma.")
+        XCTAssertTrue(waitFor { self.value(of: self.folder("Zkušební")).hasSuffix("úroveň 2") })
+        // Umístění jde změnit i v úpravě.
+        folder("Zkušební").press(forDuration: 1.2)
+        app.buttons["Upravit složku"].firstMatch.tap()
+        XCTAssertTrue(place.waitForExistence(timeout: 5))
+        place.tap()
+        app.buttons["Nejvyšší úroveň"].firstMatch.tap()
+        app.buttons["Uložit"].tap()
+        XCTAssertTrue(waitFor { self.folder("Zkušební").exists && !self.value(of: self.folder("Zkušební")).contains("úroveň") })
+    }
+
+    // MARK: - Editor, údaje a tunely
+
+    /// V nabídkách se nic nezalomí na dva řádky.
+    func testMenusDoNotWrap() throws {
+        let data = try separateData()
+        try seed(data, name: "Alfa", host: "alfa.example")
+        try seed(data, name: "Beta", host: "beta.example", folder: try seedFolder(data, "Doma"), favorite: true)
+        launch()
+        func check(_ titles: [String], _ what: String) {
+            let heights = titles.map { title in
+                let item = app.buttons[title].firstMatch
+                XCTAssertTrue(item.waitForExistence(timeout: 5), "\(what): chybí \(title)")
+                return item.frame.height
+            }
+            snapshot(what)
+            for (title, height) in zip(titles, heights) { XCTAssertEqual(height, heights.min() ?? 0, accuracy: 3, "\(what): \(title) se zalomilo") }
+        }
+        app.buttons["Další možnosti"].firstMatch.tap()
+        check(["Nová složka…", "SSH tunely…", "Přístupové údaje…", "Importovat…", "Exportovat…", "O aplikaci"], "nabídka ⋯")
+        XCTAssertLessThan(app.staticTexts["Synchronizace přes iCloud"].firstMatch.frame.height, 30)
+        app.buttons["O aplikaci"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["Autor: ElvisEK"].waitForExistence(timeout: 5))
+        snapshot("o aplikaci")
+        app.buttons["Hotovo"].firstMatch.tap()
+        app.buttons["Přidat"].firstMatch.tap()
+        check(["Remote Desktop", "VNC / Apple Sharing", "Terminal / SSH"], "nabídka plus")
+        app.buttons["Remote Desktop"].firstMatch.tap()
+        app.buttons["Zrušit"].firstMatch.tap()
+        text("Alfa").press(forDuration: 1.2)
+        check(["Připojit", "Upravit", "Duplikovat", "Přidat do oblíbených", "Přesunout", "Pořadí", "Smazat"], "nabídka řádku")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.08)).tap()
+        XCTAssertTrue(app.buttons["Duplikovat"].waitForNonExistence(timeout: 5))
+        // Druhý výskyt je ve složce, ten první v oddílu Oblíbené.
+        app.staticTexts.matching(NSPredicate(format: "label == 'Beta'")).element(boundBy: 1).press(forDuration: 1.2)
+        check(["Připojit", "Upravit", "Duplikovat", "Odebrat hvězdu", "Přesunout", "Pořadí", "Smazat"], "nabídka oblíbeného")
+    }
+
+    /// V úzkém okně iPadu je adresa přes celou šířku a port pod ní, v běžném vedle sebe.
+    func testNarrowWindow() throws {
+        guard UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("jen iPad") }
+        let data = try separateData()
+        try seed(data, name: "Web", host: "adresa.firma.example", port: 13389)
+        launch()
+        let host = app.textFields["Adresa"], port = app.textFields["Port"], window = app.windows.firstMatch
+        func isStacked() -> Bool {
+            choose("Upravit", of: "Web")
+            XCTAssertTrue(host.waitForExistence(timeout: 5))
+            sleep(1)
+            snapshot("editor, okno \(Int(window.frame.width))")
+            defer { app.navigationBars.buttons["Zrušit"].firstMatch.tap() }
+            return port.frame.minY > host.frame.maxY
+        }
+        XCTAssertFalse(isStacked())
+        /// Zatáhne za pravý dolní roh okna na místo na obrazovce.
+        func resize(to offset: CGVector) {
+            let screen = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+            window.coordinate(withNormalizedOffset: CGVector(dx: 0.997, dy: 0.997))
+                .press(forDuration: 0.6, thenDragTo: screen.coordinate(withNormalizedOffset: offset), withVelocity: 300, thenHoldForDuration: 0.5)
+            sleep(2)
+        }
+        resize(to: CGVector(dx: 0.45, dy: 0.8))
+        guard window.frame.width < 500 else { throw XCTSkip("okno se nezmenšilo, má \(window.frame.width)") }
+        // Velikost okna si systém pamatuje i pro další testy.
+        addTeardownBlock { @MainActor in
+            for _ in 0..<3 where window.frame.width < 700 { resize(to: CGVector(dx: 0.99, dy: 0.99)) }
+        }
+        XCTAssertTrue(isStacked())
+    }
+
+    /// Editor všech tří druhů se na iPadu vejde celý. Na iPhonu se posouvá, ale nic se neztratí.
+    func testEditorFits() throws {
+        let data = try separateData()
+        _ = try seedFolder(data, "Doma")
+        let isPad = UIDevice.current.userInterfaceIdiom == .pad
+        let kinds = [("windows", "Remote Desktop"), ("macScreenSharing", "VNC / Apple Sharing"), ("ssh", "Terminal / SSH")]
+        for (kind, title) in kinds { try seed(data, name: "Ukázka \(title)", host: "ukazka.example", port: 1022, kind: kind) }
+        launch()
+        for orientation in isPad ? [UIDeviceOrientation.portrait, .landscapeLeft] : [.portrait] {
+            XCUIDevice.shared.orientation = orientation
+            sleep(1)
+            for (_, title) in kinds {
+                let row = text("Ukázka \(title)")
+                for _ in 0..<3 where !row.isHittable { app.swipeUp() }
+                choose("Upravit", of: "Ukázka \(title)")
+                let first = app.textFields["Název"], last = app.buttons["Zapomenout"].firstMatch
+                XCTAssertTrue(first.waitForExistence(timeout: 5))
+                sleep(1)
+                snapshot("editor \(title) \(orientation.isLandscape ? "na šířku" : "na výšku")")
+                XCTAssertTrue(app.staticTexts[title].firstMatch.exists, "druh není v titulku")
+                if isPad {
+                    XCTAssertTrue(first.isHittable && last.exists && last.isHittable, "\(title) se nevejde")
+                    let form = app.collectionViews.element(boundBy: app.collectionViews.count - 1).frame
+                    XCTAssertLessThanOrEqual(last.frame.maxY, form.maxY, "\(title): poslední řádek je pod okrajem")
+                    let top = first.frame.minY
+                    app.collectionViews.element(boundBy: app.collectionViews.count - 1).swipeUp()
+                    XCTAssertEqual(first.frame.minY, top, accuracy: 2, "\(title): obsah se posouvá")
+                } else {
+                    for _ in 0..<3 where !(last.exists && last.isHittable) { app.swipeUp() }
+                    XCTAssertTrue(last.isHittable)
+                    snapshot("editor \(title) dole")
+                }
+                app.buttons["Zrušit"].firstMatch.tap()
+                XCTAssertTrue(first.waitForNonExistence(timeout: 5))
+            }
+        }
+        XCUIDevice.shared.orientation = .portrait
+    }
+
+    /// Nové údaje rovnou z editoru: co je v něm napsané, zůstane, a údaje se rovnou vyberou. Heslo se pak nikde neukáže.
+    func testLogins() throws {
+        _ = try separateData()
+        launch()
+        app.buttons["Terminal / SSH"].firstMatch.tap()
+        type("Server", into: app.textFields["Název"])
+        type("server.example", into: app.textFields["Adresa"])
+        type("spravce", into: app.textFields["Uživatel"])
+        pick("Přístupové údaje", "Nové…")
+        XCTAssertTrue(app.staticTexts["Nové přístupové údaje"].waitForExistence(timeout: 5))
+        let name = app.textFields.matching(NSPredicate(format: "placeholderValue == 'Třeba Správce serverů'")).firstMatch
+        XCTAssertEqual(name.value as? String, "spravce", "jméno se má předvyplnit")
+        type("tajne-heslo", into: app.secureTextFields["Heslo"])
+        snapshot("nové údaje")
+        app.navigationBars["Nové přístupové údaje"].buttons["Uložit"].tap()
+        XCTAssertTrue(app.staticTexts["Nové přístupové údaje"].waitForNonExistence(timeout: 5))
+        XCTAssertEqual(app.textFields["Adresa"].value as? String, "server.example", "rozepsané se ztratilo")
+        XCTAssertFalse(app.textFields["Uživatel"].exists, "vlastní účet se má schovat")
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'spravce' AND label CONTAINS 'heslo je uložené'")).firstMatch.waitForExistence(timeout: 5))
+        snapshot("editor s údaji")
+        app.buttons["Uložit"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["spravce na server.example"].waitForExistence(timeout: 5))
+
+        more("Přístupové údaje…")
+        let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'spravce,'")).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        XCTAssertTrue(row.label.contains("1 připojení"), row.label)
+        snapshot("přístupové údaje")
+        row.tap()
+        XCTAssertTrue(app.staticTexts["uložené"].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.secureTextFields.count, 0)
+        app.buttons["Odebrat heslo"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["odebere se"].waitForExistence(timeout: 5))
+        app.buttons["Vrátit heslo"].firstMatch.tap()
+        pick("SSH klíč", "Klíč zařízení")
+        let options = app.buttons.matching(NSPredicate(format: "label == 'Možnosti klíče Klíč zařízení'"))
+        XCTAssertTrue(options.firstMatch.waitForExistence(timeout: 5))
+        snapshot("údaje s klíčem")
+        func option(_ title: String) {
+            options.allElementsBoundByIndex.last { $0.isHittable }?.tap()
+            app.buttons[title].firstMatch.tap()
+        }
+        option("Zkopírovat veřejný klíč")
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Veřejný klíč je ve schránce'")).firstMatch.waitForExistence(timeout: 3))
+        snapshot("klíč zkopírovaný")
+        option("Zobrazit celý otisk")
+        XCTAssertTrue(app.alerts.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "SHA256:".map(String.init).joined(separator: "\u{200B}"))).firstMatch.waitForExistence(timeout: 5))
+        snapshot("celý otisk")
+        app.alerts.buttons["Hotovo"].firstMatch.tap()
+        app.navigationBars["Upravit údaje"].buttons["Uložit"].tap()
+        XCTAssertTrue(waitFor { row.exists && row.label.contains("klíč zařízení a heslo") }, row.label)
+
+        // Smazání řekne, koho se to týká, a jméno v připojení zůstane.
+        row.press(forDuration: 1.2)
+        app.buttons["Smazat…"].firstMatch.tap()
+        confirm("Smazat", message: "Používá je: Server. Zůstane v nich jméno a na heslo se aplikace zeptá.", isWhole: false)
+        XCTAssertTrue(row.waitForNonExistence(timeout: 5))
+
+        // Ručně napsané jméno a heslo: systém nesmí nabízet, že heslo uloží do svých Hesel.
+        app.buttons["Přidat údaje…"].firstMatch.tap()
+        type("Ručně", into: app.textFields["Název"])
+        type("tester", into: app.textFields["Uživatel"])
+        type("Tajne-heslo-1", into: app.secureTextFields["Heslo"])
+        app.navigationBars["Nové přístupové údaje"].buttons["Uložit"].tap()
+        let typed = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Ručně' AND label CONTAINS 'heslo je uložené'")).firstMatch
+        XCTAssertTrue(typed.waitForExistence(timeout: 5))
+        let offer = NSPredicate(format: "label IN {'Uložit heslo?', 'Save Password?'}")
+        let system = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        XCTAssertFalse(app.staticTexts.matching(offer).firstMatch.waitForExistence(timeout: 4) || system.staticTexts.matching(offer).firstMatch.exists, "systém nabízí uložit heslo")
+        app.buttons["Hotovo"].firstMatch.tap()
+        choose("Upravit", of: "Server")
+        XCTAssertTrue(app.textFields["Uživatel"].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.textFields["Uživatel"].value as? String, "spravce")
+    }
+
+    func testTunnels() throws {
+        let data = try separateData()
+        try seed(data, name: "Mac doma", host: "mac.example", port: 5900, kind: "macScreenSharing")
+        launch()
+        XCTAssertTrue(text("Mac doma").waitForExistence(timeout: 10))
+        more("SSH tunely…")
+        XCTAssertTrue(app.buttons["Přidat tunel…"].waitForExistence(timeout: 5))
+        snapshot("žádný tunel")
+        app.buttons["Přidat tunel…"].tap()
+        type("Domů", into: app.textFields["Název"])
+        type("brana.example", into: app.textFields["Adresa"])
+        let save = app.navigationBars["Nový SSH tunel"].buttons["Uložit"]
+        XCTAssertFalse(save.isEnabled, "bez účtu nejde uložit")
+        type("tester", into: app.textFields["Uživatel"])
+        snapshot("nový tunel")
+        save.tap()
+        let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Domů'")).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        XCTAssertTrue(row.label.contains("Nepoužívá se"), row.label)
+        app.buttons["Hotovo"].firstMatch.tap()
+
+        choose("Upravit", of: "Mac doma")
+        pick("SSH tunel", "Domů")
+        snapshot("editor s tunelem")
+        app.buttons["Uložit"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["tester na mac.example přes SSH"].waitForExistence(timeout: 5))
+        more("SSH tunely…")
+        XCTAssertTrue(waitFor { row.exists && row.label.contains("1 připojení") })
+        snapshot("tunely")
+        row.press(forDuration: 1.2)
+        app.buttons["Smazat…"].firstMatch.tap()
+        confirm("Smazat", message: "Používá ho: Mac doma. Dokud v nich nevybereš jiný, nepřipojí se.", isWhole: false)
+        XCTAssertTrue(row.waitForNonExistence(timeout: 5))
+        app.buttons["Hotovo"].firstMatch.tap()
+        // Bez tunelu se nepřipojí a řekne proč.
+        text("Mac doma").tap()
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Tunel, který připojení používá'")).firstMatch.waitForExistence(timeout: 10))
+        snapshot("chybí tunel")
+        app.buttons["Zavřít"].firstMatch.tap()
+    }
+
+    /// Záloha smazaný tunel uloží jen jednou a řekne, ve kterých připojeních ho je potřeba vybrat.
+    func testImportOfADeletedTunnel() throws {
+        let data = try separateData(), tunnels = data.appending(path: "Tunnels"), id = UUID().uuidString
+        try FileManager.default.createDirectory(at: tunnels, withIntermediateDirectories: true)
+        let file = tunnels.appending(path: "\(id).json")
+        try JSONSerialization.data(withJSONObject: ["schema": 1, "id": id, "name": "Domů", "host": "brana.example", "port": 22, "username": "tester"] as [String: Any]).write(to: file)
+        try seed(data, name: "Alfa", host: "alfa.example", port: 5900, kind: "macScreenSharing", tunnel: id)
+        launch()
+        XCTAssertTrue(text("Alfa").waitForExistence(timeout: 10))
+        export(Self.password)
+        app.terminate()
+        // Po záloze přibylo připojení a tunel zmizel.
+        try seed(data, name: "Beta", host: "beta.example", port: 5900, kind: "macScreenSharing", tunnel: id)
+        try FileManager.default.removeItem(at: file)
+        launch()
+        XCTAssertTrue(text("Beta").waitForExistence(timeout: 10))
+        let advice = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Jejich tunel tu není'")).firstMatch
+        for isFirst in [true, false] {
+            importFile(Self.password)
+            XCTAssertTrue(app.staticTexts["Už tu jsou: 1"].waitForExistence(timeout: 10))
+            for _ in 0..<3 where !advice.exists { app.swipeUp() }
+            XCTAssertTrue(advice.waitForExistence(timeout: 5))
+            snapshot("náhled bez tunelu")
+            XCTAssertEqual(app.buttons["Importovat"].isEnabled, isFirst)
+            guard isFirst else { break }
+            app.buttons["Importovat"].tap()
+            XCTAssertTrue(app.staticTexts["Import je hotový"].waitForExistence(timeout: 10))
+            for _ in 0..<3 where !advice.exists { app.swipeUp() }
+            XCTAssertTrue(advice.waitForExistence(timeout: 5))
+            snapshot("výsledek bez tunelu")
+            app.buttons["Hotovo"].tap()
+            XCTAssertTrue(advice.waitForNonExistence(timeout: 5))
+        }
+        app.buttons["Zrušit"].tap()
+    }
+
+    /// Stejný účet se stejným klíčem u dvou připojení je jedna položka.
+    func testTakeover() throws {
+        let data = try separateData()
+        for name in ["Alfa", "Beta"] { try seed(data, name: name, host: "\(name.lowercased()).example", deviceKey: true) }
+        launch()
+        XCTAssertTrue(text("Alfa").waitForExistence(timeout: 10))
+        more("Přístupové údaje…")
+        app.buttons["Převzít z připojení…"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["Pro: Alfa, Beta"].waitForExistence(timeout: 5))
+        // Připojení upravené ve starší verzi by se od údajů odpojilo. Bez synchronizace se to stát nemůže.
+        let warning = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Nejdřív aktualizuj RemoteApps na všech zařízeních'")).firstMatch
+        XCTAssertFalse(warning.exists)
+        let bar = app.navigationBars["Převzít z připojení"]
+        bar.buttons["Zrušit"].tap()
+        app.buttons["Hotovo"].firstMatch.tap()
+        openSync()
+        app.switches["Synchronizovat přes iCloud"].firstMatch.switches.firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["Zapnuto"].waitForExistence(timeout: 10))
+        app.buttons["Hotovo"].tap()
+        more("Přístupové údaje…")
+        app.buttons["Převzít z připojení…"].firstMatch.tap()
+        XCTAssertTrue(warning.waitForExistence(timeout: 5))
+        snapshot("převzetí")
+        bar.buttons["Převzít"].tap()
+        XCTAssertTrue(bar.buttons["Hotovo"].waitForExistence(timeout: 5))
+        snapshot("převzato")
+        bar.buttons["Hotovo"].tap()
+        let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'tester'")).firstMatch
+        XCTAssertTrue(waitFor { row.exists && row.label.contains("2 připojení") })
+    }
+
+    /// Nové obrazovky s největším písmem.
+    func testNewScreensWithTheLargestText() throws {
+        let data = try separateData()
+        let home = try seedFolder(data, "Doma"), inner = try seedFolder(data, "Servery", parent: home)
+        try seed(data, name: "Alfa", host: "alfa.example", folder: inner, favorite: true)
+        app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
+        launch()
+        XCTAssertTrue(text("Alfa").waitForExistence(timeout: 10))
+        snapshot("největší písmo: oblíbené")
+        app.swipeUp()
+        snapshot("největší písmo: vnořené")
+        let row = app.staticTexts["Alfa"].firstMatch
+        for _ in 0..<3 where !row.isHittable { app.swipeDown() }
+        choose("Upravit", of: "Alfa")
+        XCTAssertTrue(app.textFields["Název"].waitForExistence(timeout: 5))
+        snapshot("největší písmo: editor")
+        // Vybraná složka je vidět bez odsazení, jinak by z jejího názvu zbyly tři tečky.
+        let chosen = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Složka'")).firstMatch
+        for _ in 0..<8 where !(chosen.exists && chosen.isHittable) { app.swipeUp() }
+        XCTAssertEqual((chosen.label + value(of: chosen)).components(separatedBy: "Servery").first?.contains("\u{2003}"), false, chosen.label)
+        snapshot("největší písmo: editor dole")
+        app.buttons["Zrušit"].firstMatch.tap()
+        more("Přístupové údaje…")
+        sleep(1)
+        snapshot("největší písmo: údaje")
+    }
+
     // MARK: - Kroky
 
     private func launch() {
@@ -499,12 +1093,28 @@ final class LibraryUITests: XCTestCase {
         return data
     }
 
-    private func seed(_ data: URL, name: String, host: String, port: Int = 22, kind: String = "ssh") throws {
+    private func seed(
+        _ data: URL, name: String, host: String, port: Int = 22, kind: String = "ssh", folder: String? = nil, favorite: Bool = false, deviceKey: Bool = false,
+        tunnel: String? = nil
+    ) throws {
         let id = UUID().uuidString
-        let profile: [String: Any] = [
+        var profile: [String: Any] = [
             "schema": 1, "id": id, "kind": kind, "name": name, "host": host, "port": port, "username": "tester", "pictureMode": "standard", "sharesClipboard": true,
         ]
+        if let folder { profile["folder"] = folder }
+        if let tunnel { (profile["schema"], profile["sshTunnel"]) = (2, tunnel) }
+        if favorite { profile["favorite"] = true }
+        if deviceKey { profile["usesDeviceKey"] = true }
         try JSONSerialization.data(withJSONObject: profile).write(to: data.appending(path: "Profiles/\(id).json"))
+    }
+
+    private func seedFolder(_ data: URL, _ name: String, parent: String? = nil) throws -> String {
+        let id = UUID().uuidString, folders = data.appending(path: "Folders")
+        try FileManager.default.createDirectory(at: folders, withIntermediateDirectories: true)
+        var folder: [String: Any] = ["schema": 1, "id": id, "name": name, "icon": "home", "color": "green"]
+        if let parent { folder["parent"] = parent }
+        try JSONSerialization.data(withJSONObject: folder).write(to: folders.appending(path: "\(id).json"))
+        return id
     }
 
     /// Položka se jmenuje podle toho, jestli je synchronizace zapnutá.
@@ -522,7 +1132,63 @@ final class LibraryUITests: XCTestCase {
         button.tap()
     }
 
-    private func folder(_ name: String) -> XCUIElement { app.descendants(matching: .any)["složka.\(name)"].firstMatch }
+    private func folder(_ name: String) -> XCUIElement { app.buttons["složka.\(name)"].firstMatch }
+
+    private func text(_ name: String) -> XCUIElement { app.staticTexts[name].firstMatch }
+    /// Kolikrát je připojení v seznamu; oblíbené je tam dvakrát.
+    private func count(_ name: String) -> Int { app.staticTexts.matching(NSPredicate(format: "label == %@", name)).count }
+    private func value(of element: XCUIElement) -> String { element.value as? String ?? "" }
+
+    private func waitFor(_ condition: () -> Bool) -> Bool {
+        for _ in 0..<25 {
+            if condition() { return true }
+            usleep(200_000)
+        }
+        return false
+    }
+
+    /// Připojení odshora dolů.
+    private func isOrder(_ names: [String]) -> Bool { names.allSatisfy { text($0).exists } && names.sorted { text($0).frame.minY < text($1).frame.minY } == names }
+    private func waitForOrder(_ names: [String]) -> Bool { waitFor { isOrder(names) } }
+
+    private func choose(_ action: String, of name: String) {
+        text(name).press(forDuration: 1.2)
+        let button = app.buttons[action].firstMatch
+        XCTAssertTrue(button.waitForExistence(timeout: 5), "v nabídce chybí \(action)")
+        button.tap()
+    }
+
+    private func order(_ name: String, _ action: String) {
+        choose("Pořadí", of: name)
+        let button = app.buttons[action].firstMatch
+        XCTAssertTrue(button.waitForExistence(timeout: 5))
+        button.tap()
+    }
+
+    private func favorite(_ name: String) { choose("Přidat do oblíbených", of: name) }
+
+    /// Přetáhne řádek podržením a tažením. Vytížený simulátor někdy stihne dřív otevřít nabídku, pak se to zkusí znovu.
+    /// - Parameter height: Kam na cílový prvek: 0 je jeho horní okraj, 1 dolní, mimo ně je okraj řádku.
+    private func drag(_ row: XCUIElement, to target: XCUIElement, at height: Double, line: UInt = #line, until isDone: () -> Bool) {
+        for _ in 0..<4 {
+            let end = target.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: height))
+            row.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.55, thenDragTo: end, withVelocity: 250, thenHoldForDuration: 0.6)
+            if waitFor(isDone) { return }
+            while app.buttons["Pořadí"].exists { app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.08)).tap() }
+            if app.buttons["Zrušit"].exists { app.buttons["Zrušit"].firstMatch.tap() }
+        }
+        XCTFail("přetažení se nepovedlo", line: line)
+    }
+
+    /// Vybere položku v rozbalovacím výběru.
+    private func pick(_ picker: String, _ option: String) {
+        let button = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", picker)).allElementsBoundByIndex.last { $0.isHittable }
+        XCTAssertNotNil(button, "chybí výběr \(picker)")
+        button?.tap()
+        let item = app.buttons[option].firstMatch
+        XCTAssertTrue(item.waitForExistence(timeout: 5), "chybí volba \(option)")
+        item.tap()
+    }
 
     private func type(_ text: String, into field: XCUIElement) {
         XCTAssertTrue(field.waitForExistence(timeout: 10))
@@ -537,19 +1203,22 @@ final class LibraryUITests: XCTestCase {
         let picker = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Složka'")).firstMatch
         if !picker.waitForExistence(timeout: 2) || !picker.isHittable { app.swipeUp() }
         picker.tap()
-        let option = app.buttons[name].firstMatch
+        let option = option(name)
         XCTAssertTrue(option.waitForExistence(timeout: 5))
         option.tap()
     }
 
     private func move(_ row: XCUIElement, to target: String) {
         row.press(forDuration: 1.2)
-        app.buttons["Přesunout do složky"].firstMatch.tap()
-        let option = app.buttons[target].firstMatch
+        app.buttons["Přesunout"].firstMatch.tap()
+        let option = option(target)
         XCTAssertTrue(option.waitForExistence(timeout: 5))
         snapshot("přesun")
         option.tap()
     }
+
+    /// Volba v nabídce složek; podsložky jsou odsazené mezerami.
+    private func option(_ name: String) -> XCUIElement { app.buttons.matching(NSPredicate(format: "label ENDSWITH %@ AND NOT label CONTAINS ','", name)).firstMatch }
 
     private func export(_ password: String) {
         more("Exportovat…")
@@ -590,10 +1259,11 @@ final class LibraryUITests: XCTestCase {
         XCTAssertTrue(folder(name).waitForNonExistence(timeout: 5))
     }
 
-    private func confirm(_ button: String, message: String) {
+    private func confirm(_ button: String, message: String, isWhole: Bool = true) {
         // Delší text jako identifikátor XCTest odmítne.
-        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label == %@", message)).firstMatch.waitForExistence(timeout: 5), "chybí: \(message)")
-        app.buttons[button].firstMatch.tap()
+        let text = app.alerts.staticTexts.matching(NSPredicate(format: isWhole ? "label == %@" : "label BEGINSWITH %@", message)).firstMatch
+        XCTAssertTrue(text.waitForExistence(timeout: 5), "chybí: \(message)")
+        app.alerts.buttons[button].firstMatch.tap()
     }
 
     private func snapshot(_ name: String) {

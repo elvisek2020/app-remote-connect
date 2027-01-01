@@ -2,6 +2,7 @@ import Foundation
 
 /// Hesla a klíče v podobě, v jaké jsou v exportu.
 struct ArchivedCredentials: Codable, Redacted {
+    /// Komu heslo patří: připojení, tunelu nebo přístupovým údajům.
     var profile: UUID
     var kind: String
     var username: String
@@ -19,7 +20,7 @@ struct ArchivedKey: Codable, Redacted {
     var passphrase: String?
 }
 
-/// Připravený obsah exportu: všechna připojení a složky a podle přání i hesla a importované SSH klíče. Klíč zařízení,
+/// Připravený obsah exportu: všechna připojení, složky, přístupové údaje a tunely a podle přání i hesla a importované SSH klíče. Klíč zařízení,
 /// schválené klíče serverů a certifikáty v něm nejsou nikdy.
 public struct ConnectionExport: Sendable, Redacted {
     private struct Content: Encodable {
@@ -27,6 +28,8 @@ public struct ConnectionExport: Sendable, Redacted {
         var folders: [ConnectionFolder]
         var profiles: [ConnectionProfile]
         var credentials: [ArchivedCredentials]
+        var logins: [AccessLogin]
+        var tunnels: [SavedTunnel]
         var keys: [ArchivedKey]
     }
 
@@ -41,28 +44,34 @@ public struct ConnectionExport: Sendable, Redacted {
     /// - Parameter includesSecrets: Bez nich v souboru nejsou hesla ani SSH klíče.
     /// - Throws: `ArchiveError.tooMany`, když je položek víc, než kolik jich import přijme. Takovou zálohu by nešlo obnovit.
     @MainActor
-    public init(profiles: ProfileStore, folders: FolderStore, secrets: any SecretStore, keys: any SSHKeyStore, includesSecrets: Bool) throws(ArchiveError) {
+    public init(_ library: ConnectionLibrary, includesSecrets: Bool) throws(ArchiveError) {
         func check(_ count: Int, _ most: Int, _ what: String) throws(ArchiveError) {
             if count > most { throw .tooMany(what: what, most: most) }
         }
+        let profiles = library.profiles, folders = library.folders, logins = library.logins, tunnels = library.tunnels, keys = library.keys
         try check(profiles.profiles.count, ConnectionImport.mostItems, "připojení")
         try check(folders.folders.count, ConnectionImport.mostItems, "složek")
-        content = Content(folders: folders.folders, profiles: profiles.profiles, credentials: [], keys: [])
-        missing = folders.unreadableFiles + profiles.unreadableFiles
+        try check(logins.logins.count, ConnectionImport.mostShared, "přístupových údajů")
+        try check(tunnels.tunnels.count, ConnectionImport.mostShared, "SSH tunelů")
+        content = Content(folders: folders.folders, profiles: profiles.profiles, credentials: [], logins: logins.logins, tunnels: tunnels.tunnels, keys: [])
+        missing = folders.unreadableFiles + logins.unreadableFiles + tunnels.unreadableFiles + profiles.unreadableFiles
         guard includesSecrets else { return }
         var infos: [SSHKeyInfo] = []
         do { infos = try keys.keys() } catch { missing.append("SSH klíče: \(Self.reason(error))") }
         try check(infos.count, ConnectionImport.mostKeys, "SSH klíčů")
-        for profile in profiles.profiles {
-            for kind in SecretKind.allCases {
-                do {
-                    // Heslo k jinému serveru nebo účtu by import stejně odmítl.
-                    guard let saved = try secrets.credentials(for: profile, kind: kind), let server = saved.server else { continue }
-                    content.credentials.append(.init(profile: profile.id, kind: kind.rawValue, username: saved.username, password: saved.password, server: server))
-                } catch {
-                    missing.append("Heslo k \(profile.displayName): \(Self.reason(error))")
-                }
+        func add(_ id: UUID, _ kind: SecretKind, _ name: String, _ load: () throws -> Credentials?) {
+            do {
+                // Heslo k jinému serveru nebo účtu by import stejně odmítl.
+                guard let saved = try load(), let server = saved.server else { return }
+                content.credentials.append(.init(profile: id, kind: kind.rawValue, username: saved.username, password: saved.password, server: server))
+            } catch {
+                missing.append("Heslo k \(name): \(Self.reason(error))")
             }
+        }
+        for login in logins.logins { add(login.id, .login, login.name) { try library.secrets.credentials(for: login, kind: .login) } }
+        for tunnel in tunnels.tunnels { add(tunnel.id, .ssh, tunnel.name) { try library.password(of: tunnel) } }
+        for profile in profiles.profiles {
+            for kind in ConnectionProfile.secretKinds { add(profile.id, kind, profile.displayName) { try library.secrets.credentials(for: profile, kind: kind) } }
         }
         for info in infos {
             do {
@@ -87,14 +96,4 @@ public struct ConnectionExport: Sendable, Redacted {
 
     /// Chyba dekódování by mohla nést kus obsahu.
     static func reason(_ error: any Error) -> String { error is DecodingError ? "uložený údaj je poškozený" : error.localizedDescription }
-}
-
-extension ConnectionProfile {
-    /// Jestli uložené heslo patří serveru a účtu tohoto připojení. Jinému se nesmí poslat.
-    func accepts(_ credentials: Credentials, kind: SecretKind) -> Bool {
-        // Terminál žádné heslo k ploše nemá.
-        guard kind == .ssh || self.kind != .ssh, let server = server(for: kind), credentials.server == server else { return false }
-        let expected = username(for: kind)
-        return expected.isEmpty || expected == credentials.username
-    }
 }

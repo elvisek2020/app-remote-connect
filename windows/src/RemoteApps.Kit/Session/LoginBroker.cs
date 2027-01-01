@@ -8,8 +8,9 @@ public abstract record SessionPrompt
     private SessionPrompt() { }
 
     /// <param name="Username">Účet z profilu k předvyplnění; může být prázdný.</param>
-    /// <param name="AsksForUsername">False u SSH: účet je daný profilem a zadává se jen heslo.</param>
-    public sealed record Login(CredentialRequest Request, string Username, bool AsksForUsername) : SessionPrompt;
+    /// <param name="AsksForUsername">False u SSH a s přístupovými údaji: účet je daný a zadává se jen heslo.</param>
+    /// <param name="Shared">Přístupové údaje, do kterých se heslo uloží. Používat je můžou i jiná připojení.</param>
+    public sealed record Login(CredentialRequest Request, string Username, bool AsksForUsername, SharedLogin? Shared = null) : SessionPrompt;
 
     public sealed record Trust(TrustRequest Request) : SessionPrompt
     {
@@ -29,7 +30,13 @@ public sealed class LoginBroker
     private readonly ConnectionProfile _profile;
     private readonly ISecretStore _secrets;
     private readonly ISshKeyStore? _keys;
+    private readonly LoginStore? _logins;
     private readonly SynchronizationContext _ui;
+    /// <summary>Připojení s účtem a klíčem, které platí pro tuhle relaci, a údaje, ze kterých jsou.</summary>
+    private ConnectionProfile _resolved;
+    private SharedLogin? _shared;
+    /// <summary>Uložené společné heslo při minulém připojení.</summary>
+    private Credentials? _savedBefore;
     private Question? _question;
     /// <summary>Co uživatel zadal v tomto pokusu a zatím se neví, jestli to platí.</summary>
     private (Credentials Credentials, bool Remember)? _entered;
@@ -44,12 +51,13 @@ public sealed class LoginBroker
     /// <summary>Server schválený jen pro tuhle relaci. Platí i pro její obnovení, jiný klíč nebo certifikát už ne.</summary>
     private TrustRequest? _approvedOnce;
 
-    internal LoginBroker(ConnectionProfile profile, ISecretStore secrets, SynchronizationContext ui, ISshKeyStore? keys = null)
+    internal LoginBroker(ConnectionProfile profile, ISecretStore secrets, SynchronizationContext ui, ISshKeyStore? keys = null, LoginStore? logins = null)
     {
-        _profile = profile;
+        _profile = _resolved = profile;
         _secrets = secrets;
         _ui = ui;
         _keys = keys;
+        _logins = logins;
     }
 
     /// <summary>Otázka, která čeká na odpověď, nebo null.</summary>
@@ -64,12 +72,32 @@ public sealed class LoginBroker
     /// <summary>Uživatel zrušil otázku na heslo ke klíči, takže se místo něj nemá ptát na heslo k účtu.</summary>
     internal bool IsCancelled { get; private set; }
 
+    /// <summary>Účet a klíč, kterými se má uživatelem spuštěné připojení přihlásit. Údaje se mezitím mohly změnit.</summary>
+    internal ConnectionProfile Resolve()
+    {
+        var old = (_resolved.Username, _resolved.SshLogin, _shared?.Id);
+        _resolved = _logins?.Resolve(_profile) ?? _profile;
+        _shared = _logins?.Of(_profile);
+        if (old != (_resolved.Username, _resolved.SshLogin, _shared?.Id))
+        {
+            _verified = _rejected = null;
+            _verifiedPassphrase = null;
+        }
+        // Společné heslo mohl uživatel mezitím změnit ve správě údajů nebo u jiného připojení. To nové má přednost.
+        var saved = _shared is null ? null : Saved();
+        if (saved is not null && saved != _savedBefore) _verified = null;
+        _savedBefore = saved;
+        return _resolved;
+    }
+
     // Odpovědi uživatele. Odpověď na otázku, která už neplatí, se zahodí.
 
     /// <summary>Null připojení zruší.</summary>
     /// <param name="remember">Uloží heslo, ale až když ho server přijme.</param>
     public void Answer(SessionPrompt.Login prompt, Credentials? credentials, bool remember = false)
     {
+        // Účet přístupových údajů se při připojování nemění, ani kdyby okno poslalo jiný.
+        if (prompt.Shared is not null) credentials = credentials is null ? null : credentials with { Username = prompt.Username };
         if (!Settle(prompt, credentials)) return;
         if (credentials is not null) _entered = (credentials, remember);
         PendingChanged?.Invoke();
@@ -166,7 +194,7 @@ public sealed class LoginBroker
             Reject();
         }
         if (automatic) Fail(new(FailureKind.AuthenticationFailed, request.PreviousFailure), answer);
-        else Ask(new SessionPrompt.Login(request, _profile.Username, AsksForUsername: _profile.Kind != ProfileKind.Ssh), answer);
+        else Ask(new SessionPrompt.Login(request, _resolved.Username, AsksForUsername: _shared is null && _profile.Kind != ProfileKind.Ssh, _shared), answer);
     }
 
     private void Resolve(TrustRequest request, bool automatic, TaskCompletionSource<TrustAnswer> answer)
@@ -225,13 +253,18 @@ public sealed class LoginBroker
     private Credentials? Saved()
     {
         SavedCredentials? saved;
-        try { saved = _secrets.Load(_profile.Id); } catch (SecretStoreException) { return null; }
+        try
+        {
+            if (_shared is not null) return _logins!.Password(_shared) is { Length: > 0 } password ? new(_shared.Username, password) : null;
+            saved = _secrets.Load(_profile.Id);
+        }
+        catch (SecretStoreException) { return null; }
         return saved is not null && _profile.Accepts(saved.Server, saved.Username) ? new(saved.Username, saved.Password) : null;
     }
 
     private string? SavedPassphrase()
     {
-        if (_profile.SshLogin is not SshLoginMethod.ImportedKey(var id)) return null;
+        if (_resolved.SshLogin is not SshLoginMethod.ImportedKey(var id)) return null;
         try { return _keys?.Load(id)?.Passphrase; } catch (SecretStoreException) { return null; }
     }
 
@@ -268,6 +301,11 @@ public sealed class LoginBroker
     {
         try
         {
+            if (_shared is not null)
+            {
+                // Heslo, které neprošlo tady, může jinde platit, takže se bez souhlasu nemaže.
+                return !remember || _logins!.Remember(_shared, credentials.Password) ? null : "Heslo se neuložilo, přístupové údaje se mezitím změnily.";
+            }
             // Bez souhlasu s uložením se smaže i staré heslo: právě neprošlo a příště by přidalo neúspěšný pokus.
             if (remember) _secrets.Save(_profile.Id, new(credentials.Username, credentials.Password, _profile.Server));
             else _secrets.Delete(_profile.Id);
@@ -283,7 +321,7 @@ public sealed class LoginBroker
     internal void Reset()
     {
         _entered = null;
-        _supplied = _verified = _rejected = null;
+        _supplied = _verified = _rejected = _savedBefore = null;
         _verifiedPassphrase = null;
         _approvedOnce = null;
         Withdraw();

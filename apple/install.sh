@@ -6,6 +6,8 @@ set -euo pipefail
 cd "$(dirname "$0")"
 DATA="${TMPDIR:-/tmp}/remoteapps-device"; WORK="$(mktemp -d)"
 APP="$DATA/Build/Products/Release-iphoneos/RemoteApps.app"
+# Verze je čas sestavení, takže novější sestavení má vždycky vyšší.
+VERSION="$(date +%Y%m%d.%H%M)"; NUMBERS=(MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="$VERSION")
 trap 'rm -rf "$WORK"' EXIT
 
 if [[ "${1:-}" == mac ]]; then
@@ -18,12 +20,12 @@ if [[ "${1:-}" == mac ]]; then
     rm -rf "$APP"
     # Mac, který Apple účet ještě nezná, se do něj při sestavení přidá.
     xcodebuild build -project RemoteApps.xcodeproj -scheme RemoteApps -configuration Release -destination "platform=macOS,arch=arm64" \
-        -derivedDataPath "$DATA" -allowProvisioningUpdates -allowProvisioningDeviceRegistration >"$WORK/build.log" 2>&1 ||
+        -derivedDataPath "$DATA" "${NUMBERS[@]}" -allowProvisioningUpdates -allowProvisioningDeviceRegistration >"$WORK/build.log" 2>&1 ||
         { grep -E "error: " "$WORK/build.log" | sort -u >&2 || tail -20 "$WORK/build.log" >&2; exit 1; }
     codesign --verify --deep --strict "$APP" || { echo "Podpis sestavené aplikace nesedí, nic se nenahrálo." >&2; exit 1; }
     ditto "$APP" "$TARGET.new" && rm -rf "$TARGET" && mv "$TARGET.new" "$TARGET"
     open "$TARGET"
-    echo "RemoteApps je ve složce Aplikace a běží."
+    echo "RemoteApps $VERSION je ve složce Aplikace a běží."
     exit 0
 fi
 
@@ -65,7 +67,7 @@ xcodegen generate --quiet
 rm -rf "$APP"
 # Zařízení, které Apple účet ještě nezná, se do něj při sestavení přidá.
 xcodebuild build -project RemoteApps.xcodeproj -scheme RemoteApps -configuration Release -destination "platform=iOS,id=$udid" \
-    -derivedDataPath "$DATA" -allowProvisioningUpdates -allowProvisioningDeviceRegistration >"$WORK/build.log" 2>&1 ||
+    -derivedDataPath "$DATA" "${NUMBERS[@]}" -allowProvisioningUpdates -allowProvisioningDeviceRegistration >"$WORK/build.log" 2>&1 ||
     { grep -E "error: " "$WORK/build.log" | sort -u >&2 || tail -20 "$WORK/build.log" >&2; exit 1; }
 
 codesign --verify --deep --strict "$APP" || { echo "Podpis sestavené aplikace nesedí, nic se nenahrálo." >&2; exit 1; }
@@ -75,4 +77,4 @@ xcrun devicectl device install app --device "$udid" "$APP" >"$WORK/install.log" 
     { cat "$WORK/install.log" >&2; exit 1; }
 xcrun devicectl device process launch --device "$udid" --terminate-existing cz.elvisek.remoteapps >"$WORK/launch.log" 2>&1 ||
     { echo "Aplikace je nahraná, ale nespustila se. Odemkni zařízení a otevři ji ručně:" >&2; cat "$WORK/launch.log" >&2; exit 1; }
-echo "RemoteApps běží na: $name"
+echo "RemoteApps $VERSION běží na: $name"

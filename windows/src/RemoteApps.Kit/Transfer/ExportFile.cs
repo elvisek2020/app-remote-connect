@@ -6,7 +6,7 @@ using System.Text.Json;
 
 namespace RemoteApps.Kit;
 
-public enum ExportProblem { NotAnExport, Newer, TooLarge, Unsupported, WrongPassword, Unreadable, TooManyProfiles, TooManyFolders, TooManyKeys }
+public enum ExportProblem { NotAnExport, Newer, TooLarge, Unsupported, WrongPassword, Unreadable, TooManyProfiles, TooManyFolders, TooManyLogins, TooManyTunnels, TooManyKeys }
 
 /// <summary>Proč soubor s připojeními nejde použít. Text je pro uživatele a nikdy neobsahuje nic z obsahu.</summary>
 public sealed class ExportException(ExportProblem problem) : Exception(Explain(problem))
@@ -22,6 +22,8 @@ public sealed class ExportException(ExportProblem problem) : Exception(Explain(p
         ExportProblem.Unreadable => "Heslo souhlasí, ale obsah souboru nejde přečíst. Nic se neuložilo.",
         ExportProblem.TooManyProfiles => $"Do jednoho souboru se vejde nejvýš {ExportContent.MostItems} připojení. Smaž ta, která už nepotřebuješ, a zkus to znovu.",
         ExportProblem.TooManyFolders => $"Do jednoho souboru se vejde nejvýš {ExportContent.MostItems} složek. Smaž ty, které už nepotřebuješ, a zkus to znovu.",
+        ExportProblem.TooManyLogins => $"Do jednoho souboru se vejde nejvýš {ExportContent.MostLogins} přístupových údajů. Smaž ty, které už nepotřebuješ, a zkus to znovu.",
+        ExportProblem.TooManyTunnels => $"Do jednoho souboru se vejde nejvýš {ExportContent.MostLogins} SSH tunelů. Smaž ty, které už nepotřebuješ, a zkus to znovu.",
         ExportProblem.TooManyKeys => $"Do jednoho souboru se vejde nejvýš {ExportContent.MostKeys} SSH klíčů. Smaž ty, které už nepotřebuješ, nebo exportuj bez hesel a klíčů.",
         _ => "Tohle není soubor s připojeními z RemoteApps.",
     };

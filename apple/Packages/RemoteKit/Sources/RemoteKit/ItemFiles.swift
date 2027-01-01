@@ -1,7 +1,7 @@
 import Foundation
 
 /// Co se ukládá po jednom do souborů JSON a synchronizuje mezi zařízeními.
-protocol StoredItem: Codable, Sendable, Hashable, Identifiable where ID == UUID {
+public protocol StoredItem: Codable, Sendable, Hashable, Identifiable where ID == UUID {
     /// Verze formátu souboru. Novější formát aplikace neotevře ani nepřepíše.
     static var currentSchema: Int { get }
     var displayName: String { get }
@@ -16,12 +16,24 @@ public enum ProfileStoreError: Error, LocalizedError, Equatable {
     case unreadable
     /// Název složky je prázdný nebo moc dlouhý.
     case folderName
+    /// Totéž u přístupových údajů a tunelu.
+    case name
+    /// Přístupové údaje nemají účet, nebo je v něm něco, co tam nepatří.
+    case username
+    /// Tunelu chybí server nebo účet.
+    case tunnel
+    /// Složka by vyšla na čtvrtou úroveň, nebo sama do sebe.
+    case folderDepth
 
     public var errorDescription: String? {
         switch self {
         case .newerSchema: "Soubor uložila novější verze aplikace. Tahle ho nepřepíše, nejdřív ji aktualizuj."
         case .unreadable: "Uložený soubor je poškozený, takže ho aplikace nepřepíše."
         case .folderName: "Název složky musí mít 1 až \(ConnectionFolder.longestName) znaků."
+        case .name: "Název musí mít 1 až \(ConnectionFolder.longestName) znaků."
+        case .username: "Vyplň uživatele, nejvýš 256 znaků."
+        case .tunnel: "Vyplň adresu, port a uživatele SSH serveru, nebo vyber přístupové údaje."
+        case .folderDepth: "Sem složka nejde přesunout. Složky můžou mít nejvýš \(ConnectionTree.deepest) úrovně."
         }
     }
 }
@@ -36,6 +48,10 @@ enum StoreEvent: Equatable {
 extension Date {
     /// Čas nové položky ze souboru s připojeními. Jak je stará, se neví, takže při synchronizaci prohraje s tou na iCloudu.
     static let imported = Date(timeIntervalSince1970: 0)
+    /// Čas položky, která vznikla převodem ze starší podoby. Prohraje s čímkoli na iCloudu, i se smazáním.
+    static let converted = Date(timeIntervalSince1970: 1)
+    /// Čas položky ze souboru, kterou už synchronizace viděla.
+    static let mergedImport = Date(timeIntervalSince1970: 2)
 }
 
 struct SchemaHeader: Decodable { var schema: Int }
@@ -44,14 +60,16 @@ struct SchemaHeader: Decodable { var schema: Int }
 struct ItemFiles<Item: StoredItem> {
     let directory: URL
 
-    func load() -> (items: [Item], unreadable: [String]) {
+    /// - Parameter inspect: Dostane i původní obsah souboru, ve kterém může být něco ze starší verze.
+    func load(inspect: (Item, Data) -> Void = { _, _ in }) -> (items: [Item], unreadable: [String]) {
         var loaded: [Item] = []
         var unreadable: [String] = []
         let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
         for file in files where file.pathExtension == "json" {
             // Jméno souboru je klíč: kopie pod jiným jménem by přepisovala originál.
-            if let item = try? Self.decode(Data(contentsOf: file)), file.deletingPathExtension().lastPathComponent == item.id.uuidString {
+            if let data = try? Data(contentsOf: file), let item = try? Self.decode(data), file.deletingPathExtension().lastPathComponent == item.id.uuidString {
                 loaded.append(item)
+                inspect(item, data)
             } else {
                 unreadable.append(file.lastPathComponent)
             }
@@ -89,6 +107,9 @@ struct ItemFiles<Item: StoredItem> {
         (try? FileManager.default.attributesOfItem(atPath: url(for: id).path))?[.modificationDate] as? Date
     }
 
+    /// Změní jen čas, obsah nechá.
+    func setModified(_ date: Date, _ id: UUID) throws { try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: url(for: id).path) }
+
     static func decode(_ data: Data) throws -> Item {
         let schema = try JSONDecoder().decode(SchemaHeader.self, from: data).schema
         guard schema <= Item.currentSchema else { throw ProfileStoreError.newerSchema(schema) }
@@ -118,6 +139,8 @@ extension Unicode.Scalar {
 }
 
 extension String {
+    var trimmed: String { trimmingCharacters(in: .whitespacesAndNewlines) }
+
     /// Bez znaků, které něco předstírají, a ne delší. Jeden viditelný znak může mít libovolně mnoho bajtů, proto se hlídá
     /// obojí.
     func isPlain(upTo length: Int) -> Bool {

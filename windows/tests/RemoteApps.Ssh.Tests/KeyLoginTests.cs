@@ -19,6 +19,47 @@ public sealed class KeyLoginTests
     private static ConnectionProfile With(Guid key, string user = "tester", ushort? port = null) =>
         Live.Profile(user, port) with { SshLogin = new SshLoginMethod.ImportedKey(key) };
 
+    /// <summary>Tunel terminál neumí a nesmí ho tiše obejít.</summary>
+    [Fact]
+    public async Task ATunnelIsNotBypassed()
+    {
+        var profile = ConnectionProfile.Create(ProfileKind.Ssh) with { Host = "127.0.0.1", Port = 1, Username = "tester" };
+        foreach (var tunneled in new[] { profile with { SshTunnel = Guid.NewGuid() }, profile with { Tunnel = new("brana", 22, "a") } })
+            Assert.Equal(FailureKind.OtherProtocol, (await _machine.FailAsync(tunneled)).Kind);
+        Assert.Empty(_machine.Phases);
+    }
+
+    /// <summary>Celá cesta aplikace: účet, klíč i heslo z přístupových údajů.</summary>
+    [LiveFact]
+    public async Task ASharedLoginLogsIn()
+    {
+        var directory = Directory.CreateTempSubdirectory("ra-login-");
+        try
+        {
+            var (secrets, ui) = (new InMemorySecretStore(), new RemoteApps.Tests.UiThread());
+            var library = new Library(directory.FullName, secrets, _machine.Keys);
+            var info = Add(KeyFactory.Encrypted);
+            var login = new SharedLogin { Name = "Servery", Username = "tester", ImportedKey = info.Id };
+            library.Logins.Save(login);
+            var profile = Live.Profile("nikdo") with { Login = login.Id };
+            async Task<int> ConnectAsync(string? password)
+            {
+                var terminal = new TerminalController(profile, new(SshTerminalConnector.Create(_machine.Servers, _machine.Keys), secrets, ui) { Keys = _machine.Keys, Logins = library.Logins });
+                var questions = ui.Connect(terminal, password, remember: true);
+                await terminal.CloseAsync();
+                return questions;
+            }
+            Live.Authorize(info.AuthorizedKeysLine());
+            Assert.Equal(0, await ConnectAsync(null));
+            // Server klíč nezná, takže přijde na řadu heslo a uloží se k údajům, ne k připojení.
+            Live.Authorize();
+            Assert.Equal(1, await ConnectAsync(Live.Password));
+            Assert.Equal(0, await ConnectAsync(null));
+            Assert.Null(secrets.Load(profile.Id));
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
     [LiveFact]
     public async Task EveryFormatLogsIn()
     {

@@ -21,7 +21,7 @@ struct ProfileTests {
     @Test func savesAndLoads() throws {
         let directory = temporaryDirectory()
         let store = ProfileStore(directory: directory)
-        let profile = ConnectionProfile(name: "Domácí Mac", host: "mac.local", username: "jana", tunnel: .init(username: "jana"))
+        let profile = ConnectionProfile(name: "Domácí Mac", host: "mac.local", username: "jana", sshTunnel: UUID())
         try store.save(profile)
         #expect(ProfileStore(directory: directory).profiles == [profile])
         try store.delete(profile.id)
@@ -42,36 +42,26 @@ struct ProfileTests {
         #expect(try Data(contentsOf: directory.appending(path: "novy.json")) == newer)
     }
 
-    @Test func tunnelRouteUsesLoopbackOnTheSameMachine() {
-        var profile = ConnectionProfile(host: "mac.local", tunnel: .init(username: "jana"))
-        #expect(profile.tunnelRoute?.server == Endpoint(host: "mac.local", port: 22))
-        #expect(profile.tunnelRoute?.hostFromServer == "127.0.0.1")
-        profile.tunnel?.host = "brana.example"
-        #expect(profile.tunnelRoute?.server.host == "brana.example")
-        #expect(profile.tunnelRoute?.hostFromServer == "mac.local")
-    }
-
-    @Test func changingTheTargetForgetsPasswords() {
-        let old = ConnectionProfile(name: "Mac", host: "a", username: "jana", tunnel: .init(username: "jana"))
-        var new = old
-        new.name = "Jiný název"
-        #expect(new.invalidatedSecrets(comparedTo: old).isEmpty)
-        new.host = "b"
-        #expect(new.invalidatedSecrets(comparedTo: old) == [.screenSharing, .ssh])
-        new = old
-        new.username = "petr"
-        #expect(new.invalidatedSecrets(comparedTo: old) == [.screenSharing])
-        // Heslo k tunelu patří SSH serveru, ne cíli za ním.
-        new = old
-        new.tunnel?.host = "brana"
-        #expect(old.server(for: .ssh) == "a:22" && new.server(for: .ssh) == "brana:22")
-        #expect(new.invalidatedSecrets(comparedTo: old) == [.ssh])
-        new.tunnel = nil
-        #expect(new.server(for: .ssh) == nil)
+    /// Heslo platí jen tam, kde ho uživatel zadal.
+    @Test func passwordsBelongToTheirServerAndAccount() {
+        let mac = ConnectionProfile(host: "Mac.local", username: "jana"), saved = credentials("x", server: "mac.local:5900")
+        #expect(mac.accepts(saved, kind: .screenSharing) && !mac.accepts(saved, kind: .ssh) && !mac.accepts(saved, kind: .login))
+        for change in [{ $0.host = "b" }, { $0.port = 1 }, { $0.username = "petr" }] as [(inout ConnectionProfile) -> Void] {
+            var other = mac
+            change(&other)
+            #expect(!other.accepts(saved, kind: .screenSharing))
+        }
+        var anyone = mac
+        anyone.username = ""
+        #expect(anyone.accepts(saved, kind: .screenSharing))
         #expect(ConnectionProfile(kind: .ssh, host: "FE80::1", port: 2222).server(for: .ssh) == "[fe80::1]:2222")
+        #expect(mac.server(for: .ssh) == nil)
+        // Prázdný účet tunelu ani údajů nikomu nevyhoví.
+        #expect(!SavedTunnel(host: "a").accepts(credentials("x"), kind: .ssh) && SavedTunnel(host: "A", username: "jana").accepts(credentials("x"), kind: .ssh))
+        #expect(!AccessLogin(username: "").accepts(credentials("x", server: ""), kind: .login))
+        #expect(!AccessLogin(username: "jana").accepts(credentials("x"), kind: .login) && AccessLogin(username: "jana").accepts(credentials("x", server: ""), kind: .login))
     }
 
-    /// Volba z aplikace pro Windows a složka, která tu není, přežijí uložení.
     /// Editor byl otevřený, když připojení změnilo jiné zařízení. Uložení nesmí vrátit, na co uživatel nesáhl.
     @Test func editsApplyToTheCurrentVersion() {
         let original = ConnectionProfile(kind: .ssh, name: "Pi", host: "s1", username: "eva")
@@ -83,7 +73,7 @@ struct ProfileTests {
         var expected = current
         expected.name = "Malina"
         let saved = edited.rebased(from: original, onto: current)
-        #expect(saved == expected && saved.invalidatedSecrets(comparedTo: current).isEmpty)
+        #expect(saved == expected)
 
         // Adresa a port patří k sobě.
         edited.port = 23
@@ -96,7 +86,7 @@ struct ProfileTests {
         let mac = ConnectionProfile(host: "mac")
         var fast = mac, tunnelled = mac
         fast.pictureMode = .highPerformance
-        tunnelled.tunnel = .init(username: "eva")
+        tunnelled.sshTunnel = UUID()
         #expect(fast.rebased(from: mac, onto: tunnelled) == tunnelled)
     }
 
@@ -105,11 +95,17 @@ struct ProfileTests {
         var other = profile
         other.name = "Malina"
         other.folder = UUID()
+        other.order = 5
+        other.isFavorite = true
         #expect(profile.connects(like: other))
-        other.port = 1
-        #expect(!profile.connects(like: other))
+        for change in [{ $0.port = 1 }, { $0.login = UUID() }, { $0.sshTunnel = UUID() }] as [(inout ConnectionProfile) -> Void] {
+            var changed = other
+            change(&changed)
+            #expect(!profile.connects(like: changed))
+        }
     }
 
+    /// Volba z aplikace pro Windows a složka, která tu není, přežijí uložení.
     @Test func keepsWhatOnlyWindowsKnows() throws {
         let id = UUID(), folder = UUID()
         let json = #"{"schema":1,"id":"\#(id)","kind":"windows","name":"","host":"pc","port":3389,"username":"","pictureMode":"standard","sharesClipboard":true,"windowsKeyboard":"swapped","folder":"\#(folder)"}"#
@@ -196,20 +192,6 @@ struct FolderTests {
         #expect(ConnectionFolder.Icon.allCases.count == 24 && ConnectionFolder.Color.allCases.count == 10)
         #expect(ConnectionFolder.Icon.allCases.first == .folder && ConnectionFolder.Color.allCases.first == .blue)
     }
-
-    @Test func sectionsAreSortedWithTheRestLast() throws {
-        let store = FolderStore(directory: temporaryDirectory())
-        let ten = ConnectionFolder(name: "Byt 10"), two = ConnectionFolder(name: "byt 2")
-        try store.save(ten)
-        try store.save(two)
-        let profiles = [
-            ConnectionProfile(name: "a", folder: ten.id), ConnectionProfile(name: "b"), ConnectionProfile(name: "c", folder: UUID()), ConnectionProfile(name: "d", folder: ten.id),
-        ]
-        let sections = store.sections(of: profiles)
-        #expect(sections.map(\.id) == [two.id, ten.id, nil])
-        #expect(sections.map { $0.profiles.map(\.name) } == [[], ["a", "d"], ["b", "c"]])
-        #expect(store.sections(of: [profiles[0]]).map(\.id) == [two.id, ten.id])
-    }
 }
 
 /// Soubor s cizím časem.
@@ -295,10 +277,9 @@ struct WindowsProfileTests {
     }
 
     @Test func windowsDefaults() {
-        let profile = ConnectionProfile(kind: .windows, host: "pc", pictureMode: .highPerformance, tunnel: .init())
+        let profile = ConnectionProfile(kind: .windows, host: "pc", pictureMode: .highPerformance)
         #expect(profile.port == 3389)
         #expect(profile.isComplete)
-        #expect(profile.tunnelRoute == nil)
         #expect(profile.sessionOptions().mode == .require(.standard))
         #expect(profile.sessionOptions().requiresServerAuthentication)
     }

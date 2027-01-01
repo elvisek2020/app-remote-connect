@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Text.Json;
 using static RemoteApps.Kit.JsonFile;
 
@@ -16,7 +15,7 @@ public sealed record FolderColor(string Name, string Title, int Light, int Dark)
 public sealed record Folder
 {
     /// <summary>Nejdelší název, počítáno ve znacích, jak je vidí uživatel.</summary>
-    public const int LongestName = 60;
+    public const int LongestName = TextRules.LongestName;
 
     /// <summary>První je náhrada za ikonu, kterou tahle verze nezná.</summary>
     public static readonly IReadOnlyList<FolderIcon> Icons =
@@ -43,11 +42,16 @@ public sealed record Folder
     /// <inheritdoc cref="Icon"/>
     public string Color { get; init; } = Colors[0].Name;
 
+    /// <summary>Nadřazená složka, jak je v souboru. Kde se složka ukáže, říká <see cref="LibraryTree"/>.</summary>
+    public Guid? Parent { get; init; }
+    /// <summary>Ruční pořadí mezi sourozenci. Bez něj je složka za nimi podle názvu.</summary>
+    public long? Order { get; init; }
+
     public FolderIcon KnownIcon => Icons.FirstOrDefault(icon => icon.Name == Icon) ?? Icons[0];
     public FolderColor KnownColor => Colors.FirstOrDefault(color => color.Name == Color) ?? Colors[0];
 
     public Folder Trimmed() => this with { Name = Name.Trimmed() };
-    public static bool IsNameValid(string name) => name.Length > 0 && name.Trimmed() == name && new StringInfo(name).LengthInTextElements <= LongestName;
+    public static bool IsNameValid(string name) => TextRules.IsName(name);
 }
 
 /// <summary>Podoba složky v JSON.</summary>
@@ -65,16 +69,22 @@ internal static class FolderFile
     internal static Folder Decode(JsonElement root)
     {
         RequireKnownSchema(root, "Složku");
-        return new() { Id = Required(root, "id").GetGuid(), Name = String(root, "name"), Icon = String(root, "icon"), Color = String(root, "color") };
+        return new()
+        {
+            Id = Required(root, "id").GetGuid(), Name = String(root, "name"), Icon = String(root, "icon"), Color = String(root, "color"),
+            Parent = Optional(root, "parent")?.GetGuid(), Order = Order(root),
+        };
     }
 
     /// <inheritdoc cref="JsonFile.Encode"/>
     public static byte[] Encode(Folder folder, ReadOnlyMemory<byte>? existing) => JsonFile.Encode(_ => new()
     {
-        ["schema"] = ConnectionProfile.CurrentSchema,
+        ["schema"] = 1,
         ["id"] = Text(folder.Id),
         ["name"] = folder.Name,
         ["icon"] = folder.Icon,
         ["color"] = folder.Color,
+        ["parent"] = folder.Parent is { } parent ? Text(parent) : null,
+        ["order"] = folder.Order,
     }, existing, "Složku");
 }

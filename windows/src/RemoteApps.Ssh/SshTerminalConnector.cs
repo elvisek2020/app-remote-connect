@@ -12,6 +12,8 @@ public static class SshTerminalConnector
 
     internal static TerminalConnector Create(IKnownServers servers, ISshKeyStore keys, SshTimeouts timeouts) => async (request, size, progress, cancellation) =>
     {
+        // Tunel se nesmí tiše obejít přímým spojením.
+        if (Texts.Limitation(request.Profile) is { } limitation) throw new ConnectionFailedException(FailureKind.OtherProtocol, limitation);
         var (server, username, prompts) = (request.Profile.Endpoint, request.Profile.Username, request.Prompts);
         var (identity, keyFailure) = LoadIdentity(request.Profile, keys);
         var trusted = servers.Find(server);
@@ -68,7 +70,7 @@ public static class SshTerminalConnector
                     SshKeyFiles.Clear(SshKeyFiles.LoadDeviceKey(keys));
                     return (new("tohoto počítače", false, _ => SshKeyFiles.LoadDeviceKey(keys)), null);
                 case SshLoginMethod.ImportedKey(var id):
-                    if (keys.Load(id) is not { } key) return (null, "Importovaný klíč už v aplikaci není. Jiný vybereš v úpravě připojení.");
+                    if (keys.Load(id) is not { } key) return (null, "Importovaný klíč už v aplikaci není. Jiný vybereš v úpravě připojení nebo přístupových údajů.");
                     var file = SshKeyFile.Parse(key.File);
                     return (new(key.Info.Name, file.IsEncrypted, file.Open), null);
                 default:

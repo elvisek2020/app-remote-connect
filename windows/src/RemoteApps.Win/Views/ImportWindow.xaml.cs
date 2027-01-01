@@ -114,13 +114,22 @@ public partial class ImportWindow : Window
         Counts.Text = Lines(
             $"Nová připojení: {plan.New.Count}",
             plan.Existing.Count == 0 ? null : $"Už tu jsou: {plan.Existing.Count}",
-            $"Složky: {preview!.Folders}, hesla: {preview.Passwords}, SSH klíče: {preview.Keys}",
-            WithoutKey(preview.WithoutKey));
+            Contents(preview!.Folders, preview.Logins, preview.Tunnels, preview.Passwords, preview.Keys),
+            WithoutKey(preview.WithoutKey), WithoutLogin(preview.WithoutLogin), WithoutTunnel(preview.WithoutTunnel));
         ShowSkipped("Neuloží se", preview.Skipped.OrderBy(skip => skip.Key).Select(skip => skip.Key.Text(skip.Value)));
-        NextButton.IsEnabled = saved + preview.Folders + preview.Keys > 0;
+        NextButton.IsEnabled = saved + preview.Folders + preview.Logins + preview.Tunnels + preview.Keys > 0;
     }
 
+    private static string Contents(int folders, int logins, int tunnels, int passwords, int keys) => Lines(
+        $"Složky: {folders}, hesla: {passwords}, SSH klíče: {keys}",
+        logins + tunnels == 0 ? null : $"Přístupové údaje: {logins}, SSH tunely: {tunnels}");
+
+    /// <summary>Cizí soubor se nesmí dostat k heslu, které tu už je, takže se od údajů odpojí.</summary>
+    private static string? WithoutLogin(int count) => count == 0 ? null : $"Odpojené od přístupových údajů, zůstane jim jen jméno účtu: {count}";
     private static string? WithoutKey(int count) => count == 0 ? null : $"Bez svého SSH klíče, přihlásí se heslem: {count}";
+    /// <summary>Tunel, který si uživatel smazal, cizí soubor jeho připojením vrátit nesmí. O tom, že v nich chybí dál, se ale dozvědět musí.</summary>
+    private static string? WithoutTunnel(IReadOnlyList<string> names) => names.Count == 0 ? null
+        : $"Dál jim chybí tunel: {string.Join(", ", names.Take(5))}{(names.Count > 5 ? $" a další ({names.Count - 5})" : "")}. Ten ze souboru se ukládá jako nový. Pokud souboru věříš, vyber ho v nich v aplikaci pro Apple.";
     private static string Lines(params string?[] lines) => string.Join('\n', lines.OfType<string>());
 
     private void ShowSkipped(string title, IEnumerable<string> lines)
@@ -143,8 +152,8 @@ public partial class ImportWindow : Window
             $"Přidaná připojení: {result.Added}",
             result.Overwritten == 0 ? null : $"Přepsaná: {result.Overwritten}",
             result.Kept == 0 ? null : $"Beze změny: {result.Kept}",
-            $"Složky: {result.Folders}, hesla: {result.Passwords}, SSH klíče: {result.Keys}",
-            WithoutKey(result.WithoutKey));
+            Contents(result.Folders, result.Logins, result.Tunnels, result.Passwords, result.Keys),
+            WithoutKey(result.WithoutKey), WithoutLogin(result.WithoutLogin), WithoutTunnel(result.WithoutTunnel));
         ShowSkipped("Nepodařilo se uložit", result.Failures);
         CancelButton.Content = "Zavřít";
         CancelButton.IsDefault = true;

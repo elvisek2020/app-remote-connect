@@ -125,7 +125,7 @@ public sealed class ProfileTests : IDisposable
         Put(SimpleName, SwiftSimple);
         var store = Store();
         _secrets.Save(store.Profiles[0].Id, new("jana", "heslo", "mac.local:5900"));
-        var newer = SwiftSimple.Replace("\"schema\" : 1", "\"schema\" : 2");
+        var newer = SwiftSimple.Replace("\"schema\" : 1", "\"schema\" : 3");
         Put(SimpleName, newer);
         Assert.Throws<NewerProfileException>(() => store.Save(store.Profiles[0] with { Host = "jiny" }));
         Assert.Equal(newer, Read(SimpleName));

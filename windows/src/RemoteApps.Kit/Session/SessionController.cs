@@ -11,6 +11,8 @@ public sealed record SessionServices(SessionConnector Connector, ISecretStore Se
 {
     internal static readonly IReadOnlyList<TimeSpan> StandardDelays = [.. new[] { 1, 2, 4, 8, 15, 15 }.Select(seconds => TimeSpan.FromSeconds(seconds))];
 
+    /// <summary>Přístupové údaje. Bez nich se každé připojení přihlašuje vlastním účtem.</summary>
+    public LoginStore? Logins { get; init; }
     /// <summary>Null znamená, že se schránka nesdílí.</summary>
     public ILocalClipboard? Clipboard { get; init; }
     /// <summary>Co která klávesa píše. Bez něj fungují jen zkratky a klávesy, které nepíšou. Vzdálené Windows ho nepotřebují.</summary>
@@ -44,7 +46,7 @@ public sealed class SessionController : RemoteConnection<IDesktopSession>
 
     /// <exception cref="ArgumentException">Terminál patří do <see cref="TerminalController"/>.</exception>
     public SessionController(ConnectionProfile profile, SessionServices services)
-        : base(profile, new(profile, services.Secrets, services.Ui), services.Ui, services.Time, services.ReconnectDelays)
+        : base(profile, new(profile, services.Secrets, services.Ui, logins: services.Logins), services.Ui, services.Time, services.ReconnectDelays)
     {
         if (profile.Kind == ProfileKind.Ssh) throw new ArgumentException("Terminál nemá plochu.", nameof(profile));
         _services = services;
@@ -79,7 +81,7 @@ public sealed class SessionController : RemoteConnection<IDesktopSession>
     private protected override Func<IProgress<ConnectionPhase>, CancellationToken, Task<IDesktopSession>> PrepareToOpen(ISessionPrompts prompts)
     {
         _requestedDisplay = _display;
-        var request = new ConnectRequest(Profile, prompts, _display, _services.KeyboardLayout?.Invoke() ?? 0);
+        var request = new ConnectRequest(Resolved, prompts, _display, _services.KeyboardLayout?.Invoke() ?? 0);
         return (progress, cancellation) => _services.Connector(request, progress, cancellation);
     }
 

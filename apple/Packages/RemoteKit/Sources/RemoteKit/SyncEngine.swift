@@ -25,7 +25,7 @@ struct SyncStamp: Codable, Equatable, Sendable {
     /// Položka ze souboru s připojeními, kterou ještě žádné sloučení nevidělo.
     static let imported = SyncStamp(modified: 0, device: "import")
 
-    private init(modified: Int64, device: String) { (self.modified, self.device) = (modified, device) }
+    init(modified: Int64, device: String) { (self.modified, self.device) = (modified, device) }
 
     init<Item>(_ record: SyncRecord<Item>) { (modified, device, isDeleted) = (record.modified, record.device, record.item == nil) }
 

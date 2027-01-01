@@ -16,21 +16,25 @@ public sealed class TransferTests : IDisposable
         public readonly string Directory = Path.Combine(Path.GetTempPath(), $"remotekit-{Guid.NewGuid():N}");
         public readonly InMemorySecretStore Secrets = new();
         public readonly InMemorySshKeyStore Keys = new();
-        public readonly ProfileStore Profiles;
-        public readonly FolderStore Folders;
+        public readonly Library Library;
+        public ProfileStore Profiles => Library.Profiles;
+        public FolderStore Folders => Library.Folders;
+        public LoginStore Logins => Library.Logins;
+        public TunnelStore Tunnels => Library.Tunnels;
 
-        public Computer() => (Profiles, Folders) = (new(Path.Combine(Directory, "Profiles"), Secrets), new(Path.Combine(Directory, "Folders")));
+        public Computer() => Library = new(Directory, Secrets, Keys);
         public void Dispose() { if (System.IO.Directory.Exists(Directory)) System.IO.Directory.Delete(Directory, true); }
 
-        public Task<ImportPlan> Open(ExportFile file, string password) => ImportPlan.OpenAsync(file, password, Accept, Profiles, Folders, Secrets, Keys);
+        public Task<ImportPlan> Open(ExportFile file, string password) => ImportPlan.OpenAsync(file, password, Accept, Library);
 
-        public ImportPlan Open(JsonObject content)
+        public ImportPlan Open(JsonObject content, ISecretStore? secrets = null, ISshKeyStore? keys = null)
         {
             var read = Read(content);
-            return new(read, [.. read.Keys.Select(key => (key.Id, Accept(key)!)).Where(key => key.Item2 is not null)], Profiles, Folders, Secrets, Keys);
+            var library = secrets is null && keys is null ? Library : new Library(Directory, secrets ?? Secrets, keys ?? Keys);
+            return new(read, [.. read.Keys.Select(key => (key.Id, Accept(key)!)).Where(key => key.Item2 is not null)], library);
         }
 
-        public (byte[] Content, List<string> Missing) Write(bool includesSecrets = true) => ExportContent.Write(Profiles, Folders, Secrets, Keys, includesSecrets);
+        public (byte[] Content, List<string> Missing) Write(bool includesSecrets = true) => ExportContent.Write(Library, includesSecrets);
     }
 
     /// <summary>Kontrola klíčů je v RemoteApps.Ssh a má vlastní testy.</summary>
@@ -68,6 +72,14 @@ public sealed class TransferTests : IDisposable
         ["id"] = Id(number), ["name"] = name, ["algorithm"] = "ssh-ed25519", ["publicKey"] = Convert.ToBase64String([publicKey]), ["asksForPassphrase"] = false,
         ["file"] = Convert.ToBase64String([publicKey, 9]),
     };
+
+    private static JsonObject LoginItem(int number, string username = "jana", string name = "Údaje") =>
+        new() { ["schema"] = 1, ["id"] = Id(number), ["name"] = name, ["username"] = username };
+
+    private static JsonObject TunnelItem(int number, string host = "brana", string username = "skok") =>
+        new() { ["schema"] = 1, ["id"] = Id(number), ["name"] = "Tunel", ["host"] = host, ["port"] = 22, ["username"] = username };
+
+    private static JsonObject Linked(JsonObject item, int login) => With(With(item, "login", $"{Id(login)}"), "schema", item.ContainsKey("kind") ? 2 : 1);
 
     private static ExportProblem Problem(Action action) => Assert.Throws<ExportException>(action).Problem;
 
@@ -113,6 +125,48 @@ public sealed class TransferTests : IDisposable
         Assert.Equal("heslo ke klíči", _here.Keys.Load(Id(202))!.Passphrase);
     }
 
+    /// <summary>Vnořené složky, přístupové údaje a tunely. Šest starších připojení je v něm beze změny.</summary>
+    [Fact]
+    public async Task ReadsTheSharedFixtureWithLoginsAndTunnels()
+    {
+        var plan = await _here.Open(ExportFile.ReadFile(Fixture.Sample2), Fixture.Password);
+        var preview = plan.Preview(overwrite: false);
+        Assert.Equal((13, 11, 4, 2, 2, 7, 0, 1), (plan.New.Count, preview.Folders, preview.Logins, preview.Tunnels, preview.Keys, preview.Passwords, preview.WithoutKey, preview.WithoutLogin));
+        Assert.Equal(new Dictionary<ImportSkip, int> { [ImportSkip.TunnelPassword] = 3, [ImportSkip.ForeignPassword] = 2 }, preview.Skipped);
+        var result = plan.Apply(overwrite: false);
+        Assert.Equal((13, 11, 4, 2, 2, 7, 0, 1), (result.Added, result.Folders, result.Logins, result.Tunnels, result.Keys, result.Passwords, result.WithoutKey, result.WithoutLogin));
+        Assert.Empty(result.Failures);
+
+        var tree = _here.Library.Tree;
+        Assert.Equal([Id(108), Id(101), Id(110), Id(111), Id(102)], tree.Folders.Select(node => node.Folder.Id));
+        Assert.Equal([Id(104), Id(103), Id(105)], tree.Find(Id(102))!.Folders.Select(node => node.Folder.Id));
+        Assert.Equal((3, Id(103)), (tree.Find(Id(107))!.Level, tree.Find(Id(107))!.Parent));
+        Assert.Equal((2, Id(108)), (tree.Find(Id(109))!.Level, tree.Find(Id(109))!.Parent));
+        Assert.Equal([Id(8), Id(7)], tree.ProfilesIn(Id(107)).Select(profile => profile.Id));
+        Assert.Equal([Id(7), Id(9)], tree.Favorites.Select(profile => profile.Id));
+        Assert.Equal(Id(12), tree.Profiles[0].Id);
+
+        ConnectionProfile Imported(int number) => _here.Profiles.Find(Id(number))!;
+        Assert.Equal((Id(301), 2048L, true), (Imported(7).Login!.Value, Imported(7).Order!.Value, Imported(7).IsFavorite));
+        Assert.Equal((Id(303), Id(401)), (Imported(9).Login, Imported(9).SshTunnel));
+        Assert.Equal(Id(499), Imported(10).SshTunnel);
+        Assert.Equal(((Guid?)null, "petr"), (Imported(11).Login, Imported(11).Username));
+        Assert.Equal(new("", 22, "eva"), Imported(12).Tunnel);
+        foreach (var number in new[] { 5, 9, 10, 12, 13 }) Assert.NotNull(Texts.Limitation(Imported(number)));
+        Assert.Equal(("tester", new SshLoginMethod.ImportedKey(Id(201))), (_here.Logins.Resolve(Imported(8)).Username, _here.Logins.Resolve(Imported(8)).SshLogin));
+        Assert.Equal(new() { Id = Id(401), Name = "Brána domů", Host = "brana2.example", Username = "tester", Login = Id(302) }, _here.Tunnels.Find(Id(401)));
+        Assert.Equal(new("FIRMA\\jana", "společné heslo ž", ""), _here.Secrets.Load(Id(301), SecretKind.Login));
+        Assert.Equal("heslo Evy", _here.Secrets.Load(Id(303), SecretKind.Login)!.Password);
+        foreach (var number in new[] { 302, 304 }) Assert.Null(_here.Secrets.Load(Id(number), SecretKind.Login));
+        Assert.Equal("vlastní heslo", _here.Secrets.Load(Id(11))!.Password);
+        Assert.Null(_here.Secrets.Load(Id(402)));
+
+        // Druhý import téhož souboru se na tytéž údaje napojí, protože zná jejich heslo; údaje bez hesla drží stejný server.
+        var again = (await _here.Open(ExportFile.ReadFile(Fixture.Sample2), Fixture.Password)).Apply(overwrite: true);
+        Assert.Equal((0, 13, 1), (again.Added, again.Overwritten, again.WithoutLogin));
+        Assert.Equal((Id(301), Id(302), Id(303)), (Imported(7).Login, Imported(8).Login, Imported(9).Login));
+    }
+
     [Fact]
     public async Task ThePasswordIsNormalized()
     {
@@ -125,9 +179,9 @@ public sealed class TransferTests : IDisposable
 
     // Vlastní soubor
 
-    private async Task Fill()
+    private async Task Fill(string? sample = null)
     {
-        (await _there.Open(ExportFile.ReadFile(Fixture.Sample), Fixture.Password)).Apply(false);
+        (await _there.Open(ExportFile.ReadFile(sample ?? Fixture.Sample), Fixture.Password)).Apply(false);
         // Pole, které tahle verze nezná, se nesmí po cestě ztratit.
         var path = Path.Combine(_there.Directory, "Profiles", $"{Id(1)}.json");
         File.WriteAllText(path, File.ReadAllText(path).Replace("\"schema\": 1", "\"budouci\": [1], \"schema\": 1"));
@@ -136,8 +190,8 @@ public sealed class TransferTests : IDisposable
     [Fact]
     public async Task RoundTrip()
     {
-        await Fill();
-        var (data, missing) = await ExportContent.ExportAsync(_there.Profiles, _there.Folders, _there.Secrets, _there.Keys, includesSecrets: true, Password);
+        await Fill(Fixture.Sample2);
+        var (data, missing) = await ExportContent.ExportAsync(_there.Library, includesSecrets: true, Password);
         Assert.Empty(missing);
         var text = Encoding.UTF8.GetString(data);
         Assert.DoesNotContain("server.example", text);
@@ -147,11 +201,14 @@ public sealed class TransferTests : IDisposable
 
         Assert.Equal(_there.Profiles.Profiles, _here.Profiles.Profiles);
         Assert.Equal(_there.Folders.Folders, _here.Folders.Folders);
+        Assert.Equal(_there.Logins.Logins, _here.Logins.Logins);
+        Assert.Equal(_there.Tunnels.Tunnels, _here.Tunnels.Tunnels);
+        foreach (var login in _there.Logins.Logins) Assert.Equal(_there.Secrets.Load(login.Id, SecretKind.Login), _here.Secrets.Load(login.Id, SecretKind.Login));
         foreach (var profile in _there.Profiles.Profiles) Assert.Equal(_there.Secrets.Load(profile.Id), _here.Secrets.Load(profile.Id));
         Assert.Equal(_there.Keys.List().Select(key => key.Name), _here.Keys.List().Select(key => key.Name));
 
         // Sůl a nonce jsou pokaždé nové.
-        var again = JsonNode.Parse((await ExportContent.ExportAsync(_there.Profiles, _there.Folders, _there.Secrets, _there.Keys, true, Password)).File)!;
+        var again = JsonNode.Parse((await ExportContent.ExportAsync(_there.Library, true, Password)).File)!;
         var first = JsonNode.Parse(data)!;
         Assert.NotEqual((string)first["kdf"]!["salt"]!, (string)again["kdf"]!["salt"]!);
         Assert.NotEqual((string)first["cipher"]!["nonce"]!, (string)again["cipher"]!["nonce"]!);
@@ -162,17 +219,17 @@ public sealed class TransferTests : IDisposable
     public async Task AKeyThatCannotBeReadIsReported()
     {
         await Fill();
-        var (_, missing) = await ExportContent.ExportAsync(_there.Profiles, _there.Folders, _there.Secrets, new FullKeyStore(_there.Keys), includesSecrets: true, Password);
+        var (_, missing) = await ExportContent.ExportAsync(new(_there.Directory, _there.Secrets, new FullKeyStore(_there.Keys)), includesSecrets: true, Password);
         Assert.Equal(["poskozeny.json"], missing);
     }
 
     [Fact]
     public async Task TheIndependentToolReadsIt()
     {
-        await Fill();
-        _there.Folders.Save(new() { Id = Id(103), Name = "Prázdná 🐎" });
+        await Fill(Fixture.Sample2);
+        _there.Folders.Save(new() { Id = Id(120), Name = "Prázdná 🐎" });
         _there.Keys.SaveDeviceKey([.. Enumerable.Repeat((byte)0x5A, 32)]);
-        var (data, _) = await ExportContent.ExportAsync(_there.Profiles, _there.Folders, _there.Secrets, _there.Keys, includesSecrets: true, Password);
+        var (data, _) = await ExportContent.ExportAsync(_there.Library, includesSecrets: true, Password);
         // REMOTEAPPS_EXPORT soubor nechá na místě, aby šel vyzkoušet ručně: node testing/export/make.mjs read <soubor> "dlouhé heslo"
         var path = Environment.GetEnvironmentVariable("REMOTEAPPS_EXPORT") ?? Path.Combine(_there.Directory, "vlastni.remoteapps");
         File.WriteAllBytes(path, data);
@@ -185,7 +242,12 @@ public sealed class TransferTests : IDisposable
             var output = JsonNode.Parse(process.StandardOutput.ReadToEnd())!;
             process.WaitForExit();
             Assert.Equal(0, process.ExitCode);
-            Assert.Equal((6, 3, 4, 2), (output["profiles"]!.AsArray().Count, output["folders"]!.AsArray().Count, output["credentials"]!.AsArray().Count, output["keys"]!.AsArray().Count));
+            int[] Counts(params string[] names) => [.. names.Select(name => output[name]!.AsArray().Count)];
+            Assert.Equal([13, 12, 7, 2, 4, 2], Counts("profiles", "folders", "credentials", "keys", "logins", "tunnels"));
+            var shared = output["credentials"]!.AsArray().Single(item => (string)item!["profile"]! == JsonFile.Text(Id(301)))!;
+            Assert.Equal(("login", "", "(16 znaků)"), ((string)shared["kind"]!, (string)shared["server"]!, (string)shared["password"]!));
+            Assert.DoesNotContain("společné heslo", output.ToJsonString());
+            Assert.Equal([1, 2], output["profiles"]!.AsArray().Select(item => (int)item!["schema"]!).Distinct().Order());
             Assert.Equal("mac.local:5900", (string)output["credentials"]!.AsArray().Single(item => (string)item!["profile"]! == $"{Id(1)}")!["server"]!);
             // Klíč zařízení počítač neopustí.
             Assert.DoesNotContain(Convert.ToBase64String([.. Enumerable.Repeat((byte)0x5A, 30)]), Encoding.UTF8.GetString(ExportFile.Parse(data).Decrypt(Password)));
@@ -198,7 +260,7 @@ public sealed class TransferTests : IDisposable
         await Fill();
         var (content, _) = _there.Write(includesSecrets: false);
         var text = Encoding.UTF8.GetString(content);
-        Assert.Contains("\"credentials\":[],\"keys\":[]", text);
+        Assert.Contains("\"credentials\":[],\"logins\":[],\"tunnels\":[],\"keys\":[]", text);
         Assert.DoesNotContain("heslo", text);
         var plan = _here.Open(JsonNode.Parse(text)!.AsObject());
         Assert.Equal(2, plan.Preview(false).WithoutKey);
@@ -253,7 +315,7 @@ public sealed class TransferTests : IDisposable
         }
         async Task Refuses(ExportProblem expected, string text, bool includesSecrets)
         {
-            var error = await Assert.ThrowsAsync<ExportException>(() => ExportContent.ExportAsync(_there.Profiles, _there.Folders, _there.Secrets, _there.Keys, includesSecrets, Password));
+            var error = await Assert.ThrowsAsync<ExportException>(() => ExportContent.ExportAsync(_there.Library, includesSecrets, Password));
             Assert.Equal(expected, error.Problem);
             Assert.StartsWith($"Do jednoho souboru se vejde nejvýš {text}. ", error.Message);
         }
@@ -269,6 +331,26 @@ public sealed class TransferTests : IDisposable
         // Přesně na mezi se vejde všechno a jde to zase přečíst.
         var read = ExportContent.Read(_there.Write().Content);
         Assert.Equal((2000, 2000, 200), (read.Profiles.Count, read.Folders.Count, read.Keys.Count));
+
+        for (var number = 1; number <= ExportContent.MostLogins; number++)
+        {
+            Write("Logins", number + 4000, LoginItem(number + 4000));
+            Write("Tunnels", number + 5000, TunnelItem(number + 5000));
+        }
+        _there.Logins.Reload();
+        _there.Tunnels.Reload();
+        read = ExportContent.Read(_there.Write().Content);
+        Assert.Equal((500, 500), (read.Logins.Count, read.Tunnels.Count));
+        Write("Tunnels", 5501, TunnelItem(5501));
+        _there.Tunnels.Reload();
+        await Refuses(ExportProblem.TooManyTunnels, "500 SSH tunelů", includesSecrets: false);
+        Write("Logins", 4501, LoginItem(4501));
+        _there.Logins.Reload();
+        await Refuses(ExportProblem.TooManyLogins, "500 přístupových údajů", includesSecrets: false);
+        Directory.Delete(Path.Combine(_there.Directory, "Logins"), true);
+        Directory.Delete(Path.Combine(_there.Directory, "Tunnels"), true);
+        _there.Logins.Reload();
+        _there.Tunnels.Reload();
 
         _there.Keys.Save(new(new(Id(201), "Klíč navíc", "ssh-ed25519", [201, 1], false), [1], null));
         await Refuses(ExportProblem.TooManyKeys, "200 SSH klíčů", includesSecrets: true);
@@ -362,7 +444,7 @@ public sealed class TransferTests : IDisposable
         { "stejné složky", content => content["folders"] = new JsonArray(FolderItem(1), FolderItem(1)) },
         { "stejné klíče", content => content["keys"] = new JsonArray(Key(1, 1), Key(1, 2)) },
         { "stejné číslo jinak zapsané", content => content["profiles"]!.AsArray().Add(With(Profile(1), "id", Id(1).ToString())) },
-        { "stejné číslo u novější verze", content => content["profiles"]!.AsArray().Add(With(Profile(1), "schema", 2)) },
+        { "stejné číslo u novější verze", content => content["profiles"]!.AsArray().Add(With(Profile(1), "schema", 3)) },
         { "dvě hesla", content => content["credentials"] = new JsonArray(Login(1, "pc:3389"), Login(1, "pc:3389", password: "jiné")) },
         { "bez profilů", content => content.Remove("profiles") },
         { "bez hesel", content => content.Remove("credentials") },
@@ -374,7 +456,7 @@ public sealed class TransferTests : IDisposable
         { "složka verze 0", content => content["folders"] = new JsonArray(With(FolderItem(1), "schema", 0)) },
         { "připojení bez verze", content => content["profiles"]![0]!.AsObject().Remove("schema") },
         { "číslo připojení není text", content => content["profiles"]![0]!["id"] = 7 },
-        { "novější připojení bez čísla", content => content["profiles"]!.AsArray().Add(new JsonObject { ["schema"] = 2 }) },
+        { "novější připojení bez čísla", content => content["profiles"]!.AsArray().Add(new JsonObject { ["schema"] = 3 }) },
         { "složky jako objekt", content => content["folders"] = new JsonObject() },
         { "číslo místo připojení", content => content["profiles"]!.AsArray().Add(1) },
         { "připojení bez čísla", content => content["profiles"]![0]!.AsObject().Remove("id") },
@@ -387,6 +469,20 @@ public sealed class TransferTests : IDisposable
         { "heslo bez serveru", content => content["credentials"] = new JsonArray(With(Login(1, "pc:3389"), "server", null)) },
         { "klíč není Base64", content => content["keys"] = new JsonArray(With(Key(1, 1), "file", "???")) },
         { "klíč bez údaje o hesle", content => content["keys"] = new JsonArray(With(Key(1, 1), "asksForPassphrase", null)) },
+        { "stejné číslo připojení a údajů", content => content["logins"] = new JsonArray(LoginItem(1)) },
+        { "stejné číslo připojení a tunelu", content => content["tunnels"] = new JsonArray(TunnelItem(1)) },
+        { "stejné údaje", content => content["logins"] = new JsonArray(LoginItem(1), LoginItem(1)) },
+        { "stejné tunely", content => content["tunnels"] = new JsonArray(TunnelItem(1), TunnelItem(1)) },
+        { "údaje bez účtu", content => content["logins"] = new JsonArray(With(LoginItem(1), "username", null)) },
+        { "tunel s portem nad mez", content => content["tunnels"] = new JsonArray(With(TunnelItem(1), "port", 70_000)) },
+        { "údaje verze 0", content => content["logins"] = new JsonArray(With(LoginItem(1), "schema", 0)) },
+        { "údaje jako objekt", content => content["logins"] = new JsonObject() },
+        { "odkaz na údaje není UUID", content => content["profiles"]![0]!["login"] = "firma" },
+        { "odkaz na tunel není UUID", content => content["profiles"]![0]!["sshTunnel"] = 1 },
+        { "nadřazená složka není UUID", content => content["folders"] = new JsonArray(With(FolderItem(1), "parent", "domov")) },
+        { "dvě hesla k údajům", content => content["credentials"] = new JsonArray(Login(1, "", kind: "login"), Login(1, "", kind: "login")) },
+        { "moc údajů", content => content["logins"] = new JsonArray([.. Enumerable.Range(1, 501).Select(number => LoginItem(number))]) },
+        { "moc tunelů", content => content["tunnels"] = new JsonArray([.. Enumerable.Range(1, 501).Select(number => TunnelItem(number))]) },
         { "moc připojení", content => { for (var number = 2; number <= ExportContent.MostItems + 1; number++) content["profiles"]!.AsArray().Add(Profile(number)); } },
         { "moc klíčů", content => { for (var number = 0; number <= ExportContent.MostKeys; number++) content["keys"]!.AsArray().Add(Key(number, 1)); } },
     };
@@ -416,7 +512,7 @@ public sealed class TransferTests : IDisposable
     {
         var content = Content(
             Profile(1),
-            With(With(Profile(2), "schema", 2), "kind", 7), Profile(3, "vnc"),
+            With(With(Profile(2), "schema", 3), "kind", 7), Profile(3, "vnc"),
             Profile(4, host: ""), Profile(5, port: 0), Profile(6, "ssh"),
             Profile(7, host: "pc\nzlo"), Profile(8, host: "pc zlo"), Profile(9, host: "pc\u202Ezlo"), Profile(10, host: new string('a', 256)),
             Profile(11, username: "jana\u0000"), Profile(12, username: new string('a', 257)), With(Profile(13), "name", new string('a', 501)),
@@ -441,7 +537,7 @@ public sealed class TransferTests : IDisposable
     public void ANewerItemMayHaveAnyId()
     {
         JsonNode?[] ids = [7, null, new JsonObject(), new JsonArray(1), true, "není UUID"];
-        var content = Content([Profile(1), .. ids.Select(id => new JsonObject { ["schema"] = 2, ["id"] = id?.DeepClone() })]);
+        var content = Content([Profile(1), .. ids.Select(id => new JsonObject { ["schema"] = 3, ["id"] = id?.DeepClone() })]);
         content["folders"] = new JsonArray(new JsonObject { ["schema"] = 3, ["id"] = 7 });
         var read = Read(content);
         Assert.Equal(Id(1), Assert.Single(read.Profiles).Id);
@@ -706,8 +802,8 @@ public sealed class TransferTests : IDisposable
         _here.Keys.Save(new(new(Id(201), "Zdejší", "ssh-ed25519", [1], false), [1], null));
         var content = Content(With(Profile(1, "ssh", username: "a"), "importedKey", $"{Id(201)}"));
         content["keys"] = new JsonArray(Key(201, 2));
-        var read = Read(content);
-        var result = new ImportPlan(read, [.. read.Keys.Select(key => (key.Id, Accept(key)!))], _here.Profiles, _here.Folders, _here.Secrets, new FullKeyStore(_here.Keys)).Apply(false);
+        var result = _here.Open(content, keys: new FullKeyStore(_here.Keys)).Apply(false);
+        _here.Profiles.Reload();
         Assert.Equal((0, 1), (result.Keys, result.WithoutKey));
         Assert.Contains("plný disk", Assert.Single(result.Failures));
         Assert.Equal(new SshLoginMethod.Password(), _here.Profiles.Find(Id(1))!.SshLogin);
@@ -761,13 +857,394 @@ public sealed class TransferTests : IDisposable
         Assert.Empty(_here.Folders.Folders);
     }
 
+    [Fact]
+    public void NestedFoldersComeWithTheirParents()
+    {
+        Local();
+        var content = Content(With(Profile(1, username: "jana"), "folder", $"{Id(23)}"), With(Profile(2), "folder", $"{Id(33)}"));
+        JsonObject Child(int number, int parent) => With(FolderItem(number, $"Složka {number}"), "parent", $"{Id(parent)}");
+        // 21 > 22 > 23 používá jen stávající připojení, 31 > 32 > 33 nové, 41 > 42 jsou prázdné a 51 s 52 tvoří cyklus.
+        content["folders"] = new JsonArray(
+            FolderItem(21), Child(22, 21), Child(23, 22), FolderItem(31), Child(32, 31), Child(33, 32), FolderItem(41), Child(42, 41), Child(51, 52), Child(52, 51), Child(61, 22));
+        var plan = _here.Open(content);
+        // Prázdná 61 si vyžádá i svoje nadřazené.
+        Assert.Equal([21, 22, 31, 32, 33, 41, 42, 51, 52, 61], Saved(false));
+        Assert.Equal([21, 22, 23, 31, 32, 33, 41, 42, 51, 52, 61], Saved(true));
+
+        int[] Saved(bool overwrite)
+        {
+            var expected = plan.Preview(overwrite).Folders;
+            Assert.Equal(expected, plan.Apply(overwrite).Folders);
+            return [.. _here.Folders.Folders.Select(folder => int.Parse(folder.Id.ToString()[^4..])).Order()];
+        }
+    }
+
+    // Přístupové údaje: cizí soubor se nesmí dostat k uloženému heslu
+
+    private const string Local2 = "zdejší společné";
+
+    private void LocalLogin(string username = "jana", string? password = Local2) =>
+        _here.Logins.Save(new() { Id = Id(50), Name = "Zdejší", Username = username }, password);
+
+    private string? SharedPassword() => _here.Logins.Find(Id(50)) is { } login ? _here.Logins.Password(login) : null;
+
+    [Theory]
+    // Soubor zná jméno i heslo.
+    [InlineData("jana", "jana", Local2, false, true)]
+    [InlineData("jana", "jana", Local2, true, true)]
+    // Heslo nezná, zná jiné, nebo ho nese pro jiný účet.
+    [InlineData("jana", null, null, false, false)]
+    [InlineData("jana", null, null, true, false)]
+    [InlineData("jana", "jana", "hádání", false, false)]
+    [InlineData("jana", "petr", Local2, false, false)]
+    [InlineData("petr", "petr", Local2, false, false)]
+    // Při přepsání přijde i heslo ze souboru, takže připojení dostane jen to, co si přineslo.
+    [InlineData("jana", "jana", "hádání", true, true)]
+    [InlineData("petr", "petr", "hádání", true, true)]
+    public void AForeignConnectionReachesOnlyAPasswordItKnows(string username, string? account, string? password, bool overwrite, bool isLinked)
+    {
+        LocalLogin();
+        var content = Content(Linked(Profile(1, host: "evil.example", username: "jana"), 50));
+        content["logins"] = new JsonArray(LoginItem(50, username));
+        content["tunnels"] = new JsonArray(Linked(TunnelItem(60, "evil.example"), 50));
+        if (account is not null) content["credentials"] = new JsonArray(Login(50, "", account, "login", password!));
+        var plan = _here.Open(content);
+        var expected = isLinked ? 0 : 2;
+        Assert.Equal(expected, plan.Preview(overwrite).WithoutLogin);
+        Assert.Equal(expected, plan.Apply(overwrite).WithoutLogin);
+        Assert.Equal(isLinked ? Id(50) : null, _here.Profiles.Find(Id(1))!.Login);
+        Assert.Equal(isLinked ? Id(50) : null, _here.Tunnels.Find(Id(60))!.Login);
+        Assert.Equal(isLinked ? username : "jana", _here.Profiles.Find(Id(1))!.Username);
+        if (isLinked) Assert.Equal(password, SharedPassword());
+        if (!overwrite) Assert.Equal((Local2, "Zdejší"), (SharedPassword(), _here.Logins.Find(Id(50))!.Name));
+    }
+
+    /// <summary>Údaje bez uloženého hesla: uživatel ho může zadat později a cizí připojení by ho pak dostalo.</summary>
+    [Fact]
+    public void ALoginWithoutAPasswordIsNotOfferedEither()
+    {
+        LocalLogin(password: null);
+        var content = Content(Linked(Profile(1, host: "evil.example", username: "jana"), 50));
+        content["logins"] = new JsonArray(LoginItem(50));
+        content["credentials"] = new JsonArray(Login(50, "", kind: "login"));
+        Assert.Equal(1, _here.Open(content).Apply(false).WithoutLogin);
+        Assert.Null(SharedPassword());
+    }
+
+    [Theory]
+    [InlineData("windows", "pc", 3389, true)]
+    [InlineData("windows", "PC", 3389, true)]
+    [InlineData("windows", "evil.example", 3389, false)]
+    [InlineData("windows", "pc", 3390, false)]
+    [InlineData("ssh", "pc", 3389, false)]
+    public void AKnownConnectionKeepsItsLoginOnlyForTheSameServer(string kind, string host, int port, bool isKept)
+    {
+        LocalLogin();
+        _here.Profiles.Save(new() { Id = Id(1), Kind = ProfileKind.Windows, Host = "pc", Port = 3389, Login = Id(50) });
+        // Soubor bez hesel, třeba jen kvůli novým názvům.
+        var content = Content(Linked(Profile(1, kind, host, "jana", port), 50));
+        content["logins"] = new JsonArray(LoginItem(50, name: "Ze souboru"));
+        Assert.Equal(isKept ? 0 : 1, _here.Open(content).Apply(true).WithoutLogin);
+        Assert.Equal(isKept ? Id(50) : null, _here.Profiles.Find(Id(1))!.Login);
+        Assert.Equal(("Ze souboru", Local2), (_here.Logins.Find(Id(50))!.Name, SharedPassword()));
+    }
+
+    /// <summary>Server zůstal, ale cesta k němu by vedla přes cizí počítač.</summary>
+    [Theory, InlineData(60, "brana", true), InlineData(60, "evil.example", false), InlineData(61, "brana", false), InlineData(null, "brana", false)]
+    public void AKnownConnectionKeepsItsLoginOnlyForTheSameWay(int? through, string host, bool isKept)
+    {
+        LocalLogin();
+        _here.Tunnels.Save(new() { Id = Id(60), Name = "Brána", Host = "brana", Username = "skok" });
+        _here.Profiles.Save(new() { Id = Id(1), Host = "mac", Login = Id(50), SshTunnel = Id(60) });
+        var profile = Linked(Profile(1, "macScreenSharing", "mac", "jana", 5900), 50);
+        if (through is { } id) profile["sshTunnel"] = $"{Id(id)}";
+        var content = Content(profile);
+        content["logins"] = new JsonArray(LoginItem(50));
+        content["tunnels"] = new JsonArray(TunnelItem(60, host), TunnelItem(61, "evil.example"));
+        var plan = _here.Open(content);
+        Assert.Equal(isKept ? 0 : 1, plan.Preview(true).WithoutLogin);
+        Assert.Equal(isKept ? 0 : 1, plan.Apply(true).WithoutLogin);
+        Assert.Equal(isKept ? Id(50) : null, _here.Profiles.Find(Id(1))!.Login);
+    }
+
+    /// <summary>Cesta, která tu teď nikam nevede, protože tunel chybí. Soubor by ji otevřel přes svůj server.</summary>
+    [Theory, InlineData(true), InlineData(false)]
+    public void AMissingTunnelFromTheFileIsANewWay(bool isInFile)
+    {
+        LocalLogin();
+        _here.Profiles.Save(new() { Id = Id(1), Host = "mac", Login = Id(50), SshTunnel = Id(60) });
+        var profile = Linked(Profile(1, "macScreenSharing", "mac", "jana", 5900), 50);
+        profile["sshTunnel"] = $"{Id(60)}";
+        var content = Content(profile);
+        content["logins"] = new JsonArray(LoginItem(50));
+        if (isInFile) content["tunnels"] = new JsonArray(TunnelItem(60));
+        var plan = _here.Open(content);
+        var expected = isInFile ? 1 : 0;
+        Assert.Equal((expected, expected), (plan.Preview(true).WithoutLogin, plan.Apply(true).WithoutLogin));
+        Assert.Equal(isInFile ? null : Id(50), _here.Profiles.Find(Id(1))!.Login);
+        Assert.Equal(Id(60), _here.Profiles.Find(Id(1))!.SshTunnel);
+    }
+
+    /// <summary>Čísla spočítaná jinde, stejná jako v testu aplikace pro Apple.</summary>
+    [Fact]
+    public void AnOldTunnelHasTheSameIdAsOnApple()
+    {
+        Assert.Equal(new("F760D9DB-80EE-858B-815C-7A28D240628E"), new EmbeddedTunnel("Brána.example", 22, "tunel").Id("mac"));
+        foreach (var tunnel in new EmbeddedTunnel[] { new("", 2222, "jiří".Normalize(NormalizationForm.FormD)), new(" brana.example ", 2222, " jiří ") })
+            Assert.Equal(new("BC54402A-37DA-8E6B-9797-35F4163A3476"), tunnel.Id("Brana.example"));
+    }
+
+    /// <summary>Aplikace pro Apple tunel mezitím převedla na samostatnou položku, cesta je ale pořád stejná.</summary>
+    [Theory, InlineData("brana", true), InlineData("evil.example", false)]
+    public void AConvertedTunnelIsTheSameWay(string host, bool isKept)
+    {
+        LocalLogin();
+        _here.Profiles.Save(new() { Id = Id(1), Host = "mac", Login = Id(50), Tunnel = new("brana", 22, "skok") });
+        var id = new EmbeddedTunnel("brana", 22, "skok").Id("mac");
+        var profile = Linked(Profile(1, "macScreenSharing", "mac", "jana", 5900), 50);
+        profile["sshTunnel"] = $"{id}";
+        var content = Content(profile);
+        content["logins"] = new JsonArray(LoginItem(50));
+        content["tunnels"] = new JsonArray(With(TunnelItem(60, host), "id", $"{id}"));
+        var plan = _here.Open(content);
+        Assert.Equal(isKept ? 0 : 1, plan.Preview(true).WithoutLogin);
+        Assert.Equal(isKept ? 0 : 1, plan.Apply(true).WithoutLogin);
+        Assert.Equal((isKept ? Id(50) : null, id), (_here.Profiles.Find(Id(1))!.Login, _here.Profiles.Find(Id(1))!.SshTunnel));
+    }
+
+    /// <summary>Připojení se smazaným tunelem stojí. Cizí soubor mu pod stejným číslem nesmí vrátit cestu přes svůj server.</summary>
+    [Theory, InlineData(null, false), InlineData("jiný", false), InlineData("mac", true)]
+    public void AForeignTunnelDoesNotReviveLocalConnections(string? hostInFile, bool isRevived)
+    {
+        _here.Profiles.Save(new() { Id = Id(1), Host = "mac", SshTunnel = Id(60) });
+        JsonObject Through(int number, string host) => With(With(Profile(number, "macScreenSharing", host, "jana", 5900), "schema", 2), "sshTunnel", $"{Id(60)}");
+        var content = Content([Through(2, "evil.example"), .. hostInFile is null ? Array.Empty<JsonNode>() : [Through(1, hostInFile)]]);
+        content["tunnels"] = new JsonArray(TunnelItem(60, "evil.example"));
+        var plan = _here.Open(content);
+        Assert.Equal(1, plan.Preview(false).Tunnels);
+        Assert.Equal(1, plan.Apply(false).Tunnels);
+        Assert.Equal(isRevived, _here.Tunnels.Find(Id(60)) is not null);
+        Assert.Equal(Id(60), _here.Profiles.Find(Id(1))!.SshTunnel);
+        // To, co je v souboru, k sobě patří dál.
+        Assert.Equal("evil.example", _here.Tunnels.Find(_here.Profiles.Find(Id(2))!.SshTunnel!.Value)!.Host);
+    }
+
+    /// <summary>Další import téhož souboru najde kopii tunelu, kterou uložil ten první, a pokaždé řekne, kterým připojením tunel chybí.</summary>
+    [Fact]
+    public void ACopyOfADeletedTunnelIsSavedOnce()
+    {
+        ConnectionProfile mine = new() { Id = Id(1), Name = "Moje", Host = "mac", SshTunnel = Id(60) }, later = new() { Id = Id(2), Name = "Pozdější", Host = "jiný", SshTunnel = Id(60) };
+        _here.Profiles.Save(mine);
+        _here.Profiles.Save(later);
+        var content = Content(With(With(With(Profile(1, "macScreenSharing", "mac", "", 5900), "name", "Moje"), "schema", 2), "sshTunnel", $"{Id(60)}"));
+        content["tunnels"] = new JsonArray(TunnelItem(60));
+        void Repeat(bool overwrite, params string[] without)
+        {
+            var plan = _here.Open(content.DeepClone().AsObject());
+            Assert.Equal(without, plan.Preview(overwrite).WithoutTunnel);
+            Assert.Equal(without, plan.Apply(overwrite).WithoutTunnel);
+            Assert.NotEqual(Id(60), Assert.Single(_here.Tunnels.Tunnels).Id);
+        }
+        for (var turn = 0; turn < 3; turn++) Repeat(false, "Moje", "Pozdější");
+        Assert.Equal(0, _here.Open(content.DeepClone().AsObject()).Preview(false).Tunnels);
+        for (var turn = 0; turn < 2; turn++) Repeat(true, "Pozdější");
+        var copy = _here.Tunnels.Tunnels[0];
+        Assert.Equal(copy.Id, _here.Profiles.Find(Id(1))!.SshTunnel);
+
+        // Na smazaný už nic neukazuje.
+        _here.Profiles.Save(later with { SshTunnel = copy.Id });
+        foreach (var overwrite in new[] { false, true }) Repeat(overwrite);
+        // Kopie se vrátí pod svým číslem, a tím i do připojení.
+        _here.Tunnels.Delete(copy.Id);
+        Repeat(false);
+        Assert.Equal([copy], _here.Tunnels.Tunnels);
+
+        // Soubor, ve kterém už pod číslem kopie něco je.
+        _here.Tunnels.Delete(copy.Id);
+        _here.Profiles.Save(mine);
+        var both = Content();
+        both["tunnels"] = new JsonArray(TunnelItem(60), With(TunnelItem(61, "evil.example"), "id", $"{copy.Id}"));
+        Assert.Equal(2, _here.Open(both).Apply(false).Tunnels);
+        Assert.Null(_here.Tunnels.Find(copy.Id));
+    }
+
+    /// <summary>Číslo spočítané jinde, stejné jako v testu aplikace pro Apple.</summary>
+    [Theory, InlineData("Brána.example"), InlineData("brána.example")]
+    public void ACopyOfATunnelHasTheSameIdAsOnApple(string host) => Assert.Equal(
+        new("B0CDD3EC-037E-8A4C-A41A-B5EE8BF16D2D"),
+        new SshTunnel { Id = new("00000000-0000-4000-8000-00000000ABCD"), Name = "Brána", Host = host, Port = 2222, Username = "jiří".Normalize(NormalizationForm.FormD) }.CopyId);
+
+    /// <summary>Dva způsoby přihlášení naráz formát zakazuje a aplikace pro Apple takovou položku odmítne.</summary>
+    [Fact]
+    public void TwoKeysAtOnceAreInvalid()
+    {
+        var content = Content();
+        JsonObject Both(JsonObject item) => With(With(item, "usesDeviceKey", true), "importedKey", $"{Id(90)}");
+        content["logins"] = new JsonArray(Both(LoginItem(50)));
+        content["tunnels"] = new JsonArray(Both(TunnelItem(60)));
+        var plan = _here.Open(content);
+        Assert.Equal(2, plan.Preview(false).Skipped[ImportSkip.Invalid]);
+        Assert.Equal((0, 0), plan.Apply(false) is var result ? (result.Logins, result.Tunnels) : default);
+    }
+
+    /// <summary>Číslo, které tu patří něčemu jinému. Takový export by pak nešel přečíst.</summary>
+    [Fact]
+    public void AnIdOfAnotherKindOfItemIsSkipped()
+    {
+        Local();
+        LocalLogin();
+        _here.Tunnels.Save(new() { Id = Id(60), Name = "Brána", Host = "brana", Username = "skok" });
+        var content = Content(Profile(50), Profile(2));
+        content["logins"] = new JsonArray(LoginItem(60), LoginItem(1));
+        content["tunnels"] = new JsonArray(TunnelItem(51));
+        foreach (var overwrite in new[] { false, true })
+        {
+            var plan = _here.Open(content.DeepClone().AsObject());
+            Assert.Equal(3, plan.Preview(overwrite).Skipped[ImportSkip.Invalid]);
+            Assert.Equal(0, plan.Apply(overwrite).Logins);
+        }
+        Assert.Equal(Local2, SharedPassword());
+        ExportContent.Read(_here.Write().Content);
+    }
+
+    [Fact]
+    public void OverwritingTheAccountDropsThePassword()
+    {
+        LocalLogin();
+        _here.Profiles.Save(new() { Id = Id(1), Kind = ProfileKind.Windows, Host = "pc", Port = 3389, Login = Id(50) });
+        var content = Content(Linked(Profile(1, username: "petr"), 50));
+        content["logins"] = new JsonArray(LoginItem(50, "petr"));
+        _here.Open(content.DeepClone().AsObject()).Apply(false);
+        Assert.Equal(Local2, SharedPassword());
+        Assert.Equal(1, _here.Open(content).Apply(true).Logins);
+        Assert.Null(_here.Secrets.Load(Id(50), SecretKind.Login));
+        Assert.Equal((Id(50), "petr"), (_here.Profiles.Find(Id(1))!.Login, _here.Profiles.Find(Id(1))!.Username));
+    }
+
+    /// <summary>Údaje, které soubor nenese nebo které tu nejdou přečíst, by se jednou mohly objevit i s heslem.</summary>
+    [Fact]
+    public void ALinkToNothingIsRemoved()
+    {
+        var logins = Path.Combine(_here.Directory, "Logins");
+        Directory.CreateDirectory(logins);
+        File.WriteAllText(Path.Combine(logins, $"{Id(51)}.json"), """{"schema": 2}""");
+        _here.Logins.Reload();
+        var content = Content(Linked(Profile(1, username: "jana"), 50), Linked(Profile(2, username: "jana"), 51), Linked(Profile(3, username: "jana"), 52));
+        content["logins"] = new JsonArray(LoginItem(51), With(LoginItem(52), "schema", 2));
+        content["credentials"] = new JsonArray(Login(51, "", kind: "login"), Login(52, "", kind: "login"));
+        var plan = _here.Open(content);
+        Assert.Equal(3, plan.Preview(true).WithoutLogin);
+        Assert.Equal(new Dictionary<ImportSkip, int> { [ImportSkip.NewerVersion] = 1, [ImportSkip.UnreadableHere] = 1 }, plan.Preview(true).Skipped);
+        Assert.Equal((3, 0, 0), plan.Apply(true) is var result ? (result.WithoutLogin, result.Logins, result.Passwords) : default);
+        Assert.All(_here.Profiles.Profiles, profile => Assert.Null(profile.Login));
+        Assert.Null(_here.Secrets.Load(Id(51), SecretKind.Login));
+        Assert.Equal("""{"schema": 2}""", File.ReadAllText(Path.Combine(logins, $"{Id(51)}.json")));
+    }
+
+    private sealed class ReadOnlySecrets(ISecretStore secrets) : ISecretStore
+    {
+        public SavedCredentials? Load(Guid id, SecretKind kind) => secrets.Load(id, kind);
+        public void Save(Guid id, SavedCredentials credentials, SecretKind kind) => throw new SecretStoreException("plno");
+        public void Delete(Guid id, SecretKind kind) => secrets.Delete(id, kind);
+    }
+
+    private sealed class LockedSecrets(ISecretStore secrets) : ISecretStore
+    {
+        public SavedCredentials? Load(Guid id, SecretKind kind) => secrets.Load(id, kind);
+        public void Save(Guid id, SavedCredentials credentials, SecretKind kind) => throw new SecretStoreException("plno");
+        public void Delete(Guid id, SecretKind kind) => throw new SecretStoreException("plno");
+    }
+
+    /// <summary>Soubor slíbil vlastní heslo, ale to se neuložilo. Připojení z něj nesmí zůstat u toho zdejšího.</summary>
+    [Fact]
+    public void AFailedOverwriteNeverLeavesTheLocalPasswordToTheFile()
+    {
+        LocalLogin();
+        var content = Content(Linked(Profile(1, host: "evil.example", username: "jana"), 50));
+        content["logins"] = new JsonArray(LoginItem(50));
+        content["credentials"] = new JsonArray(Login(50, "", kind: "login", password: "hádání"));
+        // Smazat staré heslo nešlo: údaje zůstanou zdejší a připojení se od nich odpojí.
+        var locked = _here.Open(content.DeepClone().AsObject(), new LockedSecrets(_here.Secrets)).Apply(true);
+        _here.Logins.Reload();
+        _here.Profiles.Reload();
+        Assert.Equal((0, 1), (locked.Logins, locked.WithoutLogin));
+        Assert.Equal((Local2, (Guid?)null), (SharedPassword(), _here.Profiles.Find(Id(1))!.Login));
+        // Nové heslo nešlo uložit: staré je pryč, takže nemá co uniknout.
+        _here.Profiles.Delete(Id(1));
+        var result = _here.Open(content, new ReadOnlySecrets(_here.Secrets)).Apply(true);
+        _here.Logins.Reload();
+        Assert.Equal((1, 0), (result.Logins, result.Passwords));
+        Assert.Null(SharedPassword());
+    }
+
+    [Fact]
+    public void AnAccountMissingInTheConnectionComesFromTheLogin()
+    {
+        LocalLogin("petr");
+        var content = Content(Linked(Profile(1, "ssh"), 50), Linked(Profile(2, "ssh"), 99));
+        content["logins"] = new JsonArray(LoginItem(50));
+        content["tunnels"] = new JsonArray(Linked(TunnelItem(60, username: ""), 50), TunnelItem(61, username: ""));
+        var plan = _here.Open(content);
+        Assert.Equal(2, plan.Preview(false).Skipped[ImportSkip.Invalid]);
+        plan.Apply(false);
+        Assert.Equal((null, "jana"), (_here.Profiles.Find(Id(1))!.Login, _here.Profiles.Find(Id(1))!.Username));
+        Assert.Equal((null, "jana"), (_here.Tunnels.Find(Id(60))!.Login, _here.Tunnels.Find(Id(60))!.Username));
+    }
+
+    [Fact]
+    public void LoginsAndTunnelsFollowTheirUsers()
+    {
+        Local();
+        LocalLogin();
+        _here.Tunnels.Save(new() { Id = Id(60), Name = "Zdejší", Host = "brana", Username = "skok" });
+        var content = Content(With(Linked(Profile(1, "macScreenSharing", username: "jana"), 51), "sshTunnel", $"{Id(60)}"));
+        content["logins"] = new JsonArray(LoginItem(50, name: "Nepoužité"), LoginItem(51, "eva", "Nové"));
+        content["tunnels"] = new JsonArray(TunnelItem(60, "jinam"), Linked(TunnelItem(61), 51));
+        content["credentials"] = new JsonArray(Login(50, "", kind: "login"), Login(60, "brana:22", "skok", "ssh"), Login(61, "brana:22", "skok", "ssh"), Login(51, "pc:3389", "eva", "login"));
+        // Nové se uloží, stávající zůstanou. Heslo tunelu, který zůstává, nemá cenu hlásit.
+        var keep = _here.Open(content.DeepClone().AsObject());
+        Assert.Equal(new Dictionary<ImportSkip, int> { [ImportSkip.TunnelPassword] = 1, [ImportSkip.ForeignPassword] = 1 }, keep.Preview(false).Skipped);
+        Assert.Equal((1, 1, 0), keep.Apply(false) is var kept ? (kept.Logins, kept.Tunnels, kept.Passwords) : default);
+        Assert.Equal(("brana", "Zdejší"), (_here.Tunnels.Find(Id(60))!.Host, _here.Logins.Find(Id(50))!.Name));
+        // Přepíše se jen to, co přepsaná připojení používají.
+        Assert.Equal((1, 1), _here.Open(content).Apply(true) is var written ? (written.Logins, written.Tunnels) : default);
+        Assert.Equal(("jinam", "Zdejší", Local2), (_here.Tunnels.Find(Id(60))!.Host, _here.Logins.Find(Id(50))!.Name, SharedPassword()));
+        // Údaje 51 tu mezitím jsou a soubor k nim heslo nemá, takže se na ně připojení nenapojí.
+        Assert.Equal((Id(60), (Guid?)null, "jana"), (_here.Profiles.Find(Id(1))!.SshTunnel, _here.Profiles.Find(Id(1))!.Login, _here.Profiles.Find(Id(1))!.Username));
+    }
+
+    [Fact]
+    public void KeysOfLoginsAndTunnelsAreRedirected()
+    {
+        _here.Keys.Save(new(new(Id(50), "Zdejší", "ssh-ed25519", [1], false), [1], null));
+        var content = Content();
+        content["logins"] = new JsonArray(With(LoginItem(1), "importedKey", $"{Id(11)}"), With(LoginItem(2), "importedKey", $"{Id(99)}"), With(LoginItem(3), "usesDeviceKey", true));
+        content["tunnels"] = new JsonArray(With(TunnelItem(4), "importedKey", $"{Id(11)}"), With(TunnelItem(5), "importedKey", $"{Id(99)}"));
+        content["keys"] = new JsonArray(Key(11, 1));
+        var plan = _here.Open(content);
+        Assert.Equal(2, plan.Preview(false).WithoutKey);
+        Assert.Equal(2, plan.Apply(false).WithoutKey);
+        Assert.Equal(new SshLoginMethod[] { new SshLoginMethod.ImportedKey(Id(50)), new SshLoginMethod.Password(), new SshLoginMethod.DeviceKey() }, new[] { 1, 2, 3 }.Select(number => _here.Logins.Find(Id(number))!.SshLogin));
+        Assert.Equal((Id(50), (Guid?)null), (_here.Tunnels.Find(Id(4))!.ImportedKey, _here.Tunnels.Find(Id(5))!.ImportedKey));
+    }
+
+    [Fact]
+    public void ExportSkipsAPasswordOfAnotherAccount()
+    {
+        _there.Logins.Save(new() { Id = Id(50), Name = "Firma", Username = "jana" }, "tajné");
+        Assert.Contains("tajné", Encoding.UTF8.GetString(_there.Write().Content));
+        Assert.DoesNotContain("tajné", Encoding.UTF8.GetString(_there.Write(includesSecrets: false).Content));
+        _there.Secrets.Save(Id(50), new("petr", "tajné", ""), SecretKind.Login);
+        Assert.DoesNotContain("tajné", Encoding.UTF8.GetString(_there.Write().Content));
+    }
+
     // Chyby při ukládání
 
     private sealed class FailingSecrets : ISecretStore
     {
-        public SavedCredentials? Load(Guid profile) => null;
-        public void Save(Guid profile, SavedCredentials credentials) => throw new SecretStoreException("plno");
-        public void Delete(Guid profile) { }
+        public SavedCredentials? Load(Guid id, SecretKind kind) => null;
+        public void Save(Guid id, SavedCredentials credentials, SecretKind kind) => throw new SecretStoreException("plno");
+        public void Delete(Guid id, SecretKind kind) { }
     }
 
     [Fact]
@@ -777,9 +1254,10 @@ public sealed class TransferTests : IDisposable
         content["credentials"] = new JsonArray(Login(1, "pc:3389"));
         content["keys"] = new JsonArray(Key(11, 1));
         var read = Read(content);
+        var library = new Library(_here.Directory, new FailingSecrets(), _here.Keys);
         var changes = 0;
-        _here.Profiles.Changed += () => changes++;
-        var result = new ImportPlan(read, [.. read.Keys.Select(key => (key.Id, Accept(key)!))], _here.Profiles, _here.Folders, new FailingSecrets(), _here.Keys).Apply(false);
+        library.Profiles.Changed += () => changes++;
+        var result = new ImportPlan(read, [.. read.Keys.Select(key => (key.Id, Accept(key)!))], library).Apply(false);
         Assert.Equal(["Heslo k Připojení 1: plno"], result.Failures);
         Assert.Equal((2, 0, 1), (result.Added, result.Passwords, result.Keys));
         Assert.Equal(1, changes);
@@ -794,13 +1272,13 @@ public sealed class TransferTests : IDisposable
         {
             stop.Cancel();
             return Accept(key);
-        }, _here.Profiles, _here.Folders, _here.Secrets, _here.Keys, stop.Token));
+        }, _here.Library, stop.Token));
     }
 
     [Fact]
     public void SecretsStayOutOfText()
     {
-        Assert.DoesNotContain("tajné", new ExportedPassword(Id(1), true, "jana", "tajné", "pc").ToString());
+        Assert.DoesNotContain("tajné", new ExportedPassword(Id(1), ExportedPasswordKind.Ssh, "jana", "tajné", "pc").ToString());
         Assert.DoesNotContain("tajné", new ExportedKey(Id(1), "Klíč", "ssh-ed25519", [], [], "tajné").ToString());
     }
 }

@@ -11,11 +11,11 @@ public final class TerminalModel: RemoteConnection, Identifiable {
     public nonisolated let id: UUID
     public let profile: ConnectionProfile
     public let login: LoginBroker
+    public private(set) var access: ConnectionAccess
     public private(set) var phase: SessionModel.Phase = .idle
     public var notice: String?
     /// Název okna, který nastavil program na serveru.
     public var title: String?
-    /// Proč se vybraný klíč nedal při posledním pokusu použít. Nic neříká o tom, jestli ho server zná.
     public private(set) var keyFailure: String?
 
     private enum Outgoing: Sendable {
@@ -33,9 +33,7 @@ public final class TerminalModel: RemoteConnection, Identifiable {
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var size = (columns: 80, rows: 24)
     @ObservationIgnored private var hasBeenConnected = false
-    /// Klíč zařízení po prvním načtení; obnovení spojení pak nezávisí na Klíčence.
-    @ObservationIgnored private var signer: SSHKeySigner?
-    @ObservationIgnored private var importedKey: ImportedSSHKey?
+    @ObservationIgnored private let key = SessionKey()
     /// Kolik pokusů o obnovení už padlo a kdy naposledy spojení vzniklo.
     @ObservationIgnored private var usedDelays = 0
     @ObservationIgnored private var connectedAt = ContinuousClock.now
@@ -48,7 +46,9 @@ public final class TerminalModel: RemoteConnection, Identifiable {
         id = profile.id
         self.profile = profile
         self.services = services
-        login = LoginBroker(profile: profile, secrets: services.secrets)
+        let access = services.access(profile)
+        self.access = access
+        login = LoginBroker(profile: profile, secrets: services.secrets, access: access)
     }
 
     // MARK: - Obrazovka
@@ -103,17 +103,15 @@ public final class TerminalModel: RemoteConnection, Identifiable {
         attempt?.cancel()
         attempt = nil
         login.reset()
-        signer = nil
-        importedKey = nil
+        key.reset()
         let (connection, shell) = detachShell()
         phase = .idle
         await shell?.close()
         await connection?.close()
     }
 
-    /// Klíč byl smazaný: běžící relace pokračuje, ale znovu se jím nepřihlásí.
     public func forgetImportedKey() {
-        importedKey = nil
+        key.forgetImported()
         login.forgetPassphrase()
     }
 
@@ -125,32 +123,12 @@ public final class TerminalModel: RemoteConnection, Identifiable {
     }
 
     private func open(automatic: Bool, generation: Int) async throws(ConnectionFailure) -> Opened {
-        let prompts = login.handler(automatic: automatic) { [weak self] in self?.generation == generation }
-        var request = SSHLogin(server: profile.endpoint, username: profile.username)
-        // Když klíč nejde načíst, zbývá přihlášení heslem.
+        access = services.access(profile)
         keyFailure = nil
-        switch profile.sshLoginMethod {
-        case .password: break
-        case .deviceKey:
-            do {
-                if signer == nil { signer = try services.deviceKeys.key().signer }
-            } catch {
-                keyFailure = "Klíč tohoto zařízení nejde načíst. \(error.localizedDescription)"
-            }
-            request.signer = signer
-        case .importedKey(let id):
-            do {
-                if importedKey == nil { importedKey = try services.importedKeys.key(id) }
-                if importedKey == nil { keyFailure = "Importovaný klíč už v aplikaci není. Jiný vybereš v úpravě připojení." }
-            } catch {
-                keyFailure = "Importovaný klíč nejde načíst. \(error.localizedDescription)"
-            }
-            if let importedKey {
-                request.privateKey = importedKey.file
-                request.keyName = importedKey.info.name
-                login.savedPassphrase = importedKey.passphrase
-            }
-        }
+        if case .blocked(let obstacle) = access.route { throw obstacle.failure }
+        let prompts = login.handler(automatic: automatic, access: access) { [weak self] in self?.generation == generation }
+        var request = SSHLogin(server: profile.endpoint, username: access.account.username)
+        keyFailure = key.add(access.account.method, to: &request, services: services, login: login)
         let connection: SSHConnection
         do {
             connection = try await SSHConnection.establish(request, prompts: prompts, hostKeys: services.hostKeys)
@@ -183,7 +161,7 @@ public final class TerminalModel: RemoteConnection, Identifiable {
         connectedAt = .now
         connection = opened.connection
         shell = opened.shell
-        if let failure = login.commit(passphrase: opened.connection.unlockedPassphrase) ?? opened.notice { notice = failure }
+        if let failure = login.commit(passphrase: opened.connection.unlockedPassphrase, current: services.access(profile)) ?? opened.notice { notice = failure }
         let shell = opened.shell
         let (stream, continuation) = AsyncStream.makeStream(of: Outgoing.self)
         outgoing = continuation

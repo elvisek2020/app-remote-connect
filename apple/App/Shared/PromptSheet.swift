@@ -49,6 +49,7 @@ private struct PhoneDetents: ViewModifier {
 #endif
 
 private struct CredentialsForm: View {
+    @Environment(AppModel.self) private var app
     let session: any RemoteConnection
     let request: CredentialRequest
     @State private var username = ""
@@ -56,23 +57,31 @@ private struct CredentialsForm: View {
     @State private var remember = true
     @FocusState private var isPasswordFocused: Bool
 
-    private var asksForName: Bool { request.kind == .usernameAndPassword && !request.context.isSSH }
+    private var account: ConnectionAccess.Account { session.access.account(for: request.context) }
+    /// Společné přístupové údaje, ze kterých účet je. Jméno se pak mění jen v nich.
+    private var login: AccessLogin? { account.login.flatMap { app.logins[$0] } }
+    private var asksForName: Bool { request.kind == .usernameAndPassword && !request.context.isSSH && account.login == nil }
 
     var body: some View {
         Form {
             Section {
                 if asksForName {
                     TextField("Uživatel", text: $username).plainInput().textContentType(.username)
+                } else if !username.isEmpty {
+                    LabeledContent("Uživatel", value: username)
                 }
                 SecureField("Heslo", text: $password).focused($isPasswordFocused).textContentType(.password).onSubmit(submit)
-                Toggle("Uložit do Klíčenky", isOn: $remember)
+                Toggle(login == nil ? "Uložit do Klíčenky" : "Uložit k přístupovým údajům", isOn: $remember)
             } header: {
                 Text(request.context.isSSH ? "Účet na SSH serveru" : session.profile.kind == .windows ? "Účet ve Windows" : "Účet na vzdáleném Macu")
             } footer: {
-                if request.attempt > 1 {
-                    Text(rejection).foregroundStyle(.red)
-                } else if session.profile.kind == .ssh, session.profile.sshLoginMethod != .password {
-                    Text((session as? TerminalModel)?.keyFailure ?? "Samotný klíč k přihlášení nestačil. Server ho nejspíš nezná (patří do souboru ~/.ssh/authorized_keys), nebo chce i heslo.")
+                VStack(alignment: .leading, spacing: 8) {
+                    if request.attempt > 1 {
+                        Text(rejection).foregroundStyle(.red)
+                    } else if request.context.isSSH, account.method != .password {
+                        Text(session.keyFailure ?? "Samotný klíč k přihlášení nestačil. Server ho nejspíš nezná (patří do souboru ~/.ssh/authorized_keys), nebo chce i heslo.")
+                    }
+                    if let login, remember { Text(sharing(login)) }
                 }
             }
         }
@@ -81,7 +90,7 @@ private struct CredentialsForm: View {
             ToolbarItem(placement: .confirmationAction) { Button("Připojit", action: submit).disabled(!canSubmit) }
         }
         .onAppear {
-            username = request.context.isSSH ? request.suggestedUsername ?? "" : session.profile.username
+            username = request.context.isSSH ? request.suggestedUsername ?? account.username : account.username
             isPasswordFocused = !username.isEmpty
         }
         .onChange(of: request.attempt) { password = "" }
@@ -92,6 +101,14 @@ private struct CredentialsForm: View {
         return session.profile.kind == .windows
             ? "Jméno nebo heslo nesouhlasí. PIN místo hesla nejde použít."
             : "Jméno nebo heslo nesouhlasí, nebo účet nesmí sdílet obrazovku."
+    }
+
+    /// Koho dalšího se nové heslo týká.
+    private func sharing(_ login: AccessLogin) -> String {
+        var others = app.users(of: login)
+        others.profiles.removeAll { $0.id == session.profile.id }
+        others.tunnels.removeAll { $0.id == session.access.tunnel?.id }
+        return "Heslo se uloží do údajů „\(login.name)“." + (others.count == 0 ? "" : " Platit bude i jinde, používá je ještě \(usersText(others)).")
     }
 
     private var canSubmit: Bool { !password.isEmpty && (!asksForName || !username.isEmpty) }
@@ -135,6 +152,7 @@ private struct PassphraseForm: View {
 }
 
 private struct HostKeyForm: View {
+    @Environment(AppModel.self) private var app
     let session: any RemoteConnection
     let challenge: HostKeyChallenge
 
@@ -144,19 +162,19 @@ private struct HostKeyForm: View {
             case .unknown:
                 Section {
                     LabeledContent(isCertificate ? "Počítač" : "Server", value: "\(challenge.host):\(challenge.port)")
-                    fingerprint(isCertificate ? "Otisk certifikátu" : "Otisk klíče", challenge.fingerprint)
+                    fingerprint(isCertificate ? "Otisk certifikátu" : "Otisk klíče \(KeyDescription.title(challenge.algorithm))", challenge.fingerprint)
                 } footer: {
-                    Text(isCertificate ? "Systém certifikát tohoto počítače neověřil a ty jsi ho zatím neschválil. Windows si ho většinou vystavují samy, může to ale být i cizí počítač. Heslo se odešle až po schválení." : "K tomuto serveru se připojuješ poprvé. Porovnej otisk s tím, co na něm vypíše ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub.")
+                    Text(isCertificate ? "Systém certifikát tohoto počítače neověřil a ty jsi ho zatím neschválil. Windows si ho většinou vystavují samy, může to ale být i cizí počítač. Heslo se odešle až po schválení." : "K tomuto serveru se připojuješ poprvé. Než budeš pokračovat, porovnej otisk s tím, který zjistíš přímo na něm.")
                 }
                 Button("Otisk souhlasí, pokračovat") { session.answerPrompt(.trustHostKey(remember: true)) }
-                if isCertificate {
-                    Section {
-                        DisclosureGroup("Jak otisk zjistit ve Windows") {
-                            Text(Self.fingerprintCommand).font(.footnote.monospaced()).textSelection(.enabled)
-                        }
-                    } footer: {
-                        Text("Příkaz spusť v PowerShellu jako správce. Okno certifikátu ve Windows ukazuje jiný, kratší otisk.")
+                Section {
+                    DisclosureGroup(isCertificate ? "Jak otisk zjistit ve Windows" : "Jak otisk zjistit na serveru") {
+                        Text(isCertificate ? Self.certificateCommand : Self.hostKeyCommand).font(.footnote.monospaced()).textSelection(.enabled)
                     }
+                } footer: {
+                    Text(isCertificate
+                        ? "Příkaz spusť v PowerShellu jako správce. Okno certifikátu ve Windows ukazuje jiný, kratší otisk."
+                        : "Příkaz vypíše otisky všech klíčů serveru. Souhlasit má jeden z nich.")
                 }
             case .changed(let previous):
                 Section {
@@ -173,13 +191,15 @@ private struct HostKeyForm: View {
 
     private var isCertificate: Bool { session.profile.kind == .windows }
 
-    private static let fingerprintCommand = #"gci 'Cert:\LocalMachine\Remote Desktop' | % { [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($_.RawData)).Replace('-',':') }"#
+    private static let hostKeyCommand = "for k in /etc/ssh/ssh_host_*_key.pub; do ssh-keygen -lf $k; done"
+    private static let certificateCommand = #"gci 'Cert:\LocalMachine\Remote Desktop' | % { [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($_.RawData)).Replace('-',':') }"#
 
     private func fingerprint(_ title: String, _ value: String) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(title)
-            Text(value).font(.callout.monospaced()).textSelection(.enabled).foregroundStyle(.secondary)
+            Text(KeyDescription.breakable(value)).font(.callout.monospaced()).foregroundStyle(.secondary).accessibilityLabel(value)
         }
+        .contextMenu { Button("Zkopírovat otisk", systemImage: "doc.on.doc") { app.pasteboard.setPlainText(value) } }
     }
 }
 

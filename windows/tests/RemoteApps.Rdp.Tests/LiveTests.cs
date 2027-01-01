@@ -51,6 +51,31 @@ public class LiveTests
         Assert.Empty(second.Certificates);
     }
 
+    /// <summary>Celá cesta aplikace: účet i heslo z přístupových údajů, odmítnuté heslo a uložení nového.</summary>
+    [LiveFact]
+    public async Task ASharedLoginLogsIn()
+    {
+        await Task.Yield();
+        var directory = Directory.CreateTempSubdirectory("ra-login-");
+        try
+        {
+            var (secrets, ui) = (new InMemorySecretStore(), new RemoteApps.Tests.UiThread());
+            var library = new Library(directory.FullName, secrets, new InMemorySshKeyStore());
+            var login = new SharedLogin { Name = "Firma", Username = Live.User };
+            library.Logins.Save(login, "staré");
+            var profile = new ConnectionProfile { Kind = ProfileKind.Windows, Host = "127.0.0.1", Port = Live.Port, Username = "nikdo", Login = login.Id };
+            SessionController Open() => new(profile, new((request, progress, cancellation) => RdpConnector.ConnectAsync(request, _servers, progress, cancellation), secrets, ui) { Logins = library.Logins });
+            var first = Open();
+            Assert.Equal(1, ui.Connect(first, Live.Password, remember: true));
+            await first.CloseAsync();
+            var second = Open();
+            Assert.Equal(0, ui.Connect(second, null));
+            await second.CloseAsync();
+            Assert.Null(secrets.Load(profile.Id));
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
     /// <summary>Schválení „jen teď“ platí pro všechna hesla v tomtéž připojování, ale nikam se neuloží.</summary>
     [LiveFact]
     public async Task AWrongPasswordAsksAgainButNotAboutTheCertificate()

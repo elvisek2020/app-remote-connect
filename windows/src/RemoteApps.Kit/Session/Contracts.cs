@@ -67,6 +67,7 @@ public interface ILockKeys
     void SynchronizeLocks(bool capsLock, bool numLock, bool scrollLock);
 }
 
+/// <param name="Profile">Připojení, ve kterém už platí účet a klíč z přístupových údajů, pokud je používá.</param>
 /// <param name="Display">Jak velkou plochu má vzdálený systém vytvořit; Mac ukazuje svoje displeje a hodnotu ignoruje.</param>
 /// <param name="KeyboardLayout">Rozložení ve Windows (KLID, např. 0x405), aby vzdálené Windows psaly totéž.</param>
 public sealed record ConnectRequest(ConnectionProfile Profile, ISessionPrompts Prompts, DisplayRequest? Display = null, uint KeyboardLayout = 0);

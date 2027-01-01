@@ -9,7 +9,7 @@ using Rfb.Core.Desktop;
 
 namespace RemoteApps.Win;
 
-/// <summary>Profily, složky, otevřená připojení a úložiště společné pro celou aplikaci.</summary>
+/// <summary>Knihovna připojení, otevřená připojení a úložiště společné pro celou aplikaci.</summary>
 public partial class App : Application
 {
     private readonly Dictionary<Guid, ConnectionWindow> _windows = [];
@@ -21,8 +21,10 @@ public partial class App : Application
     private bool _isShowingError;
 
     internal static new App Current => (App)Application.Current;
-    internal ProfileStore Profiles { get; private set; } = null!;
-    internal FolderStore Folders { get; private set; } = null!;
+    internal Library Library { get; private set; } = null!;
+    internal ProfileStore Profiles => Library.Profiles;
+    internal FolderStore Folders => Library.Folders;
+    internal LoginStore Logins => Library.Logins;
     internal DpapiSshKeyStore Keys { get; } = new(DpapiSshKeyStore.DefaultDirectory);
 
     internal Settings Settings
@@ -58,8 +60,7 @@ public partial class App : Application
             failure.SetObserved();
         };
         Theme.Follow(Resources);
-        Profiles = new(ProfileStore.DefaultDirectory, _secrets);
-        Folders = new(FolderStore.DefaultDirectory);
+        Library = new(Library.DefaultDirectory, _secrets, Keys);
         _clipboard = new();
         new LibraryWindow().Show();
     }
@@ -99,7 +100,7 @@ public partial class App : Application
             work();
             return true;
         }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or SecretStoreException or NewerProfileException)
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or SecretStoreException or NewerProfileException or FolderPlacementException)
         {
             MessageBox.Show(owner, error.Message, "Něco se nepovedlo", MessageBoxButton.OK, MessageBoxImage.Warning);
             return false;
@@ -128,37 +129,51 @@ public partial class App : Application
 
     // Složky
 
-    /// <summary>Smaže jen složku, připojení v ní zůstanou bez složky.</summary>
-    internal void Delete(Window owner, Folder folder) => Attempt(owner, () =>
+    /// <summary>Smaže jen složku, její obsah se přesune do nadřazené nebo zůstane bez složky.</summary>
+    internal void Delete(Window owner, Folder folder) => Attempt(owner, () => Library.Delete(folder));
+
+    // Přístupové údaje
+
+    /// <summary>Uloží přístupové údaje z okna, kde je vidět i heslo.</summary>
+    /// <param name="password">Null nechá uložené heslo, prázdné ho smaže.</param>
+    internal bool Save(Window owner, SharedLogin login, string? password)
     {
-        Folders.Delete(folder.Id);
-        // Kdyby se některé nepodařilo uložit, neexistující složka znamená totéž.
-        Profiles.Together(() =>
-        {
-            foreach (var profile in Profiles.Profiles.Where(profile => profile.Folder == folder.Id).ToList()) Profiles.Save(profile with { Folder = null });
-        });
-    });
+        var username = Logins.Find(login.Id)?.Username;
+        if (!Attempt(owner, () => Logins.Save(login, password))) return false;
+        if (password is not null || login.Username != username) ForgetInSessions(login);
+        return true;
+    }
+
+    /// <summary>Smaže přístupové údaje i s heslem. Připojením zůstane účet a na heslo se zeptají.</summary>
+    internal bool Delete(Window owner, SharedLogin login)
+    {
+        ForgetInSessions(login);
+        return Attempt(owner, () => Library.Delete(login));
+    }
+
+    /// <summary>Otevřená relace běží dál, ale znovu se starým heslem nepřipojí.</summary>
+    private void ForgetInSessions(SharedLogin login)
+    {
+        foreach (var window in _windows.Values.Where(window => window.Profile.Login == login.Id)) window.Login.Forget();
+    }
 
     // Export a import
 
     internal Task<(byte[] File, IReadOnlyList<string> Missing)> ExportAsync(bool includesSecrets, string password) =>
-        ExportContent.ExportAsync(Profiles, Folders, _secrets, Keys, includesSecrets, password);
+        ExportContent.ExportAsync(Library, includesSecrets, password);
 
     internal Task<ImportPlan> OpenImportAsync(ExportFile file, string password, CancellationToken cancellation) =>
-        ImportPlan.OpenAsync(file, password, SshKeyFiles.Check, Profiles, Folders, _secrets, Keys, cancellation);
+        ImportPlan.OpenAsync(file, password, SshKeyFiles.Check, Library, cancellation);
 
     // Klíče SSH
 
-    internal IReadOnlyList<ConnectionProfile> ProfilesUsing(SshKeyInfo key) => [.. Profiles.Profiles.Where(profile => profile.ImportedKey == key.Id)];
-
-    /// <summary>Smaže klíč z počítače. Připojení, která ho používala, se vrátí k heslu.</summary>
-    internal bool DeleteKey(Window owner, SshKeyInfo key) => Attempt(owner, () =>
+    /// <summary>Smaže klíč z počítače. Připojení, údaje a tunely, které ho používaly, se vrátí k heslu.</summary>
+    internal bool DeleteKey(Window owner, SshKeyInfo key)
     {
-        Keys.Delete(key.Id);
         // Otevřený terminál si heslo ke klíči pamatuje pro obnovení spojení.
-        foreach (var window in _windows.Values.Where(window => window.Profile.ImportedKey == key.Id)) window.Login.ForgetPassphrase();
-        foreach (var profile in ProfilesUsing(key)) Profiles.Save(profile with { SshLogin = new SshLoginMethod.Password() });
-    });
+        foreach (var window in _windows.Values.Where(window => Logins.Resolve(window.Profile).ImportedKey == key.Id)) window.Login.ForgetPassphrase();
+        return Attempt(owner, () => Library.Delete(key));
+    }
 
     // Schránka
 
@@ -208,6 +223,7 @@ public partial class App : Application
     {
         var controller = new SessionController(profile, new((request, progress, cancellation) => CoreConnector.ConnectAsync(request, _servers, progress, cancellation), _secrets, Ui)
         {
+            Logins = Logins,
             Clipboard = _clipboard,
             KeyText = _keyText.Translate,
             KeyboardLayout = KeyboardState.Layout,
@@ -219,7 +235,7 @@ public partial class App : Application
 
     internal TerminalController CreateTerminal(ConnectionProfile profile)
     {
-        var controller = new TerminalController(profile, new(SshTerminalConnector.Create(_servers, Keys), _secrets, Ui) { Keys = Keys });
+        var controller = new TerminalController(profile, new(SshTerminalConnector.Create(_servers, Keys), _secrets, Ui) { Keys = Keys, Logins = Logins });
         controller.StateChanged += _ => SessionsChanged?.Invoke();
         return controller;
     }

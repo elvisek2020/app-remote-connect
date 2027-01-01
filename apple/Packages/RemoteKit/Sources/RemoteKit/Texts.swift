@@ -1,5 +1,19 @@
 import RemoteDesktopCore
 
+extension ConnectionProfile.Kind {
+    /// Pořadí v nabídkách.
+    public static let listed: [ConnectionProfile.Kind] = [.windows, .macScreenSharing, .ssh]
+
+    /// Název druhu připojení, všude v aplikaci stejný.
+    public var title: String {
+        switch self {
+        case .windows: "Remote Desktop"
+        case .macScreenSharing: "VNC / Apple Sharing"
+        case .ssh: "Terminal / SSH"
+        }
+    }
+}
+
 /// České texty ke stavům, které vrací knihovna.
 extension ConnectionPhase {
     public var text: String {
@@ -29,10 +43,11 @@ extension ConnectionFailure {
     }
 
     public func advice(for kind: ConnectionProfile.Kind) -> String {
+        if ConnectionAccess.Obstacle.isBehind(self), case .tunnelFailed(let text) = self { return text }
         if kind == .ssh {
             switch self {
             case .unreachable: return "Zkontroluj adresu, port a jestli na počítači běží SSH server. Na Macu je to Nastavení › Obecné › Sdílení › Vzdálené přihlášení."
-            case .authenticationFailed: return "Zkontroluj jméno a heslo. Pro přihlášení klíčem přidej veřejný klíč z úpravy připojení na server do souboru ~/.ssh/authorized_keys."
+            case .authenticationFailed: return "Zkontroluj jméno a heslo. Pro přihlášení klíčem přidej veřejný klíč z Přístupových údajů na server do souboru ~/.ssh/authorized_keys."
             case .permissionDenied: return "Přihlášení prošlo, ale účet na serveru nemá povolený terminál."
             case .timedOut: return "Zkus to znovu a zkontroluj, jestli port neblokuje firewall."
             default: break
@@ -94,6 +109,8 @@ extension ConnectionFailure {
 
     /// Text od knihovny nebo serveru, pokud nějaký je.
     public var detail: String? {
+        // Celé vysvětlení je už v radě.
+        if ConnectionAccess.Obstacle.isBehind(self) { return nil }
         let text: String? = switch self {
         case .unreachable(_, let detail), .tunnelFailed(let detail), .unsupportedServer(let detail), .otherProtocol(let detail),
              .busy(let detail), .protocolViolation(let detail), .serverNotAuthenticated(let detail),

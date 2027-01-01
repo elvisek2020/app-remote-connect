@@ -57,10 +57,25 @@ iPhone, stačí co je jinak než na iPadu:
 - [ ] Po konci relace jsou tlačítka Připojit znovu a Zavřít pod sebou a stejně velká.
 - [ ] Přechod z Wi‑Fi na mobilní data a zpět, jen přes VPN.
 
-Složky, na kterémkoli zařízení:
+Seznam, na kterémkoli zařízení:
 
-- [ ] Nová složka s ikonou a barvou z nabídky ⋯, přesun připojení podržením a volbou Přesunout do složky.
-- [ ] Klepnutí na záhlaví složku sbalí, podržení nabídne úpravu a smazání. Po smazání složky v ní připojení zůstanou, jen jsou bez složky.
+- [ ] Nová složka s ikonou a barvou z nabídky ⋯, podsložka z nabídky složky, až do tří úrovní.
+- [ ] Podržení a tažení prstem: změna pořadí, přesun do složky a ven z ní, složka do složky, připojení na Oblíbené. Modrá čára nebo rámeček ukazuje, kam to spadne. Když podržíš moc dlouho, otevře se nabídka a tažení už nezačne.
+- [ ] U dlouhého seznamu se při tažení k okraji obrazovky seznam posouvá.
+- [ ] Totéž z nabídky: Pořadí → Posunout nahoru a dolů, Seřadit podle názvu, Přesunout.
+- [ ] Klepnutí na záhlaví složku sbalí, podržení nabídne úpravu a smazání. Obsah smazané složky zůstane, přejde do nadřazené složky.
+- [ ] Duplikovat otevře nové připojení s názvem „… – kopie“, Zrušit nic nenechá. Kopie se přihlásí bez ptaní na heslo, když jsi nezměnil server ani účet.
+- [ ] Hvězda v liště ukáže jen oblíbené a pamatuje si to i po novém spuštění.
+- [ ] VoiceOver: u připojení přečte druh, název a oblíbené, u složky jestli je rozbalená a v jaké je úrovni. Posunout nahoru a dolů jde z akcí.
+
+Přístupové údaje a SSH tunely:
+
+- [ ] Po aktualizaci ze starší verze jsou dosavadní tunely v ⋯ → SSH tunely… a připojení přes ně funguje bez nového zadávání hesla. Aktualizuj všechna zařízení brzy po sobě: starší verze se na heslo tunelu zeptá znovu.
+- [ ] ⋯ → Přístupové údaje… → Převzít z připojení… Ukáže účty bez hesel a po převzetí se připojení přihlásí bez ptaní.
+- [ ] Nové údaje a nový tunel rovnou z úpravy připojení: co bylo napsané, zůstane.
+- [ ] Změněné heslo v údajích platí pro všechna připojení, která je používají. Když ho server odmítne, okno s heslem řekne, koho dalšího se nové heslo týká.
+- [ ] Smazání údajů a tunelu vypíše připojení, kterých se dotkne. Bez tunelu se připojení nepřipojí a řekne proč.
+- [ ] Zkopírovat veřejný klíč z nabídky ⋯ u klíče a přihlásit se jím na server.
 
 Export a import, ideálně mezi iPadem a Windows a mezi iPadem a iPhonem:
 
@@ -73,9 +88,10 @@ Synchronizace, potřebuje dvě zařízení se stejným účtem iCloudu a zapnuto
 
 - [ ] Hesla uložená před touhle verzí platí dál.
 - [x] Po zapnutí na obou zařízeních je na obou všechno (iPhone a iPad, 31. 12. 2026). První přenos může trvat pár minut, další změny do minuty. Otevřená aplikace je hledá každých 30 sekund.
+- [ ] Přístupové údaje i s heslem, tunely, pořadí, vnoření a oblíbené dorazí na druhé zařízení.
 - [ ] Nové připojení, přejmenování i přesun do složky dorazí na druhé zařízení, stejně tak smazání.
 - [ ] Připojení s heslem a s importovaným klíčem funguje i na druhém zařízení. Klíč serveru tam ověříš znovu.
-- [ ] Smazání klíče nebo Zapomenout uložená hesla na jednom zařízení platí i na druhém, i když je mělo ještě před zapnutím.
+- [ ] Smazání klíče nebo Zapomenout → Heslo… na jednom zařízení platí i na druhém, i když je mělo ještě před zapnutím.
 - [ ] Úprava připojení na jednom zařízení sama nespustí relaci, která na druhém skončila a je pořád otevřená.
 - [ ] Smazání připojení na jednom zařízení nepřeruší relaci, kterou máš k němu otevřenou na druhém.
 - [ ] Heslo změněné na jednom zařízení platí po chvíli i na druhém. Když mělo každé jiné, platí to uložené později, ať synchronizaci zapneš v jakémkoli pořadí.

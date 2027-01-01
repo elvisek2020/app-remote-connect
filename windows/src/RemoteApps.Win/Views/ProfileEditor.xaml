@@ -1,87 +1,133 @@
-<Window x:Class="RemoteApps.Win.Views.ProfileEditor"
+<views:Dialog x:Class="RemoteApps.Win.Views.ProfileEditor"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Width="500" SizeToContent="Height" ResizeMode="NoResize" ShowInTaskbar="False" UseLayoutRounding="True" WindowStartupLocation="CenterOwner">
+        xmlns:views="clr-namespace:RemoteApps.Win.Views"
+        Width="540">
     <DockPanel>
-        <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" HorizontalAlignment="Right" Margin="20">
-            <Button x:Name="SaveButton" Content="Uložit" IsDefault="True" Click="OnSave" MinWidth="80" Style="{DynamicResource AccentButtonStyle}" />
-            <Button Content="Zrušit" IsCancel="True" MinWidth="80" Margin="8,0,0,0" />
-        </StackPanel>
-        <!-- Na malém monitoru se posouvá obsah, tlačítka dole zůstávají. -->
+        <DockPanel DockPanel.Dock="Bottom" Margin="20,12,20,16" LastChildFill="True">
+            <UniformGrid DockPanel.Dock="Right" Rows="1">
+                <Button x:Name="SaveButton" Content="Uložit" IsDefault="True" Click="OnSave" MinWidth="96" HorizontalAlignment="Stretch" Margin="0,0,4,0" Style="{DynamicResource AccentButtonStyle}" />
+                <Button Content="Zrušit" IsCancel="True" HorizontalAlignment="Stretch" Margin="4,0,0,0" />
+            </UniformGrid>
+            <!-- Zapomínání je vzácné, proto je stranou a vysvětlí se až v potvrzení. -->
+            <Button x:Name="ForgetButton" DockPanel.Dock="Left" Click="OnForget">
+                <Button.ContextMenu>
+                    <ContextMenu Placement="Top">
+                        <MenuItem x:Name="ForgetPasswordItem" Header="Uložené _heslo…" Click="OnForgetPassword" />
+                        <MenuItem x:Name="ForgetServerItem" Click="OnForgetServer" />
+                    </ContextMenu>
+                </Button.ContextMenu>
+                <StackPanel Orientation="Horizontal">
+                    <AccessText Text="_Zapomenout" />
+                    <TextBlock Text="&#xE70D;" FontFamily="{StaticResource Icons}" FontSize="10" VerticalAlignment="Center" Margin="8,0,0,0" />
+                </StackPanel>
+            </Button>
+            <TextBlock x:Name="Forgotten" FontSize="12" TextWrapping="Wrap" VerticalAlignment="Center" Margin="12,0" Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                       AutomationProperties.LiveSetting="Polite" />
+        </DockPanel>
+
+        <!-- Kdyby se okno na malý monitor nevešlo, posouvá se obsah a tlačítka dole zůstávají. -->
         <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False">
-            <StackPanel Margin="20,12,20,0">
-                <Label Content="_Adresa" Target="{Binding ElementName=Host}" Padding="0,0,0,4" />
-                <Grid>
+            <Grid Margin="20,10,20,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="132" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+                <Grid.Resources>
+                    <Style x:Key="Placeholder" TargetType="TextBlock">
+                        <Setter Property="IsHitTestVisible" Value="False" />
+                        <Setter Property="VerticalAlignment" Value="Center" />
+                        <Setter Property="Margin" Value="12,0" />
+                        <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+                        <Setter Property="Foreground" Value="{DynamicResource TextFillColorTertiaryBrush}" />
+                    </Style>
+                </Grid.Resources>
+
+                <StackPanel Grid.ColumnSpan="2" Orientation="Horizontal">
+                    <TextBlock x:Name="KindIcon" FontFamily="{StaticResource Icons}" FontSize="20" VerticalAlignment="Center" Margin="0,0,10,0"
+                               Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}" />
+                    <TextBlock x:Name="KindTitle" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center" AutomationProperties.HeadingLevel="Level1" />
+                </StackPanel>
+
+                <!-- Server -->
+                <Label Grid.Row="1" Content="_Název" Target="{Binding ElementName=ProfileName}" Padding="0" Margin="0,10,0,0" VerticalAlignment="Center" />
+                <Grid Grid.Row="1" Grid.Column="1" Margin="0,10,0,0">
+                    <TextBox x:Name="ProfileName" TextChanged="OnChanged" />
+                    <TextBlock x:Name="NameHint" Style="{StaticResource Placeholder}" />
+                </Grid>
+                <Label Grid.Row="2" Content="_Adresa" Target="{Binding ElementName=Host}" Padding="0" Margin="0,8,0,0" VerticalAlignment="Center" />
+                <Grid Grid.Row="2" Grid.Column="1" Margin="0,8,0,0">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="90" />
+                        <ColumnDefinition Width="76" />
                     </Grid.ColumnDefinitions>
                     <TextBox x:Name="Host" TextChanged="OnChanged" />
+                    <TextBlock x:Name="HostHint" Style="{StaticResource Placeholder}" />
                     <Label Grid.Column="1" Content="P_ort" Target="{Binding ElementName=Port}" Padding="12,0,8,0" VerticalAlignment="Center" />
                     <TextBox x:Name="Port" Grid.Column="2" TextChanged="OnChanged" MaxLength="5" />
                 </Grid>
-                <TextBlock x:Name="AddressHint" FontSize="12" Margin="0,4,0,0" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-                <TextBlock x:Name="PortProblem" Text="Port musí být číslo od 1 do 65535." FontSize="12" Margin="0,4,0,0" Visibility="Collapsed"
+                <TextBlock x:Name="PortProblem" Grid.Row="3" Grid.Column="1" Text="Port musí být číslo od 1 do 65535." FontSize="12" Margin="0,4,0,0" Visibility="Collapsed"
                            Foreground="{DynamicResource SystemFillColorCriticalBrush}" AutomationProperties.LiveSetting="Polite" />
 
-                <Label Content="_Název (volitelný)" Target="{Binding ElementName=ProfileName}" Padding="0,12,0,4" />
-                <TextBox x:Name="ProfileName" TextChanged="OnChanged" />
-
-                <StackPanel x:Name="FolderSection">
-                    <Label Content="S_ložka" Target="{Binding ElementName=FolderChoice}" Padding="0,12,0,4" />
-                    <ComboBox x:Name="FolderChoice" DisplayMemberPath="Title" />
-                </StackPanel>
-
-                <Label x:Name="UsernameLabel" Target="{Binding ElementName=Username}" Padding="0,12,0,4" />
-                <TextBox x:Name="Username" TextChanged="OnChanged" />
-                <TextBlock x:Name="UsernameHint" FontSize="12" Margin="0,4,0,0" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-
-                <CheckBox x:Name="SharesClipboard" Content="_Společná textová schránka" Margin="0,16,0,0" />
-
-                <StackPanel x:Name="TunnelSection" Margin="0,8,0,0">
-                    <CheckBox x:Name="UsesTunnel" Content="Připojit přes SSH _tunel" />
-                    <TextBlock TextWrapping="Wrap" FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                               Text="SSH tunel zatím umí jen aplikace pro Mac, iPad a iPhone. Když ho vypneš, připojí se Windows na adresu Macu přímo, třeba přes VPN." />
-                </StackPanel>
-
-                <StackPanel x:Name="SshSection">
-                    <Label Content="_Přihlášení" Target="{Binding ElementName=LoginMethod}" Padding="0,12,0,4" />
-                    <Grid>
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-                        <ComboBox x:Name="LoginMethod" DisplayMemberPath="Title" SelectionChanged="OnLoginMethodChanged" />
-                        <Button Grid.Column="1" Content="_Importovat klíč…" Click="OnImportKey" Margin="8,0,0,0" />
+                <!-- Přihlášení -->
+                <Label Grid.Row="4" Content="_Přístupové údaje" Target="{Binding ElementName=Logins}" Padding="0" Margin="0,16,0,0" VerticalAlignment="Center" />
+                <views:ChoiceBox x:Name="Logins" Grid.Row="4" Grid.Column="1" Margin="0,16,0,0" HorizontalAlignment="Stretch" SelectionChanged="OnLoginChanged" ActionRequested="OnNewLogin" />
+                <TextBlock x:Name="LoginSummary" Grid.Row="5" Grid.Column="1" TextWrapping="Wrap" Margin="0,6,0,0" Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                           AutomationProperties.LiveSetting="Polite" />
+                <Grid x:Name="OwnLogin" Grid.Row="6" Grid.ColumnSpan="2">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="132" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+                    <Label Content="_Uživatel" Target="{Binding ElementName=Username}" Padding="0" Margin="0,8,0,0" VerticalAlignment="Center" />
+                    <Grid Grid.Column="1" Margin="0,8,0,0">
+                        <TextBox x:Name="Username" TextChanged="OnChanged" />
+                        <TextBlock x:Name="UsernameHint" Style="{StaticResource Placeholder}" />
                     </Grid>
-                    <TextBlock x:Name="LoginMethodHint" TextWrapping="Wrap" FontSize="12" Margin="0,4,0,0" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-                    <TextBlock x:Name="UnreadableKeys" TextWrapping="Wrap" FontSize="12" Margin="0,4,0,0" Foreground="{DynamicResource SystemFillColorCriticalBrush}" />
-                    <StackPanel x:Name="KeySection">
-                        <StackPanel x:Name="FingerprintSection">
-                            <Label Content="Otisk" Target="{Binding ElementName=KeyFingerprint}" Padding="0,8,0,4" />
-                            <TextBox x:Name="KeyFingerprint" IsReadOnly="True" TextWrapping="Wrap" FontFamily="Cascadia Mono, Consolas" FontSize="12" />
-                        </StackPanel>
-                        <Label Content="Veřejný klíč" Target="{Binding ElementName=PublicKey}" Padding="0,8,0,4" />
-                        <TextBox x:Name="PublicKey" IsReadOnly="True" TextWrapping="Wrap" FontFamily="Cascadia Mono, Consolas" FontSize="12" MaxHeight="80" VerticalScrollBarVisibility="Auto" />
-                        <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
-                            <Button x:Name="CopyKeyButton" Content="_Zkopírovat veřejný klíč" Click="OnCopyKey" />
-                            <Button x:Name="DeleteKeyButton" Content="Smazat _klíč…" Click="OnDeleteKey" Margin="8,0,0,0" />
-                        </StackPanel>
+                    <Label x:Name="MethodLabel" Grid.Row="1" Content="Přihlás_it se" Padding="0" Margin="0,14,0,0" VerticalAlignment="Top" />
+                    <views:KeyPicker x:Name="Keys" Grid.Row="1" Grid.Column="1" Margin="0,8,0,0" />
+                </Grid>
+
+                <!-- Možnosti -->
+                <Label x:Name="OptionsLabel" Grid.Row="7" Content="Možnosti" Padding="0" Margin="0,16,0,0" VerticalAlignment="Top" />
+                <StackPanel x:Name="Options" Grid.Row="7" Grid.Column="1" Margin="0,8,0,0">
+                    <CheckBox x:Name="SharesClipboard" Content="Společná textová _schránka" />
+                    <StackPanel x:Name="TunnelSection">
+                        <CheckBox x:Name="UsesTunnel" Content="Připojit přes SSH _tunel" />
+                        <TextBlock TextWrapping="Wrap" FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                   Text="Tunel zatím umí jen aplikace pro Apple. Když ho vypneš, připojíš se odsud na adresu přímo, třeba přes VPN." />
                     </StackPanel>
                 </StackPanel>
 
-                <TextBlock x:Name="Footer" TextWrapping="Wrap" FontSize="12" Margin="0,16,0,0" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                <!-- Zařazení -->
+                <Label Grid.Row="8" Content="S_ložka" Target="{Binding ElementName=Folders}" Padding="0" Margin="0,8,0,0" VerticalAlignment="Center" />
+                <DockPanel Grid.Row="8" Grid.Column="1" Margin="0,8,0,0">
+                    <CheckBox x:Name="IsFavorite" DockPanel.Dock="Right" Content="O_blíbené" MinWidth="0" Margin="16,0,0,0" VerticalAlignment="Center" />
+                    <views:ChoiceBox x:Name="Folders" HorizontalAlignment="Stretch" />
+                </DockPanel>
 
-                <StackPanel x:Name="ForgetSection" Margin="0,16,0,0">
-                    <WrapPanel>
-                        <Button x:Name="ForgetPasswordButton" Content="Zapomenout uložené _heslo" Click="OnForgetPassword" Margin="0,0,8,4" />
-                        <Button x:Name="ForgetServerButton" Click="OnForgetServer" Margin="0,0,0,4" />
-                    </WrapPanel>
-                    <TextBlock x:Name="ForgetHint" Visibility="Collapsed" TextWrapping="Wrap" FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                               Text="Heslo uložené s importovaným klíčem zůstane. Odstraníš ho smazáním klíče." />
-                </StackPanel>
-            </StackPanel>
+                <DockPanel x:Name="Requirements" Grid.Row="9" Grid.ColumnSpan="2" Margin="0,12,0,0">
+                    <views:HelpButton x:Name="Help" DockPanel.Dock="Right" />
+                    <TextBlock x:Name="Requirement" TextWrapping="Wrap" FontSize="12" VerticalAlignment="Center" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                </DockPanel>
+            </Grid>
         </ScrollViewer>
     </DockPanel>
-</Window>
+</views:Dialog>

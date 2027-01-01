@@ -138,12 +138,13 @@ public partial class StatusCard : UserControl
         LoginTitle.Text = profile.DisplayName;
         LoginAccount.Text = profile.Kind switch
         {
-            ProfileKind.Ssh => $"Účet {profile.Username} na SSH serveru",
+            _ when prompt.Shared is { } shared => $"Účet {prompt.Username} z přístupových údajů {shared.Name}",
+            ProfileKind.Ssh => $"Účet {prompt.Username} na SSH serveru",
             ProfileKind.Windows => "Účet na vzdáleném počítači s Windows",
             _ => "Účet na vzdáleném Macu",
         };
         LoginHint.Text = "Samotný klíč k přihlášení nestačil. Server ho nejspíš nezná (patří do souboru ~/.ssh/authorized_keys), nebo chce i heslo.";
-        LoginHint.Visibility = Visible(!isRetry && profile is { Kind: ProfileKind.Ssh, SshLogin: not SshLoginMethod.Password });
+        LoginHint.Visibility = Visible(!isRetry && App.Current.Logins.Resolve(profile) is { Kind: ProfileKind.Ssh, SshLogin: not SshLoginMethod.Password });
         LoginProblem.Text = profile.Kind switch
         {
             ProfileKind.Ssh => "Jméno nebo heslo nesouhlasí.",
@@ -152,6 +153,13 @@ public partial class StatusCard : UserControl
         };
         LoginProblem.Visibility = Visible(isRetry);
         LoginNameField.Visibility = Visible(prompt.AsksForUsername);
+        LoginRemember.Content = prompt.Shared is null ? "U_ložit heslo v tomto počítači" : "U_ložit heslo do přístupových údajů";
+        LoginShared.Visibility = Visible(prompt.Shared is not null);
+        if (prompt.Shared is { } login)
+        {
+            var others = App.Current.Library.UsersOf(login).Profiles.Count(user => user.Id != profile.Id);
+            LoginShared.Text = others == 0 ? $"Údaje {login.Name} používá jen tohle připojení." : $"Údaje {login.Name} {(others is > 1 and < 5 ? "používají" : "používá")} i {LoginTexts.Others(others)}.";
+        }
         // Po odmítnutí zůstane jméno, které uživatel zadal; opravuje se nejspíš jen heslo.
         if (!isRetry || !prompt.AsksForUsername || LoginName.Text.Length == 0) LoginName.Text = prompt.Username;
         ValidateLogin();

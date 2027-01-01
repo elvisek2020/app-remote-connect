@@ -17,7 +17,7 @@
                 <RadioButton x:Name="Keeps" Content="_Nechat, jak jsou" GroupName="Existing" IsChecked="True" Checked="OnChoiceChanged" Margin="0,4,0,0" />
                 <RadioButton x:Name="Overwrites" Content="_Přepsat podle souboru" GroupName="Existing" Checked="OnChoiceChanged" />
                 <TextBlock TextWrapping="Wrap" FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                           Text="Přepsat znamená vzít ze souboru i adresu, účet a složku. Heslo, které v souboru není, zůstane, pokud se nezměnil server nebo účet." />
+                           Text="Přepsat znamená vzít ze souboru i adresu, účet, přístupové údaje a složku. Heslo, které v souboru není, zůstane, pokud se nezměnil server nebo účet." />
             </StackPanel>
         </StackPanel>
 

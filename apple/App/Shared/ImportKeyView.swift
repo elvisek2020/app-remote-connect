@@ -18,28 +18,19 @@ struct ImportKeyView: View {
     @State private var work: Task<Void, Never>?
 
     var body: some View {
-        NavigationStack {
-            Form {
-                if let file { details(file) } else { source }
-                if let problem {
-                    Section { Label(problem, systemImage: "exclamationmark.triangle").foregroundStyle(.red) }
-                }
-            }
-            .formStyle(.grouped)
-            .navigationTitle("Import SSH klíče")
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Zrušit") {
-                        work?.cancel()
-                        dismiss()
-                    }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    if work != nil { ProgressView() } else { Button("Importovat", action: importKey).disabled(!canImport) }
-                }
+        FormSheet(
+            title: "Import SSH klíče",
+            cancel: {
+                work?.cancel()
+                dismiss()
+            },
+            confirm: .init(title: "Importovat", isEnabled: canImport, isWorking: work != nil, perform: importKey)
+        ) {
+            if let file { details(file) } else { source }
+            if let problem {
+                Section { Label(problem, systemImage: "exclamationmark.triangle").foregroundStyle(.red) }
             }
         }
-        .interactiveDismissDisabled(work != nil)
         .onDisappear { work?.cancel() }
         .fileImporter(isPresented: $showsPicker, allowedContentTypes: [.item]) { result in
             switch result {
@@ -51,7 +42,6 @@ struct ImportKeyView: View {
         // Klíče bývají ve skryté složce.
         .fileDialogDefaultDirectory(FileManager.default.homeDirectoryForCurrentUser.appending(path: ".ssh"))
         .fileDialogBrowserOptions(.includeHiddenFiles)
-        .frame(width: 440, height: 380)
         #endif
     }
 

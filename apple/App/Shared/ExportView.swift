@@ -1,7 +1,7 @@
 import RemoteKit
 import SwiftUI
 
-/// Uloží všechna připojení a složky do souboru zašifrovaného heslem.
+/// Uloží připojení, složky, přístupové údaje a tunely do souboru zašifrovaného heslem.
 struct ExportView: View {
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
@@ -20,34 +20,12 @@ struct ExportView: View {
     private enum Field { case password, repeated }
 
     var body: some View {
-        NavigationStack {
-            Form {
-                if isSaved { result } else { form }
-                if let problem {
-                    Section { Label(problem, systemImage: "exclamationmark.triangle").foregroundStyle(.red) }
-                }
-            }
-            .formStyle(.grouped)
-            .navigationTitle("Export připojení")
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            #endif
-            .toolbar {
-                if !isSaved {
-                    ToolbarItem(placement: .cancellationAction) { Button("Zrušit") { dismiss() } }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    if isSaved {
-                        Button("Hotovo") { dismiss() }
-                    } else if work != nil {
-                        ProgressView()
-                    } else {
-                        Button("Exportovat", action: export).disabled(!canExport)
-                    }
-                }
+        FormSheet(title: "Export připojení", cancel: isSaved ? nil : { dismiss() }, confirm: confirm) {
+            if isSaved { result } else { form }
+            if let problem {
+                Section { Label(problem, systemImage: "exclamationmark.triangle").foregroundStyle(.red) }
             }
         }
-        .interactiveDismissDisabled(work != nil)
         .onDisappear { work?.cancel() }
         .fileExporter(isPresented: $showsSaver, document: document, contentTypes: [.remoteAppsExport], defaultFilename: fileName) { result in
             document = nil
@@ -58,16 +36,17 @@ struct ExportView: View {
         } onCancellation: {
             document = nil
         }
-        #if os(macOS)
-        .frame(width: 440, height: 380)
-        #endif
+    }
+
+    private var confirm: FormAction {
+        isSaved ? .init(title: "Hotovo") { dismiss() } : .init(title: "Exportovat", isEnabled: canExport, isWorking: work != nil, perform: export)
     }
 
     @ViewBuilder private var form: some View {
         Section {
             Toggle("Včetně hesel a SSH klíčů", isOn: $includesSecrets)
         } footer: {
-            Text("Všechna připojení a složky se uloží do jednoho zašifrovaného souboru. Otevře ho aplikace pro iPhone, iPad, Mac i Windows. Klíč zařízení a schválené servery se nepřenášejí.")
+            Text("Připojení, složky, přístupové údaje a SSH tunely se uloží do jednoho zašifrovaného souboru. Otevře ho aplikace pro iPhone, iPad, Mac i Windows. Klíč zařízení a schválené servery se nepřenášejí.")
         }
         .disabled(work != nil)
         Section {

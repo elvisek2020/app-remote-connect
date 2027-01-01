@@ -1,13 +1,14 @@
-<Window x:Class="RemoteApps.Win.Views.FolderEditor"
+<views:Dialog x:Class="RemoteApps.Win.Views.FolderEditor"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Width="440" SizeToContent="Height" ResizeMode="NoResize" ShowInTaskbar="False" UseLayoutRounding="True" WindowStartupLocation="CenterOwner">
-    <Window.Resources>
+        xmlns:views="clr-namespace:RemoteApps.Win.Views"
+        Width="520">
+    <views:Dialog.Resources>
         <!-- Vybraná ikona a barva má rámeček, takže se nepozná jen podle odstínu. -->
         <Style x:Key="Choice" TargetType="ListBoxItem">
-            <Setter Property="Width" Value="44" />
-            <Setter Property="Height" Value="44" />
-            <Setter Property="Margin" Value="0,0,4,4" />
+            <Setter Property="Width" Value="36" />
+            <Setter Property="Height" Value="36" />
+            <Setter Property="Margin" Value="0,0,2,2" />
             <Setter Property="FocusVisualStyle" Value="{x:Null}" />
             <Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}" />
             <Setter Property="Template">
@@ -51,25 +52,37 @@
                 </Setter.Value>
             </Setter>
         </Style>
-    </Window.Resources>
-    <StackPanel Margin="20,12,20,20">
-        <Label Content="_Název" Target="{Binding ElementName=FolderName}" Padding="0,0,0,4" />
-        <TextBox x:Name="FolderName" TextChanged="OnNameChanged" />
-        <TextBlock x:Name="NameProblem" Text="Název může mít nejvýš 60 znaků." FontSize="12" Margin="0,4,0,0" Visibility="Collapsed"
-                   Foreground="{DynamicResource SystemFillColorCriticalBrush}" AutomationProperties.LiveSetting="Polite" />
-
-        <Label x:Name="IconLabel" Content="_Ikona" Target="{Binding ElementName=Icons}" Padding="0,12,0,4" />
-        <ListBox x:Name="Icons" Style="{StaticResource Choices}" SelectionChanged="OnLookChanged" AutomationProperties.LabeledBy="{Binding ElementName=IconLabel}" />
-
-        <Label x:Name="ColorLabel" Content="_Barva" Target="{Binding ElementName=Colors}" Padding="0,8,0,4" />
-        <ListBox x:Name="Colors" Style="{StaticResource Choices}" SelectionChanged="OnLookChanged" AutomationProperties.LabeledBy="{Binding ElementName=ColorLabel}" />
-
+    </views:Dialog.Resources>
+    <StackPanel Margin="20,12,20,16">
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="92" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+            <Label Content="_Název" Target="{Binding ElementName=FolderName}" Padding="0" VerticalAlignment="Center" />
+            <TextBox x:Name="FolderName" Grid.Column="1" TextChanged="OnNameChanged" />
+            <TextBlock x:Name="NameProblem" Grid.Row="1" Grid.Column="1" Text="Název může mít nejvýš 60 znaků." FontSize="12" Margin="0,4,0,0" Visibility="Collapsed"
+                       Foreground="{DynamicResource SystemFillColorCriticalBrush}" AutomationProperties.LiveSetting="Polite" />
+            <Label Grid.Row="2" Content="_Umístění" Target="{Binding ElementName=Parents}" Padding="0" Margin="0,8,0,0" VerticalAlignment="Center" />
+            <views:ChoiceBox x:Name="Parents" Grid.Row="2" Grid.Column="1" Margin="0,8,0,0" HorizontalAlignment="Stretch" />
+            <Label x:Name="IconLabel" Grid.Row="3" Content="_Ikona" Target="{Binding ElementName=Icons}" Padding="0" Margin="0,20,0,0" VerticalAlignment="Top" />
+            <ListBox x:Name="Icons" Grid.Row="3" Grid.Column="1" Margin="0,12,0,0" Style="{StaticResource Choices}" SelectionChanged="OnLookChanged" AutomationProperties.LabeledBy="{Binding ElementName=IconLabel}" />
+            <Label x:Name="ColorLabel" Grid.Row="4" Content="_Barva" Target="{Binding ElementName=Colors}" Padding="0" Margin="0,16,0,0" VerticalAlignment="Top" />
+            <ListBox x:Name="Colors" Grid.Row="4" Grid.Column="1" Margin="0,8,0,0" Style="{StaticResource Choices}" SelectionChanged="OnLookChanged" AutomationProperties.LabeledBy="{Binding ElementName=ColorLabel}" />
+        </Grid>
         <TextBlock x:Name="UnknownLook" TextWrapping="Wrap" FontSize="12" Margin="0,8,0,0" Foreground="{DynamicResource TextFillColorSecondaryBrush}"
                    Text="Složka má ikonu nebo barvu z novější verze aplikace. Když nevybereš jinou, zůstane jí." />
 
-        <UniformGrid Rows="1" HorizontalAlignment="Right" Margin="0,20,0,0">
+        <UniformGrid Rows="1" HorizontalAlignment="Right" Margin="0,16,0,0">
             <Button x:Name="SaveButton" Content="Uložit" IsDefault="True" Click="OnSave" MinWidth="100" HorizontalAlignment="Stretch" Margin="0,0,4,0" Style="{DynamicResource AccentButtonStyle}" />
             <Button Content="Zrušit" IsCancel="True" HorizontalAlignment="Stretch" Margin="4,0,0,0" />
         </UniformGrid>
     </StackPanel>
-</Window>
+</views:Dialog>

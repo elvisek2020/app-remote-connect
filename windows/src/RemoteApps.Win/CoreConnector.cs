@@ -11,11 +11,12 @@ internal static class CoreConnector
     public static Task<IDesktopSession> ConnectAsync(
         ConnectRequest request, IKnownServers servers, IProgress<ConnectionPhase> progress, CancellationToken cancellation) => request.Profile switch
     {
-        { Kind: ProfileKind.Windows } => RdpConnector.ConnectAsync(request, servers, progress, cancellation),
         // Profil s tunelem sem relace nepustí; kdyby ano, nesmí se připojit napřímo.
-        { Kind: ProfileKind.MacScreenSharing, Tunnel: null } profile => MacSession.ConnectAsync(
+        { UsesTunnel: true } profile => throw new ConnectionFailedException(FailureKind.OtherProtocol, Texts.Limitation(profile)),
+        { Kind: ProfileKind.Windows } => RdpConnector.ConnectAsync(request, servers, progress, cancellation),
+        { Kind: ProfileKind.MacScreenSharing } profile => MacSession.ConnectAsync(
             profile.Endpoint, new MacSessionOptions { WantsClipboard = profile.SharesClipboard, ClientName = "RemoteApps" },
             request.Prompts.CredentialsAsync, progress, cancellation),
-        var profile => throw new ConnectionFailedException(FailureKind.OtherProtocol, Texts.Limitation(profile)),
+        _ => throw new ConnectionFailedException(FailureKind.OtherProtocol),
     };
 }

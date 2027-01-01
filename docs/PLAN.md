@@ -1,6 +1,6 @@
 # Plán: klient pro vzdálený přístup na iPadu, iPhonu, Macu a Windows
 
-Stav k 31. 12. 2026. Vychází z PRD v této složce, rozšiřuje ho o iPhone a macOS a opravuje body, které se při ověřování ukázaly jako neplatné. Etapy níže nahrazují etapy E1–E6 z PRD.
+Stav k 1. 1. 2027. Vychází z PRD v této složce, rozšiřuje ho o iPhone a macOS a opravuje body, které se při ověřování ukázaly jako neplatné. Etapy níže nahrazují etapy E1–E6 z PRD.
 
 ## 1. Shrnutí
 
@@ -222,10 +222,21 @@ Místo ovladače Microsoftu používáme stejnou knihovnu jako na Apple zaříze
 - [x] Synchronizace iPhonu, iPadu a Macu přes Klíčenku na iCloudu, zapíná se na každém zařízení zvlášť
 - [x] Úvodní obrázek, stejně velká tlačítka na hlavní stránce i na kartě po konci relace, nižší lišta nad klávesnicí na iPhonu
 - [x] Synchronizace mezi skutečným iPhonem a iPadem, stažení připojení a složky do skutečného Macu (31. 12. 2026)
+- [x] Složky do tří úrovní, pořadí přetažením, duplikování, Oblíbené s filtrem, kratší editory a jednotné názvy druhů připojení
+- [x] Přístupové údaje a SSH tunely spravované zvlášť, v připojení se jen vyberou; starší tunely se převedou samy
+- [x] Nezávislá kontrola předchozích dvou bodů: 32 nálezů, všechny opravené
+- [ ] Nový seznam, přístupové údaje a tunely na skutečných zařízeních podle [ZKOUSKA-IPAD.md](ZKOUSKA-IPAD.md)
+- [ ] SSH tunel v aplikaci pro Windows; zatím ho jen uchová a připojení přes něj odmítne
 - [ ] Zbylé body synchronizace podle [ZKOUSKA-IPAD.md](ZKOUSKA-IPAD.md)
 - [ ] Přenos mezi skutečnými Windows a iPhonem
 
 **Proč Klíčenka, a ne úložiště iCloudu:** osobnímu týmu zdarma Apple oprávnění pro iCloud nepovolí. Položky v Klíčence na iCloudu ho nepotřebují a jsou šifrované mezi zařízeními. Klíč zařízení, schválené klíče serverů a certifikáty se nepřenášejí nikdy.
+
+### Etapa V: verze a aktualizace na Macu (hotovo až na první vydání)
+
+- [x] Verze je čas sestavení, okno O aplikaci je na všech zařízeních stejné
+- [x] Aplikace pro Mac hledá novou verzi na GitHubu a před výměnou ověří podpis, tým, oprávnění a profil; když se nová nespustí, vrátí původní (`testing/mac/update-test.sh`)
+- [ ] První veřejné vydání (`apple/publish.sh`). Balíček by zveřejnil jméno z certifikátu, číslo týmu a identifikátory registrovaných Maců, a běžel by jen na nich.
 
 ### Etapa 9: volitelné doplňky
 

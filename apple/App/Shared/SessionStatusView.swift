@@ -93,6 +93,15 @@ nonisolated struct ButtonColumn: Layout {
         Text(text).multilineTextAlignment(.center).frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
+    /// S ikonou před textem.
+    @MainActor static func title(_ text: String, symbol: String) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: symbol).accessibilityHidden(true)
+            Text(text).multilineTextAlignment(.center)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
     private func buttonHeight(_ buttons: Subviews, width: CGFloat?) -> CGFloat {
         buttons.map { $0.sizeThatFits(ProposedViewSize(width: width, height: nil)).height }.max() ?? 0
     }

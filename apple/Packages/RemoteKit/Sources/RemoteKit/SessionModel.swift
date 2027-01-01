@@ -28,6 +28,8 @@ public final class SessionModel: RemoteConnection, Identifiable {
     public nonisolated let id: UUID
     public let profile: ConnectionProfile
     public let login: LoginBroker
+    public private(set) var access: ConnectionAccess
+    public private(set) var keyFailure: String?
 
     public private(set) var phase: Phase = .idle
     public private(set) var info: SessionInfo?
@@ -57,6 +59,7 @@ public final class SessionModel: RemoteConnection, Identifiable {
 
     @ObservationIgnored private var session: (any RemoteSession)?
     @ObservationIgnored private var ssh: SSHConnection?
+    @ObservationIgnored private let key = SessionKey()
     @ObservationIgnored private var attempt: Task<Void, Never>?
     @ObservationIgnored private var sessionTasks: [Task<Void, Never>] = []
     @ObservationIgnored private var lifecycle: Task<Void, Never>?
@@ -83,7 +86,9 @@ public final class SessionModel: RemoteConnection, Identifiable {
         id = profile.id
         self.profile = profile
         self.services = services
-        login = LoginBroker(profile: profile, secrets: services.secrets)
+        let access = services.access(profile)
+        self.access = access
+        login = LoginBroker(profile: profile, secrets: services.secrets, access: access)
         self.pasteboard = pasteboard
         // Windows přepínají aplikace přímo přes Alt+Tab.
         keyboard.optionTabIsCommandTab = profile.kind != .windows
@@ -117,10 +122,16 @@ public final class SessionModel: RemoteConnection, Identifiable {
         attempt?.cancel()
         attempt = nil
         login.reset()
+        key.reset()
         let (session, ssh) = detachSession()
         phase = .idle
         await session?.disconnect()
         await ssh?.close()
+    }
+
+    public func forgetImportedKey() {
+        key.forgetImported()
+        login.forgetPassphrase()
     }
 
     private struct Opened {
@@ -129,22 +140,31 @@ public final class SessionModel: RemoteConnection, Identifiable {
     }
 
     private func open(automatic: Bool, generation: Int) async throws(ConnectionFailure) -> Opened {
-        let prompts = login.handler(automatic: automatic) { [weak self] in self?.generation == generation }
+        access = services.access(profile)
+        keyFailure = nil
+        let prompts = login.handler(automatic: automatic, access: access) { [weak self] in self?.generation == generation }
         var tunnel: SSHConnection?
         let transport: any TransportProvider
-        if let route = profile.tunnelRoute, let login = profile.tunnel {
+        switch access.route {
+        case .direct: transport = DirectTransportProvider(peer: profile.endpoint)
+        // Bez tunelu se nikdy nejde přímo.
+        case .blocked(let obstacle): throw obstacle.failure
+        case .tunnel(let route):
             report(.openingTunnel, generation: generation)
+            var request = SSHLogin(server: route.server, username: route.account.username)
+            keyFailure = key.add(route.account.method, to: &request, services: services, login: login)
             do {
-                let connection = try await SSHConnection.establish(
-                    SSHLogin(server: route.server, username: login.username), prompts: prompts, hostKeys: services.hostKeys
-                )
+                // Klíč serveru se ověří ještě před přihlášením, takže heslo ani podpis klíčem neschválený server nedostane.
+                let connection = try await SSHConnection.establish(request, prompts: prompts, hostKeys: services.hostKeys)
                 tunnel = connection
                 transport = SSHTunnelTransportProvider(connection: connection, peer: profile.endpoint, hostFromServer: route.hostFromServer)
             } catch {
+                if login.isCancelled { throw .cancelled }
+                if error == .authenticationFailed {
+                    throw .authenticationFailed(detail: ["SSH server tunelu přihlášení nepřijal.", keyFailure].compactMap(\.self).joined(separator: " "))
+                }
                 throw error.connectionFailure(server: route.server)
             }
-        } else {
-            transport = DirectTransportProvider(peer: profile.endpoint)
         }
 
         if profile.kind == .windows {
@@ -188,7 +208,8 @@ public final class SessionModel: RemoteConnection, Identifiable {
         ssh = opened.ssh
         attempt = nil
         info = session.info
-        if let failure = login.commit() { notice = failure }
+        let keyNotice = keyFailure.map { "\($0) Pro tunel se použilo heslo." }
+        if let failure = login.commit(passphrase: opened.ssh?.unlockedPassphrase, current: services.access(profile)) ?? keyNotice { notice = failure }
         // Odběr začne dřív, než se čte současný stav, aby mezi tím nic neuteklo.
         let events = session.events()
         let cursors = session.cursor()
@@ -268,7 +289,8 @@ public final class SessionModel: RemoteConnection, Identifiable {
     }
 
     static func isWorthRetrying(_ failure: ConnectionFailure) -> Bool {
-        switch failure {
+        if ConnectionAccess.Obstacle.isBehind(failure) { return false }
+        return switch failure {
         case .unreachable, .timedOut, .tunnelFailed, .busy: true
         default: false
         }

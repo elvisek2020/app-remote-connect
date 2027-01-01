@@ -3,105 +3,88 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using RemoteApps.Kit;
-using RemoteApps.Ssh;
-using RemoteApps.Win.Platform;
 
 namespace RemoteApps.Win.Views;
 
-/// <summary>Úprava připojení k Macu, k počítači s Windows nebo k SSH serveru.</summary>
-public partial class ProfileEditor : Window
+/// <summary>Nové připojení nebo úprava stávajícího.</summary>
+public partial class ProfileEditor : Dialog
 {
-    /// <param name="Key">Importovaný klíč, pokud ho tenhle počítač má.</param>
-    private sealed record LoginChoice(SshLoginMethod Method, string Title, SshKeyInfo? Key = null)
-    {
-        /// <summary>Tohle přečte čtečka obrazovky.</summary>
-        public override string ToString() => Title;
-    }
-
-    private sealed record FolderOption(Guid? Id, string Title)
-    {
-        public override string ToString() => Title;
-    }
-
     private readonly ConnectionProfile _original;
-    private readonly FolderOption _originalFolder;
+    private readonly Guid? _copyOf;
+    private readonly Choice? _originalFolder;
+    private readonly Choice? _originalLogin;
 
-    public ProfileEditor(ConnectionProfile profile, bool isNew)
+    /// <param name="copyOf">Připojení, jehož kopií je <paramref name="profile"/>.</param>
+    public ProfileEditor(ConnectionProfile profile, bool isNew, Guid? copyOf = null)
     {
-        _original = profile;
+        (_original, _copyOf) = (profile, copyOf);
         InitializeComponent();
         var kind = profile.Kind;
-        Title = !isNew ? "Upravit připojení" : kind switch
+        Title = isNew ? "Nové připojení" : "Upravit připojení";
+        KindIcon.Text = Glyphs.Of(kind);
+        KindTitle.Text = kind.Title();
+        HostHint.Text = kind switch
         {
-            ProfileKind.Windows => "Nové Windows",
-            ProfileKind.Ssh => "Nový SSH server",
-            _ => "Nový Mac",
+            ProfileKind.Windows => "pc.local nebo 192.168.1.20",
+            ProfileKind.Ssh => "server.local nebo 192.168.1.30",
+            _ => "mac.local nebo 192.168.1.10",
         };
-        AddressHint.Text = kind switch
-        {
-            ProfileKind.Windows => "Například pc.local nebo 192.168.1.20",
-            ProfileKind.Ssh => "Například server.local nebo 192.168.1.30",
-            _ => "Například mac.local nebo 192.168.1.10",
-        };
-        UsernameLabel.Content = kind == ProfileKind.MacScreenSharing ? "_Uživatel na Macu" : "_Uživatel";
         UsernameHint.Text = kind switch
         {
-            ProfileKind.Windows => @"Jméno účtu, třeba FIRMA\jana, nebo e-mail účtu Microsoft",
-            ProfileKind.Ssh => "Jméno účtu na serveru, bez něj připojení nejde uložit",
-            _ => "",
+            ProfileKind.Windows => @"FIRMA\jana nebo e-mail účtu Microsoft",
+            ProfileKind.Ssh => "Účet na serveru",
+            _ => "Účet na Macu",
         };
-        Footer.Text = kind switch
+        Requirement.Text = kind switch
         {
-            ProfileKind.Windows => "Ve Windows zapni Nastavení › Systém › Vzdálená plocha. Windows Home ji nemá.",
-            ProfileKind.MacScreenSharing =>
-                "Na Macu zapni Nastavení › Obecné › Sdílení › Sdílení obrazovky. Kvůli kritické chybě CVE-2026-65400 potřebuje aspoň macOS 26.6.1, 15.7.9 nebo 14.8.9.",
+            ProfileKind.Windows => "Počítač musí mít zapnutou Vzdálenou plochu. Windows Home ji nemá.",
+            ProfileKind.MacScreenSharing => "Mac musí mít zapnuté Sdílení obrazovky a kvůli chybě CVE-2026-65400 aspoň macOS 26.6.1, 15.7.9 nebo 14.8.9.",
             _ => "",
         };
-        ForgetServerButton.Content = kind == ProfileKind.Ssh ? "Zapomenout klíč SSH _serveru…" : "Zapomenout _certifikát počítače…";
-        AutomationProperties.SetHelpText(Host, AddressHint.Text);
+        Help.Text = kind == ProfileKind.Windows
+            ? "Vzdálenou plochu zapneš na vzdáleném počítači v Nastavení › Systém › Vzdálená plocha."
+            : "Sdílení obrazovky zapneš na Macu v Nastavení › Obecné › Sdílení. Starší macOS mají kritickou chybu, přes kterou by se k Macu mohl dostat někdo cizí.";
+        ForgetServerItem.Header = kind == ProfileKind.Ssh ? "Klíč _serveru…" : "_Certifikát počítače…";
+        AutomationProperties.SetHelpText(Host, $"Například {HostHint.Text}");
         AutomationProperties.SetHelpText(Username, UsernameHint.Text);
-        Show(UsernameHint, UsernameHint.Text.Length > 0);
-        Show(Footer, Footer.Text.Length > 0);
+        MethodLabel.Target = Keys.Field;
+        Show(Requirements, Requirement.Text.Length > 0);
         Show(SharesClipboard, kind != ProfileKind.Ssh);
-        Show(TunnelSection, kind == ProfileKind.MacScreenSharing && profile.Tunnel is not null);
-        Show(SshSection, kind == ProfileKind.Ssh);
-        Show(ForgetSection, !isNew);
-        Show(ForgetServerButton, kind is ProfileKind.Windows or ProfileKind.Ssh);
+        Show(TunnelSection, profile.UsesTunnel);
+        Show(Options, kind != ProfileKind.Ssh || profile.UsesTunnel);
+        Show(OptionsLabel, Options.Visibility == Visibility.Visible);
+        Show(MethodLabel, kind == ProfileKind.Ssh);
+        Show(Keys, kind == ProfileKind.Ssh);
+        Show(ForgetPasswordItem, App.Current.Logins.Of(profile) is null);
+        Show(ForgetServerItem, kind is ProfileKind.Windows or ProfileKind.Ssh);
+        Show(ForgetButton, !isNew && (ForgetPasswordItem.Visibility == Visibility.Visible || ForgetServerItem.Visibility == Visibility.Visible));
 
         Host.Text = profile.Host;
         Port.Text = profile.Port.ToString(CultureInfo.InvariantCulture);
         ProfileName.Text = profile.Name;
         Username.Text = profile.Username;
         SharesClipboard.IsChecked = profile.SharesClipboard;
-        UsesTunnel.IsChecked = profile.Tunnel is not null;
-        List<FolderOption> folders = [new(null, "Bez složky"), .. App.Current.Folders.Folders.Select(folder => new FolderOption(folder.Id, folder.Name))];
-        _originalFolder = folders.Find(folder => folder.Id == profile.Folder) ?? folders[0];
-        FolderChoice.ItemsSource = folders;
-        FolderChoice.SelectedItem = _originalFolder;
-        Show(FolderSection, folders.Count > 1);
-        if (kind == ProfileKind.Ssh) ShowKeys(profile.SshLogin);
+        UsesTunnel.IsChecked = profile.UsesTunnel;
+        IsFavorite.IsChecked = profile.IsFavorite;
+        if (kind == ProfileKind.Ssh) Keys.Method = profile.SshLogin;
+        Folders.Fill(FolderChoices.Of(App.Current.Library.Tree, "Bez složky"), profile.Folder);
+        _originalFolder = Folders.Chosen;
+        ShowLogins(profile.Login);
+        _originalLogin = Logins.Chosen;
         Validate();
-        Loaded += (_, _) => Host.Focus();
-    }
-
-    protected override void OnSourceInitialized(EventArgs e)
-    {
-        base.OnSourceInitialized(e);
-        Placement.FitToMonitor(this);
-    }
-
-    protected override void OnRenderSizeChanged(SizeChangedInfo sizeInfo)
-    {
-        base.OnRenderSizeChanged(sizeInfo);
-        Placement.KeepOnMonitor(this, sizeInfo);
+        Loaded += (_, _) =>
+        {
+            ProfileName.Focus();
+            if (copyOf is not null) ProfileName.SelectAll();
+        };
     }
 
     internal Guid ProfileId => _original.Id;
 
-    private static void Show(UIElement element, bool isVisible) => element.Visibility = isVisible ? Visibility.Visible : Visibility.Collapsed;
-
     /// <summary>Nečitelný port je 0, takže profil nejde uložit.</summary>
     private ushort EnteredPort => ushort.TryParse(Port.Text.Trimmed(), NumberStyles.None, CultureInfo.InvariantCulture, out var port) ? port : (ushort)0;
+
+    private SharedLogin? SharedLogin => Logins.Chosen?.Value is Guid id ? App.Current.Logins.Find(id) : null;
 
     private ConnectionProfile Edited
     {
@@ -114,11 +97,14 @@ public partial class ProfileEditor : Window
                 Name = ProfileName.Text,
                 Username = Username.Text,
                 SharesClipboard = SharesClipboard.IsChecked == true,
-                // Složka, která v tomhle počítači není, se bez zásahu uživatele nemaže.
-                Folder = FolderChoice.SelectedItem is FolderOption folder && folder != _originalFolder ? folder.Id : _original.Folder,
+                IsFavorite = IsFavorite.IsChecked == true,
+                // Složka a přístupové údaje, které v tomhle počítači nejsou, se bez zásahu uživatele nemažou.
+                Folder = Folders.Chosen == _originalFolder ? _original.Folder : Folders.Chosen?.Value as Guid?,
+                Login = Equals(Logins.Chosen?.Value, _originalLogin?.Value) ? _original.Login : Logins.Chosen?.Value as Guid?,
                 Tunnel = UsesTunnel.IsChecked == true ? _original.Tunnel : null,
+                SshTunnel = UsesTunnel.IsChecked == true ? _original.SshTunnel : null,
             };
-            return (SelectedLogin is { } login ? edited with { SshLogin = login.Method } : edited).Trimmed();
+            return (_original.Kind == ProfileKind.Ssh ? edited with { SshLogin = Keys.Method } : edited).Trimmed();
         }
     }
 
@@ -128,90 +114,65 @@ public partial class ProfileEditor : Window
     {
         // Volá se i během konstruktoru, dřív než jsou vyplněná všechna pole.
         Show(PortProblem, EnteredPort == 0 && Port.Text.Length > 0);
-        SaveButton.IsEnabled = Edited.IsComplete;
+        Show(HostHint, Host.Text.Length == 0);
+        Show(UsernameHint, Username.Text.Length == 0);
+        Show(NameHint, ProfileName.Text.Length == 0);
+        NameHint.Text = Host.Text.Trimmed() is { Length: > 0 } host ? host : "Nemusíš vyplnit";
+        var edited = Edited;
+        // Odkaz na údaje, které tu nejsou, jméno účtu nedoplní.
+        SaveButton.IsEnabled = edited.IsComplete && (edited.Kind != ProfileKind.Ssh || edited.Username.Length > 0 || SharedLogin is not null);
     }
 
     private void OnSave(object sender, RoutedEventArgs e)
     {
         var profile = Edited;
-        if (profile.IsComplete && App.Attempt(this, () => App.Current.Profiles.Save(profile))) DialogResult = true;
-    }
-
-    // Přihlášení k SSH
-
-    private LoginChoice? SelectedLogin => LoginMethod.SelectedItem as LoginChoice;
-
-    private void ShowKeys(SshLoginMethod selected)
-    {
-        IReadOnlyList<SshKeyInfo> keys = [];
-        App.Attempt(this, () => keys = App.Current.Keys.List());
-        List<LoginChoice> choices =
-        [
-            new(new SshLoginMethod.Password(), "Heslem"),
-            new(new SshLoginMethod.DeviceKey(), "Klíčem tohoto počítače"),
-            .. keys.Select(key => new LoginChoice(new SshLoginMethod.ImportedKey(key.Id), key.Name, key)),
-        ];
-        if (!choices.Exists(choice => choice.Method == selected)) choices.Add(new(selected, "Klíč už tu není"));
-        LoginMethod.ItemsSource = choices;
-        LoginMethod.SelectedItem = choices.Find(choice => choice.Method == selected);
-        var unreadable = App.Current.Keys.UnreadableFiles;
-        UnreadableKeys.Text = $"Nešlo načíst klíče: {string.Join(", ", unreadable)}. Soubory zůstaly ve složce {Platform.DpapiSshKeyStore.DefaultDirectory}.";
-        Show(UnreadableKeys, unreadable.Count > 0);
-    }
-
-    private void OnLoginMethodChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (SelectedLogin is not { } login) return;
-        string? line = null;
-        if (login.Method is SshLoginMethod.DeviceKey)
-            App.Attempt(this, () => line = SshKeyFiles.DeviceKeyLine(App.Current.Keys, $"RemoteApps-{Environment.MachineName}"));
-        else line = login.Key?.AuthorizedKeysLine();
-
-        PublicKey.Text = line ?? "";
-        KeyFingerprint.Text = login.Key?.Fingerprint() ?? "";
-        CopyKeyButton.Content = "_Zkopírovat veřejný klíč";
-        LoginMethodHint.Text = login.Method switch
+        if (App.Attempt(this, () =>
         {
-            SshLoginMethod.DeviceKey =>
-                "Klíč vznikl v tomhle počítači a jeho tajná část ho neopustí. Veřejný klíč přidej na serveru jako řádek do souboru ~/.ssh/authorized_keys. Dokud tam nebude, zeptá se aplikace na heslo.",
-            SshLoginMethod.ImportedKey => "Klíč je jen v tomhle počítači, zašifrovaný pro tvůj účet Windows. Když ho server nepřijme, zeptá se aplikace na heslo.",
-            _ => "Klíč, který už na serveru používáš, můžeš importovat.",
-        };
-        Show(KeySection, line is not null);
-        Show(FingerprintSection, login.Key is not null);
-        Show(DeleteKeyButton, login.Key is not null);
-        Show(ForgetHint, login.Key is not null);
+            if (_copyOf is { } original) App.Current.Library.SaveCopy(profile, original); else App.Current.Library.Save(profile);
+        })) DialogResult = true;
+    }
+
+    // Přihlášení
+
+    private void ShowLogins(Guid? selected) => Logins.Fill(
+    [
+        new(null, "Vlastní"),
+        .. App.Current.Logins.Logins.Select(login => new Choice(login.Id, login.Name, Detail: login.Username)),
+        new(null, "Nové…", IsAction: true),
+    ], selected);
+
+    private void OnLoginChanged(object sender, SelectionChangedEventArgs e)
+    {
+        var shared = SharedLogin;
+        Show(OwnLogin, shared is null);
+        Show(LoginSummary, shared is not null);
+        if (shared is not null) LoginSummary.Text = $"Účet {shared.Username}, {LoginTexts.Method(shared, withKey: _original.Kind == ProfileKind.Ssh)}.";
         Validate();
     }
 
-    private void OnImportKey(object sender, RoutedEventArgs e)
+    private void OnNewLogin()
     {
-        var import = new ImportKeyWindow { Owner = this };
-        if (import.ShowDialog() == true) ShowKeys(new SshLoginMethod.ImportedKey(import.ImportedKey!.Id));
+        // Co už je tady napsané, nemusí uživatel psát znovu.
+        var editor = new LoginEditor(new() { Username = Username.Text.Trimmed(), SshLogin = _original.Kind == ProfileKind.Ssh ? Keys.Method : new SshLoginMethod.Password() }, isNew: true) { Owner = this };
+        if (editor.ShowDialog() == true) ShowLogins(editor.LoginId);
+        // V okně údajů šlo klíče importovat i mazat.
+        if (_original.Kind == ProfileKind.Ssh) Keys.Reload();
+        Logins.Focus();
     }
-
-    private void OnCopyKey(object sender, RoutedEventArgs e) =>
-        CopyKeyButton.Content = App.Current.TryCopy(PublicKey.Text) ? "Zkopírováno" : "Schránka je obsazená, zkus to znovu";
-
-    private void OnDeleteKey(object sender, RoutedEventArgs e)
-    {
-        if (SelectedLogin?.Key is not { } key) return;
-        var users = App.Current.ProfilesUsing(key).Select(profile => profile.DisplayName).ToList();
-        var question = $"Smazat klíč {key.Name}?\n\nZ tohoto počítače ho nepůjde obnovit. Původní soubor ani servery se nezmění."
-            + (users.Count == 0 ? "" : $"\n\nNa heslo se přepnou připojení: {string.Join(", ", users)}.");
-        if (Confirms(question, "Smazat klíč") && App.Current.DeleteKey(this, key)) ShowKeys(new SshLoginMethod.Password());
-    }
-
-    private bool Confirms(string question, string title) =>
-        MessageBox.Show(this, question, title, MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes;
 
     // Zapomínání
 
+    private void OnForget(object sender, RoutedEventArgs e)
+    {
+        ForgetButton.ContextMenu.PlacementTarget = ForgetButton;
+        ForgetButton.ContextMenu.IsOpen = true;
+    }
+
     private void OnForgetPassword(object sender, RoutedEventArgs e)
     {
-        if (!App.Current.ForgetPassword(this, _original)) return;
-        ForgetPasswordButton.IsEnabled = false;
-        ForgetPasswordButton.Content = "Heslo je zapomenuté";
+        var question = "Zapomenout uložené heslo?\n\nPři dalším připojení ho zadáš znovu."
+            + (_original.Kind == ProfileKind.Ssh ? " Heslo uložené s importovaným klíčem zůstane, odstraníš ho smazáním klíče." : "");
+        if (Confirms(this, question, "Zapomenout heslo") && App.Current.ForgetPassword(this, _original)) ShowForgotten(ForgetPasswordItem, "Heslo je zapomenuté");
     }
 
     private void OnForgetServer(object sender, RoutedEventArgs e)
@@ -220,9 +181,14 @@ public partial class ProfileEditor : Window
         var (question, done) = _original.Kind == ProfileKind.Ssh
             ? ("Zapomenout klíč SSH serveru?\n\nPři dalším připojení ověříš otisk klíče znovu.", "Klíč serveru je zapomenutý")
             : ("Zapomenout certifikát počítače?\n\nPři dalším připojení ověříš otisk certifikátu znovu.", "Certifikát je zapomenutý");
-        if (!Confirms($"{question} Pokud je soubor se známými servery poškozený, zapomenou se klíče všech počítačů.", "Zapomenout")
-            || !App.Current.ForgetServer(this, server)) return;
-        ForgetServerButton.IsEnabled = false;
-        ForgetServerButton.Content = done;
+        if (Confirms(this, $"{question} Pokud je soubor se známými servery poškozený, zapomenou se klíče všech počítačů.", "Zapomenout")
+            && App.Current.ForgetServer(this, server)) ShowForgotten(ForgetServerItem, done);
+    }
+
+    private void ShowForgotten(MenuItem item, string done)
+    {
+        item.IsEnabled = false;
+        Forgotten.Text = done;
+        ConnectionWindow.Announce(Forgotten);
     }
 }

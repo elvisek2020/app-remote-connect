@@ -4,38 +4,44 @@ import SwiftUI
 struct LibraryView: View {
     @Environment(AppModel.self) private var app
     @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var sheet: Sheet?
     @State private var deleted: ConnectionProfile?
     @State private var deletedFolder: ConnectionFolder?
     @State private var picksFile = false
     /// Hláška, která je zrovna vidět.
     @State private var problem: String?
-    /// Sbalené složky; platí jen v tomto zařízení.
-    @AppStorage("collapsedFolders") private var collapsed = ""
+    @AppStorage(FolderState.key) private var folderState = FolderState()
+    /// Jen v tomto zařízení, nepřenáší se to.
+    @AppStorage("onlyFavorites") private var onlyFavorites = false
     #if os(macOS)
     @Environment(\.openWindow) private var openWindow
     #endif
 
     private enum Sheet: Identifiable {
-        case profile(ConnectionProfile)
+        case profile(ConnectionProfile, ProfileEditor.Purpose)
         /// Složka a připojení, které do ní po uložení patří.
         case folder(ConnectionFolder, moving: ConnectionProfile? = nil)
         case exporting
         case importing(OpenedFile)
-        case sync
+        case sync, logins, tunnels, about
 
         var id: String {
             switch self {
-            case .profile(let profile): profile.id.uuidString
+            case .profile(let profile, _): profile.id.uuidString
             case .folder(let folder, _): folder.id.uuidString
             case .exporting: "export"
             case .importing(let file): file.id.uuidString
             case .sync: "sync"
+            case .logins: "logins"
+            case .tunnels: "tunnels"
+            case .about: "about"
             }
         }
     }
 
     private var isEmpty: Bool { app.profiles.profiles.isEmpty && app.folders.folders.isEmpty }
+    private var hasNothingToExport: Bool { isEmpty && app.logins.logins.isEmpty && app.tunnels.tunnels.isEmpty }
 
     var body: some View {
         @Bindable var app = app
@@ -46,40 +52,38 @@ struct LibraryView: View {
             .navigationTitle("Připojení")
             .toolbar {
                 ToolbarItemGroup(placement: .primaryAction) {
+                    if !app.profiles.profiles.isEmpty {
+                        Toggle("Jen oblíbené", systemImage: onlyFavorites ? "star.fill" : "star", isOn: $onlyFavorites.animation()).help("Zobrazit jen oblíbená připojení")
+                    }
                     Menu("Přidat", systemImage: "plus") {
-                        Button("Mac", systemImage: "macbook") { sheet = .profile(ConnectionProfile()) }
-                        Button("Počítač s Windows", systemImage: "pc") { sheet = .profile(ConnectionProfile(kind: .windows)) }
-                        Button("SSH server", systemImage: "terminal") { sheet = .profile(ConnectionProfile(kind: .ssh)) }
+                        ForEach(ConnectionProfile.Kind.listed, id: \.self) { kind in
+                            Button(kind.title, systemImage: kind.symbol) { add(kind) }
+                        }
                     }
-                    Menu("Další možnosti", systemImage: "ellipsis") {
-                        Button("Nová složka…", systemImage: "folder.badge.plus") { sheet = .folder(ConnectionFolder(name: "")) }
-                        // Zapíná se až v okně, kde je napsané, co se kam pošle.
-                        #if os(macOS)
-                        Divider()
-                        syncToggle("Synchronizovat přes iCloud")
-                        Divider()
-                        #else
-                        // Nabídka má na iOS pevnou šířku a celý popisek by se v položce zalomil. Jako nadpis se vejde.
-                        Section("Synchronizace přes iCloud") { syncToggle(app.sync.isEnabled ? "Zapnuto" : "Zapnout…") }
-                        #endif
-                        Button("Importovat…", systemImage: "square.and.arrow.down", action: importFile)
-                        Button("Exportovat…", systemImage: "square.and.arrow.up") { sheet = .exporting }.disabled(isEmpty)
-                    }
+                    Menu("Další možnosti", systemImage: "ellipsis") { more }
                 }
             }
         }
         .sheet(item: $sheet, onDismiss: showWaiting) { sheet in
             switch sheet {
-            case .profile(let profile):
-                let isNew = app.profiles[profile.id] == nil
-                ProfileEditor(profile: profile, isNew: isNew) { if isNew { expandFolders(of: [profile.id]) } }
+            case .profile(let profile, let purpose):
+                ProfileEditor(profile: profile, purpose: purpose) { if purpose != .edit { reveal([profile.id]) } }
             case .folder(let folder, let moving):
-                FolderEditor(folder: folder, isNew: app.folders[folder.id] == nil) { saved in
+                let isNew = app.folders[folder.id] == nil
+                FolderEditor(folder: folder, isNew: isNew) { saved in
+                    if isNew { withAnimation { onlyFavorites = false } }
                     if let moving { app.move(moving, to: saved.id) }
+                    if let parent = app.tree.parent(of: saved.id) { withAnimation { folderState.expand(app.tree.path(to: parent).map(\.id)) } }
                 }
             case .exporting: ExportView()
-            case .importing(let file): ImportView(file: file, onImport: expandFolders)
+            case .importing(let file): ImportView(file: file, onImport: reveal)
             case .sync: SyncView()
+            case .logins: LoginsView()
+            case .tunnels: TunnelsView()
+            case .about:
+                #if os(iOS)
+                AboutView()
+                #endif
             }
         }
         .fileImporter(isPresented: $picksFile, allowedContentTypes: [.remoteAppsExport]) { result in
@@ -91,21 +95,23 @@ struct LibraryView: View {
         .onOpenURL { app.open($0) }
         .onChange(of: app.openedFile?.id) { showWaiting() }
         .onChange(of: app.errorMessage, initial: true) { showWaiting() }
-        .confirmationDialog(
+        .alert(
             "Smazat připojení \(deleted?.displayName ?? "")?", isPresented: .init(get: { deleted != nil }, set: { if !$0 { deleted = nil } }),
-            titleVisibility: .visible, presenting: deleted
+            presenting: deleted
         ) { profile in
             Button("Smazat", role: .destructive) { app.delete(profile) }
+            Button("Zrušit", role: .cancel) {}
         } message: { profile in
-            Text("Smaže se i uložené heslo." + app.sync.deletionReach(profile: profile.id).note)
+            Text(deletionNote(profile) + app.sync.deletionReach(profile: profile.id).note)
         }
-        .confirmationDialog(
+        .alert(
             "Smazat složku \(deletedFolder?.name ?? "")?", isPresented: .init(get: { deletedFolder != nil }, set: { if !$0 { deletedFolder = nil } }),
-            titleVisibility: .visible, presenting: deletedFolder
+            presenting: deletedFolder
         ) { folder in
             Button("Smazat složku", role: .destructive) { withAnimation { app.delete(folder) } }
+            Button("Zrušit", role: .cancel) {}
         } message: { folder in
-            Text("Připojení z ní zůstanou, jen budou bez složky." + app.sync.deletionReach(folder: folder.id).note)
+            Text(deletionNote(folder) + app.sync.deletionReach(folder: folder.id).note)
         }
         .alert("Něco se nepovedlo", isPresented: .init(get: { problem != nil }, set: { if !$0 { problem = nil } })) {
             Button("OK") {}
@@ -127,6 +133,43 @@ struct LibraryView: View {
         #endif
     }
 
+    private var more: some View {
+        Group {
+            Button("Nová složka…", systemImage: "folder.badge.plus") { sheet = .folder(ConnectionFolder(name: "")) }
+            // Zapíná se až v okně, kde je napsané, co se kam pošle.
+            #if os(macOS)
+            Divider()
+            syncToggle("Synchronizovat přes iCloud")
+            Divider()
+            #else
+            // Nabídka má na iOS pevnou šířku a celý popisek by se v položce zalomil. Jako nadpis se vejde.
+            Section("Synchronizace přes iCloud") { syncToggle(app.sync.isEnabled ? "Zapnuto" : "Zapnout…") }
+            #endif
+            Button("SSH tunely…", systemImage: "point.topleft.down.to.point.bottomright.curvepath") { sheet = .tunnels }
+            Button("Přístupové údaje…", systemImage: "key") { sheet = .logins }
+            Divider()
+            Button("Importovat…", systemImage: "square.and.arrow.down", action: importFile)
+            Button("Exportovat…", systemImage: "square.and.arrow.up") { sheet = .exporting }.disabled(hasNothingToExport)
+            #if os(iOS)
+            Divider()
+            Button("O aplikaci", systemImage: "info.circle") { sheet = .about }
+            #endif
+        }
+    }
+
+    private func add(_ kind: ConnectionProfile.Kind) { sheet = .profile(ConnectionProfile(kind: kind), .new) }
+
+    private func deletionNote(_ profile: ConnectionProfile) -> String {
+        profile.login.flatMap { app.logins[$0] }.map { "Přístupové údaje \($0.name) zůstanou." } ?? "Smaže se i uložené heslo."
+    }
+
+    private func deletionNote(_ folder: ConnectionFolder) -> String {
+        guard let parent = app.tree.parent(of: folder.id).flatMap({ app.folders[$0] }) else {
+            return app.tree.folders(in: folder.id).isEmpty ? "Připojení z ní zůstanou, jen budou bez složky." : "Podsložky a připojení z ní zůstanou, jen budou mimo ni."
+        }
+        return "Co v ní je, přejde do složky \(parent.name)."
+    }
+
     // MARK: - Prázdný seznam
 
     private var welcome: some View {
@@ -134,15 +177,17 @@ struct LibraryView: View {
             VStack(spacing: 24) {
                 HeroPicture().frame(maxWidth: verticalSizeClass == .compact ? 280 : 440)
                 VStack(spacing: 8) {
-                    Text("Zatím žádné připojení").font(.title2.bold())
-                    Text("Přidej Mac se Sdílením obrazovky, počítač s Windows a Vzdálenou plochou nebo SSH server.")
-                        .foregroundStyle(.secondary)
+                    Text("Přidej první připojení").font(.title2.bold())
+                    Text("Počítač s Windows, obrazovku Macu, nebo server s terminálem.").foregroundStyle(.secondary)
                 }
                 .multilineTextAlignment(.center).frame(maxWidth: 440)
                 ButtonColumn(spacing: 10) {
-                    addButton("Přidat Mac", .macScreenSharing)
-                    addButton("Přidat Windows", .windows)
-                    addButton("Přidat SSH server", .ssh)
+                    ForEach(ConnectionProfile.Kind.listed, id: \.self) { kind in
+                        Button { add(kind) } label: {
+                            // Největší písmo potřebuje celou šířku tlačítka na text.
+                            if dynamicTypeSize.isAccessibilitySize { ButtonColumn.title(kind.title) } else { ButtonColumn.title(kind.title, symbol: kind.symbol) }
+                        }
+                    }
                 }
                 .buttonStyle(.borderedProminent).controlSize(.large)
                 .frame(maxWidth: 320)
@@ -164,39 +209,16 @@ struct LibraryView: View {
         #endif
     }
 
-    private func addButton(_ title: String, _ kind: ConnectionProfile.Kind) -> some View {
-        Button { sheet = .profile(ConnectionProfile(kind: kind)) } label: { ButtonColumn.title(title) }
-    }
-
     // MARK: - Seznam
 
     private var list: some View {
-        List {
+        LibraryList(onlyFavorites: $onlyFavorites, actions: LibraryActions(
+            open: open, edit: { sheet = .profile($0, .edit) }, duplicate: { sheet = .profile(app.copy(of: $0), .copy(of: $0.id)) }, delete: { deleted = $0 },
+            editFolder: { sheet = .folder($0) }, addFolder: { sheet = .folder(ConnectionFolder(name: "", parent: $0), moving: $1) }, deleteFolder: { deletedFolder = $0 }
+        )) {
             banner
             if hasNotices { Section { notices } }
-            if app.folders.folders.isEmpty {
-                Section { rows(app.profiles.profiles) }
-            } else {
-                ForEach(app.folders.sections(of: app.profiles.profiles)) { section in
-                    if let folder = section.folder {
-                        let isExpanded = !collapsedFolders.contains(folder.id)
-                        Section {
-                            if isExpanded {
-                                rows(section.profiles)
-                                if section.profiles.isEmpty { Text("Prázdná složka").foregroundStyle(.secondary) }
-                            }
-                        } header: {
-                            header(folder, count: section.profiles.count, isExpanded: isExpanded)
-                        }
-                    } else {
-                        Section { rows(section.profiles) } header: { Text("Bez složky").font(.headline).foregroundStyle(Color.primary).textCase(nil).padding(.vertical, 4) }
-                    }
-                }
-            }
         }
-        #if os(iOS)
-        .listSectionSpacing(.compact)
-        #endif
     }
 
     @ViewBuilder private var banner: some View {
@@ -209,82 +231,15 @@ struct LibraryView: View {
         #endif
     }
 
-    private func rows(_ profiles: [ConnectionProfile]) -> some View {
-        ForEach(profiles) { profile in
-            Button { open(profile) } label: { ProfileRow(profile: profile, isConnected: app.isConnected(profile.id)) }
-                .buttonStyle(.plain)
-                .contextMenu {
-                    Button("Upravit", systemImage: "pencil") { sheet = .profile(profile) }
-                    Menu("Přesunout do složky", systemImage: "folder") { folderChoice(profile) }
-                    Divider()
-                    Button("Smazat", systemImage: "trash", role: .destructive) { deleted = profile }
-                }
-                .swipeActions {
-                    Button("Smazat", systemImage: "trash", role: .destructive) { deleted = profile }
-                    Button("Upravit", systemImage: "pencil") { sheet = .profile(profile) }
-                }
+    /// Připojení, které právě přibylo ve sbalené složce nebo které skrývá filtr, by vypadalo, že se neuložilo. Import může přinést i jen
+    /// složky.
+    private func reveal(_ profiles: [UUID]) {
+        let tree = app.tree, added = profiles.compactMap { app.profiles[$0] }
+        let folders = added.compactMap { tree.folder(of: $0)?.id }.flatMap { tree.path(to: $0).map(\.id) }
+        withAnimation {
+            folderState.expand(folders)
+            if added.isEmpty || !added.allSatisfy(\.isFavorite) { onlyFavorites = false }
         }
-    }
-
-    @ViewBuilder private func folderChoice(_ profile: ConnectionProfile) -> some View {
-        if !app.folders.folders.isEmpty {
-            Picker("Složka", selection: .init(get: { app.folder(of: profile)?.id }, set: { id in withAnimation { app.move(profile, to: id) } })) {
-                ForEach(app.folders.folders) { Label($0.name, systemImage: $0.knownIcon.symbol).tag(UUID?.some($0.id)) }
-                Text("Bez složky").tag(UUID?.none)
-            }
-            .pickerStyle(.inline).labelsHidden()
-            Divider()
-        }
-        Button("Nová složka…", systemImage: "folder.badge.plus") { sheet = .folder(ConnectionFolder(name: ""), moving: profile) }
-    }
-
-    /// Klepnutí složku sbalí, podržení (na Macu pravé tlačítko) otevře nabídku.
-    private func header(_ folder: ConnectionFolder, count: Int, isExpanded: Bool) -> some View {
-        let label = HStack(spacing: 10) {
-            FolderBadge(folder)
-            Text(folder.name).font(.headline).foregroundStyle(Color.primary).lineLimit(2).multilineTextAlignment(.leading)
-            Spacer(minLength: 8)
-            if !isExpanded, count > 0 { Text(count, format: .number).font(.subheadline).foregroundStyle(.secondary) }
-            Image(systemName: "chevron.down").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
-                .rotationEffect(.degrees(isExpanded ? 0 : -90))
-        }
-        .padding(.vertical, 4)
-        .contentShape(.rect)
-        let toggle = { withAnimation { self.toggle(folder.id) } }
-        return Group {
-            #if os(iOS)
-            // Obyčejná místní nabídka se na záhlaví oddílu v iOS neotevře.
-            Menu { folderActions(folder) } label: { label } primaryAction: { toggle() }
-            #else
-            Button(action: toggle) { label }.contextMenu { folderActions(folder) }
-            #endif
-        }
-        .buttonStyle(.plain)
-        .textCase(nil)
-        .accessibilityLabel(folder.name)
-        .accessibilityValue(isExpanded ? "Rozbalená složka" : "Sbalená složka, připojení: \(count)")
-        .accessibilityAddTraits(.isHeader)
-        .accessibilityIdentifier("složka.\(folder.name)")
-    }
-
-    @ViewBuilder private func folderActions(_ folder: ConnectionFolder) -> some View {
-        Button("Upravit složku", systemImage: "pencil") { sheet = .folder(folder) }
-        Button("Smazat složku", systemImage: "trash", role: .destructive) { deletedFolder = folder }
-    }
-
-    private var collapsedFolders: Set<UUID> { Set(collapsed.split(separator: " ").compactMap { UUID(uuidString: String($0)) }) }
-
-    private func toggle(_ id: UUID) { collapse(collapsedFolders.symmetricDifference([id])) }
-
-    /// Připojení, které právě přibylo ve sbalené složce, by vypadalo, že se neuložilo.
-    private func expandFolders(of profiles: [UUID]) {
-        let folders = profiles.compactMap { app.profiles[$0]?.folder }
-        withAnimation { collapse(collapsedFolders.subtracting(folders)) }
-    }
-
-    /// Smazané složky se tím z uložené volby ztratí.
-    private func collapse(_ folders: Set<UUID>) {
-        collapsed = folders.filter { app.folders[$0] != nil }.map(\.uuidString).sorted().joined(separator: " ")
     }
 
     // MARK: - Upozornění
@@ -294,7 +249,7 @@ struct LibraryView: View {
         Toggle(title, systemImage: "icloud", isOn: .init(get: { app.sync.isEnabled }, set: { _ in sheet = .sync }))
     }
 
-    private var unreadableFiles: [String] { app.folders.unreadableFiles + app.profiles.unreadableFiles }
+    private var unreadableFiles: [String] { app.folders.unreadableFiles + app.profiles.unreadableFiles + app.logins.unreadableFiles + app.tunnels.unreadableFiles }
     private var hasNotices: Bool { syncProblem != nil || !unreadableFiles.isEmpty }
 
     @ViewBuilder private var notices: some View {
@@ -339,32 +294,5 @@ struct LibraryView: View {
         #else
         app.presented = AppModel.Presented(id: session.id)
         #endif
-    }
-}
-
-private struct ProfileRow: View {
-    let profile: ConnectionProfile
-    let isConnected: Bool
-    @ScaledMetric(relativeTo: .title2) private var iconWidth = 36
-
-    var body: some View {
-        HStack(spacing: 12) {
-            Image(systemName: profile.kind.symbol).font(.title2).foregroundStyle(.tint).frame(width: iconWidth)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(profile.displayName).font(.headline)
-                Text(detail).font(.subheadline).foregroundStyle(.secondary)
-            }
-            Spacer()
-            if isConnected { Text("Připojeno").font(.footnote).foregroundStyle(.green) }
-        }
-        .padding(.vertical, 6)
-        .contentShape(.rect)
-    }
-
-    private var detail: String {
-        let server = profile.port == profile.kind.defaultPort ? profile.host : profile.endpoint.description
-        var text = profile.username.isEmpty ? server : "\(profile.username) na \(server)"
-        if profile.tunnelRoute != nil { text += " přes SSH" }
-        return text
     }
 }

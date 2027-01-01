@@ -20,12 +20,12 @@ final class SessionUITests: XCTestCase {
         let app = XCUIApplication()
         app.launch()
         // Když tu z dřívějška nějaké připojení je, přidává se z nabídky.
-        let first = app.buttons["Přidat Mac"].firstMatch
+        let first = app.buttons["VNC / Apple Sharing"].firstMatch
         if first.waitForExistence(timeout: 3) { first.tap() } else {
             app.buttons["Přidat"].firstMatch.tap()
-            app.buttons["Mac"].firstMatch.tap()
+            app.buttons["VNC / Apple Sharing"].firstMatch.tap()
         }
-        for (field, text) in [("Adresa", "127.0.0.1"), ("Uživatel na Macu", "tester")] {
+        for (field, text) in [("Adresa", "127.0.0.1"), ("Uživatel", "tester")] {
             app.textFields[field].tap()
             app.textFields[field].typeText(text)
         }
@@ -104,17 +104,17 @@ final class SessionUITests: XCTestCase {
     func testAddingAMac() {
         let app = XCUIApplication()
         app.launch()
-        XCTAssertTrue(app.staticTexts["Zatím žádné připojení"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Přidej první připojení"].waitForExistence(timeout: 10))
         snapshot("0-prazdna-knihovna")
-        app.buttons["Přidat Mac"].firstMatch.tap()
+        app.buttons["VNC / Apple Sharing"].firstMatch.tap()
         let save = app.buttons["Uložit"]
         XCTAssertTrue(save.waitForExistence(timeout: 10))
         XCTAssertFalse(save.isEnabled)
         snapshot("4-novy-mac")
         app.buttons["Zrušit"].tap()
 
-        app.buttons["Přidat Windows"].firstMatch.tap()
-        XCTAssertTrue(app.staticTexts["Nové Windows"].waitForExistence(timeout: 10))
+        app.buttons["Remote Desktop"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["Nové připojení"].waitForExistence(timeout: 10))
         snapshot("5-nove-windows")
         app.buttons["Zrušit"].tap()
     }
@@ -129,7 +129,7 @@ final class WindowsUITests: XCTestCase {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launch()
-        app.buttons["Přidat Windows"].firstMatch.tap()
+        app.buttons["Remote Desktop"].firstMatch.tap()
         for (field, text) in [("Adresa", "127.0.0.1"), ("Uživatel", "tester")] {
             app.textFields[field].tap()
             app.textFields[field].typeText(text)
@@ -466,9 +466,7 @@ final class TerminalUITests: XCTestCase {
             app.textFields[field].typeText(text)
         }
         enter(port: serverPort, in: app)
-        let importButton = app.buttons["Importovat klíč…"]
-        if !importButton.isHittable { app.swipeUp() }
-        importButton.tap()
+        openKeyImport(in: app)
         snapshot("1-import")
         let paste = app.buttons.matching(NSPredicate(format: "label IN {'Ze schránky', 'Vložit', 'Paste'}")).firstMatch
         XCTAssertTrue(paste.waitForExistence(timeout: 5))
@@ -488,7 +486,7 @@ final class TerminalUITests: XCTestCase {
         secret.tap()
         secret.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 8) + "tajne")
         app.buttons["Importovat"].tap()
-        XCTAssertTrue(app.buttons["Smazat klíč ze zařízení"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["Možnosti klíče Domov"].waitForExistence(timeout: 10))
         snapshot("3-vybrany")
         app.buttons["Uložit"].tap()
 
@@ -512,13 +510,52 @@ final class TerminalUITests: XCTestCase {
         XCTAssertTrue(row.waitForExistence(timeout: 10))
         row.press(forDuration: 1.2)
         app.buttons["Upravit"].firstMatch.tap()
-        let delete = app.buttons["Smazat klíč ze zařízení"]
-        XCTAssertTrue(delete.waitForExistence(timeout: 10))
-        if !delete.isHittable { app.swipeUp() }
-        delete.tap()
-        app.buttons["Smazat"].firstMatch.tap()
-        XCTAssertTrue(delete.waitForNonExistence(timeout: 5))
+        deleteKey("Domov", in: app)
         snapshot("6-smazany")
+    }
+
+    /// Heslo zadané u jednoho připojení se uloží ke společným údajům a druhé se už neptá. Okno to řekne předem.
+    func testSharedLogin() throws {
+        guard let password = ProcessInfo.processInfo.environment["SSH_TEST_PASSWORD"], let port = Int(serverPort) else { throw XCTSkip("server neběží") }
+        continueAfterFailure = false
+        let data = FileManager.default.temporaryDirectory.appending(path: "data-\(UUID().uuidString)")
+        addTeardownBlock { try? FileManager.default.removeItem(at: data) }
+        func save(_ item: [String: Any], in folder: String) throws {
+            let folder = data.appending(path: folder)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try JSONSerialization.data(withJSONObject: item).write(to: folder.appending(path: "\(item["id"] as? String ?? "").json"))
+        }
+        let login = UUID().uuidString
+        try save(["schema": 1, "id": login, "name": "Zkušební účet", "username": "tester"], in: "Logins")
+        for name in ["První", "Druhý"] {
+            try save([
+                "schema": 2, "id": UUID().uuidString, "kind": "ssh", "name": name, "host": "127.0.0.1", "port": port, "username": "", "login": login,
+                "pictureMode": "standard", "sharesClipboard": true,
+            ], in: "Profiles")
+        }
+        let app = XCUIApplication()
+        app.launchEnvironment = ["REMOTEAPPS_DATA": data.path]
+        app.launch()
+        app.staticTexts["První"].firstMatch.tap()
+        let trust = app.buttons["Otisk souhlasí, pokračovat"]
+        XCTAssertTrue(trust.waitForExistence(timeout: 20))
+        trust.tap()
+        let secret = app.secureTextFields["Heslo"]
+        XCTAssertTrue(secret.waitForExistence(timeout: 20))
+        XCTAssertFalse(app.textFields["Uživatel"].exists, "jméno patří údajům a tady se nemění")
+        XCTAssertTrue(app.staticTexts["Heslo se uloží do údajů „Zkušební účet“. Platit bude i jinde, používá je ještě 1 připojení."].exists)
+        XCTAssertEqual(app.switches["Uložit k přístupovým údajům"].firstMatch.value as? String, "1")
+        snapshot("heslo ke společným údajům")
+        secret.tap()
+        secret.typeText(password)
+        app.buttons["Připojit"].tap()
+        XCTAssertTrue(waitForKeys(true, in: app))
+        app.buttons["Odpojit"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["Druhý"].firstMatch.waitForExistence(timeout: 10))
+        app.staticTexts["Druhý"].firstMatch.tap()
+        XCTAssertTrue(waitForKeys(true, in: app), "druhé připojení se má přihlásit samo")
+        XCTAssertFalse(secret.exists)
+        app.buttons["Odpojit"].firstMatch.tap()
     }
 
     /// Vybere klíč v aplikaci Soubory. Soubor klic_ui tam musí být předem.
@@ -528,7 +565,7 @@ final class TerminalUITests: XCTestCase {
         let app = XCUIApplication()
         app.launch()
         addServer(in: app)
-        app.buttons["Importovat klíč…"].tap()
+        openKeyImport(in: app)
         app.buttons["Vybrat soubor…"].tap()
         let file = app.cells.matching(NSPredicate(format: "label BEGINSWITH 'klic_ui' OR identifier BEGINSWITH 'klic_ui'")).firstMatch
         if !file.waitForExistence(timeout: 8) {
@@ -547,13 +584,9 @@ final class TerminalUITests: XCTestCase {
         XCTAssertTrue(name.waitForExistence(timeout: 8))
         XCTAssertEqual(name.value as? String, "klic_ui")
         app.buttons["Importovat"].tap()
-        let delete = app.buttons["Smazat klíč ze zařízení"]
-        XCTAssertTrue(delete.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["Možnosti klíče klic_ui"].waitForExistence(timeout: 10))
         snapshot("2-vybrany")
-        if !delete.isHittable { app.swipeUp() }
-        delete.tap()
-        app.buttons["Smazat"].firstMatch.tap()
-        XCTAssertTrue(delete.waitForNonExistence(timeout: 5))
+        deleteKey("klic_ui", in: app)
     }
 
     /// Port z testing/ssh/test.sh serve, pokud běh neřekne jinak.
@@ -594,10 +627,30 @@ final class TerminalUITests: XCTestCase {
 
     /// Tlačítko na úvodní obrazovce, nebo nabídka, když už tu nějaké připojení je.
     private func addServer(in app: XCUIApplication) {
-        let first = app.buttons["Přidat SSH server"].firstMatch
+        let first = app.buttons["Terminal / SSH"].firstMatch
         if first.waitForExistence(timeout: 3) { return first.tap() }
         app.buttons["Přidat"].firstMatch.tap()
-        app.buttons["SSH server"].firstMatch.tap()
+        app.buttons["Terminal / SSH"].firstMatch.tap()
+    }
+
+    /// Import je poslední položka výběru, čím se přihlásit.
+    private func openKeyImport(in app: XCUIApplication) {
+        let picker = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Přihlásit se'")).firstMatch
+        XCTAssertTrue(picker.waitForExistence(timeout: 5))
+        if !picker.isHittable { app.swipeUp() }
+        picker.tap()
+        app.buttons["Importovat klíč…"].firstMatch.tap()
+    }
+
+    private func deleteKey(_ name: String, in app: XCUIApplication) {
+        let options = app.buttons["Možnosti klíče \(name)"].firstMatch
+        XCTAssertTrue(options.waitForExistence(timeout: 10))
+        if !options.isHittable { app.swipeUp() }
+        options.tap()
+        app.buttons["Smazat klíč…"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["Smazat klíč \(name)?"].waitForExistence(timeout: 5))
+        app.buttons["Smazat"].firstMatch.tap()
+        XCTAssertTrue(options.waitForNonExistence(timeout: 5))
     }
 
     private func keysAreShown(in app: XCUIApplication) -> Bool {

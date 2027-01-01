@@ -227,8 +227,7 @@ public sealed class KeyFileTests(Xunit.Abstractions.ITestOutputHelper log)
                 expected[stored.Info.Id] = (what, passphrase, isOpenSsh, publicKey);
             }
 
-            var (export, missing) = await ExportContent.ExportAsync(
-                new(Path.Combine(folder.FullName, "Profiles"), secrets), new(Path.Combine(folder.FullName, "Folders")), secrets, keys, true, "dlouhé heslo");
+            var (export, missing) = await ExportContent.ExportAsync(new(folder.FullName, secrets, keys), true, "dlouhé heslo");
             Assert.Empty(missing);
             using var content = JsonDocument.Parse(ExportFile.Parse(export).Decrypt("dlouhé heslo"));
             var exported = content.RootElement.GetProperty("keys").EnumerateArray().ToArray();

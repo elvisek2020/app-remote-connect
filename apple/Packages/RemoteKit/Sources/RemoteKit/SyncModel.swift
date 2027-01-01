@@ -2,7 +2,8 @@ import Foundation
 import Observation
 import Security
 
-/// Synchronizace připojení, složek, hesel a importovaných SSH klíčů mezi zařízeními se stejným účtem iCloudu.
+/// Synchronizace připojení, složek, přístupových údajů, tunelů, hesel a importovaných SSH klíčů mezi zařízeními se stejným účtem
+/// iCloudu.
 ///
 /// Všechno jde přes Klíčenku na iCloudu (`CloudStore`). Aplikace čte vždycky jen to, co je v zařízení; synchronizace obojí
 /// slučuje. Klíč zařízení a schválené klíče serverů se nesynchronizují. Zapíná se na každém zařízení zvlášť. Zapnutí sloučí,
@@ -10,6 +11,8 @@ import Security
 ///
 /// Klíčenka změny neohlašuje, takže se slučuje po spuštění, při návratu do aplikace, po každé změně tady a pravidelně, dokud
 /// je aplikace v popředí.
+///
+/// Také převádí tunely, které mají starší připojení přímo v sobě. Dělá to i vypnutá, ale jen tady ví, co už uživatel smazal.
 @MainActor
 @Observable
 public final class SyncModel {
@@ -29,7 +32,9 @@ public final class SyncModel {
     public struct Changes: Sendable, Equatable {
         public var changedProfiles: Set<UUID> = []
         public var deletedProfiles: Set<UUID> = []
-        /// Přibyly, změnily se nebo zmizely nějaké klíče nebo hesla.
+        /// Změnily se, přibyly nebo zmizely nějaké přístupové údaje nebo tunely.
+        public var access = false
+        /// Totéž pro klíče a hesla.
         public var secrets = false
     }
 
@@ -50,6 +55,8 @@ public final class SyncModel {
 
     @ObservationIgnored private let profiles: ProfileStore
     @ObservationIgnored private let folders: FolderStore
+    @ObservationIgnored private let logins: LoginStore
+    @ObservationIgnored private let tunnels: TunnelStore
     @ObservationIgnored private let passwords: KeychainSecretStore
     @ObservationIgnored private let keys: KeychainSSHKeyStore
     @ObservationIgnored private let cloud: CloudStore
@@ -72,10 +79,34 @@ public final class SyncModel {
         var seen: Set<String> = []
         var profiles: [String: SyncRecord<ConnectionProfile>] = [:]
         var folders: [String: SyncRecord<ConnectionFolder>] = [:]
+        var logins: [String: SyncRecord<AccessLogin>] = [:]
+        var tunnels: [String: SyncRecord<SavedTunnel>] = [:]
         /// Hesla a SSH klíče podle klíče záznamu, jen značky verzí.
         var secrets: [String: SyncStamp] = [:]
         /// Hesla novější než smazání svého připojení a odkdy tu bez něj jsou.
         var orphans: [String: Int64] = [:]
+
+        init() {}
+
+        /// Paměť ze starší verze přístupové údaje a tunely nemá. Zahodit kvůli tomu celou by zapomnělo i neodeslaná smazání.
+        init(from decoder: any Decoder) throws {
+            let fields = try decoder.container(keyedBy: CodingKeys.self)
+            device = try fields.decode(String.self, forKey: .device)
+            seen = try fields.decode(Set<String>.self, forKey: .seen)
+            profiles = try fields.decode([String: SyncRecord<ConnectionProfile>].self, forKey: .profiles)
+            folders = try fields.decode([String: SyncRecord<ConnectionFolder>].self, forKey: .folders)
+            logins = try fields.decodeIfPresent([String: SyncRecord<AccessLogin>].self, forKey: .logins) ?? [:]
+            tunnels = try fields.decodeIfPresent([String: SyncRecord<SavedTunnel>].self, forKey: .tunnels) ?? [:]
+            secrets = try fields.decode([String: SyncStamp].self, forKey: .secrets)
+            orphans = try fields.decode([String: Int64].self, forKey: .orphans)
+        }
+
+        /// Náhrobek připojení, tunelu nebo přístupových údajů, kterým heslo patřilo.
+        func tombstone(of owner: UUID) -> SyncStamp? {
+            let key = owner.uuidString
+            return [profiles[key].map { SyncStamp($0) }, tunnels[key].map { SyncStamp($0) }, logins[key].map { SyncStamp($0) }]
+                .compactMap(\.self).first(where: \.isDeleted)
+        }
     }
 
     /// Rozpracované sloučení.
@@ -86,6 +117,8 @@ public final class SyncModel {
         var writes: [String: Data] = [:]
         var changes = Changes()
         var problem: String?
+        /// Přibylo něco, co se odešle až příště.
+        var needsAnother = false
 
         mutating func fail(_ error: any Error) { problem = problem ?? error.localizedDescription }
     }
@@ -97,11 +130,14 @@ public final class SyncModel {
     ///   - passwords: Tytéž instance, které používají relace a seznam klíčů. Ze svých změn je synchronizace pozná.
     ///   - interval: Jak často se v popředí hledají změny z jiných zařízení.
     public init(
-        profiles: ProfileStore, folders: FolderStore, passwords: KeychainSecretStore, keys: KeychainSSHKeyStore, cloud: CloudStore,
+        profiles: ProfileStore, folders: FolderStore, logins: LoginStore, tunnels: TunnelStore, passwords: KeychainSecretStore,
+        keys: KeychainSSHKeyStore, cloud: CloudStore,
         defaults: UserDefaults, file: URL, interval: Duration = .seconds(30), now: @escaping () -> Date = { .now }
     ) {
         self.profiles = profiles
         self.folders = folders
+        self.logins = logins
+        self.tunnels = tunnels
         self.passwords = passwords
         self.keys = keys
         self.cloud = cloud
@@ -116,11 +152,14 @@ public final class SyncModel {
 
     public nonisolated static func defaultFile() -> URL { URL.applicationSupportDirectory.appending(path: "RemoteApps/sync.json") }
 
-    /// Naváže na minulé spuštění. Volá se jednou po startu; s vypnutou synchronizací nic nedělá a na Klíčenku nesahá.
+    /// Naváže na minulé spuštění. Volá se jednou po startu; s vypnutou synchronizací jen převede staré tunely a na iCloud nesahá.
     public func start() {
-        guard isEnabled else { return }
+        convertOldTunnels()
+        guard isEnabled else { return moveOldTunnelPasswords() }
         profiles.onEvent = { [weak self] in self?.storeChanged($0, \.profiles) }
         folders.onEvent = { [weak self] in self?.storeChanged($0, \.folders) }
+        logins.onEvent = { [weak self] in self?.storeChanged($0, \.logins) }
+        tunnels.onEvent = { [weak self] in self?.storeChanged($0, \.tunnels) }
         passwords.changes.observe { [weak self] in self?.secretChanged($0) }
         keys.changes.observe { [weak self] in self?.secretChanged($0) }
         merge()
@@ -133,6 +172,8 @@ public final class SyncModel {
         scheduled = nil
         profiles.onEvent = nil
         folders.onEvent = nil
+        logins.onEvent = nil
+        tunnels.onEvent = nil
         passwords.changes.observe(nil)
         keys.changes.observe(nil)
         show(.off)
@@ -177,7 +218,10 @@ public final class SyncModel {
 
     public func deletionReach(profile id: UUID) -> DeletionReach { reach("profile.\(id.uuidString)", memory.profiles[id.uuidString].map { SyncStamp($0) }) }
     public func deletionReach(folder id: UUID) -> DeletionReach { reach("folder.\(id.uuidString)", memory.folders[id.uuidString].map { SyncStamp($0) }) }
+    public func deletionReach(login id: UUID) -> DeletionReach { reach("login.\(id.uuidString)", memory.logins[id.uuidString].map { SyncStamp($0) }) }
+    public func deletionReach(tunnel id: UUID) -> DeletionReach { reach("tunnel.\(id.uuidString)", memory.tunnels[id.uuidString].map { SyncStamp($0) }) }
     public func deletionReach(key id: UUID) -> DeletionReach { reach(secret: keys.table.key(id)) }
+    /// - Parameter id: Připojení, tunel nebo přístupové údaje.
     public func deletionReach(passwordsOf id: UUID) -> DeletionReach {
         let reaches = SecretKind.allCases.map { reach(secret: passwords.table($0).key(id)) }
         return reaches.first { $0 == .untilTurnedOn } ?? reaches[0]
@@ -193,15 +237,17 @@ public final class SyncModel {
         return state == .accountChanged ? .afterConfirmation : .everywhere
     }
 
-    /// Připojení, která po smazání klíče přejdou na heslo, už v nové podobě. Když se klíč po zapnutí synchronizace vrátí, nejsou
-    /// to žádná: jejich úprava by přepnula i ostatní zařízení, která klíč mají.
-    public func profilesLosingKey(_ id: UUID) -> [ConnectionProfile] {
-        guard deletionReach(key: id) != .untilTurnedOn else { return [] }
-        return profiles.profiles.filter { $0.importedKey == id }.map {
-            var profile = $0
-            profile.sshLoginMethod = .password
-            return profile
+    /// Co po smazání klíče přejde na heslo, už v nové podobě. Když se klíč po zapnutí synchronizace vrátí, není to nic: taková
+    /// úprava by přepnula i ostatní zařízení, která klíč mají.
+    public func losingKey(_ id: UUID) -> KeyUsers {
+        guard deletionReach(key: id) != .untilTurnedOn else { return KeyUsers() }
+        func withPassword<Item: SSHKeyOwner>(_ item: Item) -> Item {
+            var item = item
+            item.sshLoginMethod = .password
+            return item
         }
+        let users = KeyUsers(of: id, profiles: profiles.profiles, logins: logins.logins, tunnels: tunnels.tunnels)
+        return KeyUsers(profiles: users.profiles.map(withPassword), logins: users.logins.map(withPassword), tunnels: users.tunnels.map(withPassword))
     }
 
     // MARK: - Kdy slučovat
@@ -273,6 +319,8 @@ public final class SyncModel {
         scheduled = nil
         guard isEnabled else { return }
         mergeCount += 1
+        // Až po sloučení: heslo k tunelu mohlo mezitím přijít z jiného zařízení a pak platí to.
+        defer { moveOldTunnelPasswords() }
         var pass: Pass
         do {
             pass = Pass(entries: try (read ?? Result { try cloud.entries() }).get(), time: time(now()))
@@ -286,14 +334,44 @@ public final class SyncModel {
             return
         }
         isApplying = true
-        defer { isApplying = false }
-        // Složky dřív, ať se připojení hned zařadí, a připojení dřív než hesla, ať je vidět, která už žádné nemají.
+        defer {
+            isApplying = false
+            if pass.needsAnother { schedule() }
+        }
+        let unlinked: Set<UUID>
+        do { unlinked = try unlinkImported(pass) } catch {
+            // S nimi by se sloučilo i heslo, ke kterému se připojení ze souboru dostat nesmí.
+            show(.failed(error.localizedDescription))
+            return
+        }
+        // Složky, přístupové údaje a tunely dřív, ať je připojení hned najdou, a připojení dřív než hesla, ať je vidět, která už
+        // žádné nemají.
         _ = mergeFiles("folder.", \.folders, local: folders.folders, locked: folders.unreadableIDs, files: folders.files, &pass,
                        write: { try self.folders.write($0, modified: $1) }, delete: { try self.folders.delete($0) })
+        let changedLogins = mergeFiles(
+            "login.", \.logins, local: logins.logins, locked: logins.unreadableIDs, files: logins.files, &pass,
+            write: { try self.logins.write($0, modified: $1) }, delete: { try self.logins.delete($0) }
+        )
+        // Od téhle chvíle je to obyčejná položka jako na ostatních zařízeních.
+        for login in logins.logins where logins.files.modified(login.id) == .imported { try? logins.files.setModified(.mergedImport, login.id) }
+        let changedTunnels = mergeFiles(
+            "tunnel.", \.tunnels, local: tunnels.tunnels, locked: tunnels.unreadableIDs, files: tunnels.files, &pass,
+            write: { try self.tunnels.write($0, modified: $1) }, delete: { try self.tunnels.delete($0) }
+        )
+        let entries = pass.entries
+        var addedTunnel = false
         (pass.changes.changedProfiles, pass.changes.deletedProfiles) = mergeFiles(
             "profile.", \.profiles, local: profiles.profiles, locked: profiles.unreadableIDs, files: profiles.files, &pass,
-            write: { try self.profiles.write($0, modified: $1) }, delete: { try self.profiles.delete($0) }
+            write: { profile, modified in
+                // Připojení ze starší aplikace. Tunel musí být na světě dřív, samo připojení už ho v sobě nemá.
+                if let old = entries["profile.\(profile.id.uuidString)"].flatMap({ OldTunnel.find(in: $0, isRecord: true) }),
+                   entries["tunnel.\(old.id.uuidString)"] == nil, try self.add(oldTunnel: old) { addedTunnel = true }
+                try self.profiles.write(profile, modified: modified)
+            }, delete: { try self.profiles.delete($0) }
         )
+        pass.needsAnother = addedTunnel
+        pass.changes.changedProfiles.formUnion(unlinked.filter { profiles[$0] != nil })
+        pass.changes.access = addedTunnel || !unlinked.isEmpty || [changedLogins, changedTunnels].contains { !$0.changed.isEmpty || !$0.deleted.isEmpty }
         for kind in SecretKind.allCases { mergeSecrets(passwords.table(kind), &pass) }
         mergeSecrets(keys.table, &pass)
         // Nejdřív paměť: po pádu se zápis na iCloud zopakuje, kdežto bez ní by se vlastní zápis bral jako cizí.
@@ -301,6 +379,65 @@ public final class SyncModel {
         upload(&pass)
         show(pass.problem.map { .failed($0) } ?? .on)
         if pass.changes != Changes() { onRemoteChange?(pass.changes) }
+    }
+
+    /// Přístupové údaje ze souboru můžou mít stejné číslo jako ty, které už na iCloudu jsou, jen se o nich tady ještě nevědělo.
+    /// Jejich skutečné heslo sem dorazí teď, a připojení z cizího souboru by se k němu tak dostala. Proto se od nich odpojí a
+    /// zůstane jim jméno a způsob přihlášení, pokud soubor nenesl totéž heslo, nebo u údajů bez hesla tentýž SSH klíč, a pokud
+    /// je stejné připojení nepoužívá i na iCloudu.
+    /// - Returns: Čeho se to týkalo.
+    private func unlinkImported(_ pass: Pass) throws -> Set<UUID> {
+        let imported = logins.logins.filter { logins.files.modified($0.id) == .imported || memory.logins[$0.id.uuidString] == nil }
+        guard !imported.isEmpty else { return [] }
+        func exists<Item>(_ cloud: SyncEngine.Cloud<Item>?) -> Bool {
+            switch cloud {
+            case .record(let record): record.item != nil
+            case .unreadable: true
+            case nil: false
+            }
+        }
+        let table = passwords.table(.login)
+        let known: [UUID: SyncEngine.Cloud<AccessLogin>] = cloudRecords("login.", pass), secrets: [UUID: SyncEngine.Cloud<SyncedPassword>] = cloudRecords(table.prefix, pass)
+        let saved = try table.versions()
+        let savedKeys = try keys.table.versions(), cloudKeys: [UUID: SyncEngine.Cloud<SyncedKey>] = cloudRecords(keys.table.prefix, pass)
+        /// Klíč údajů, které na iCloudu heslo nemají, sem přinesl soubor. Kdo ho nesl, tomu u nich není co tajit.
+        func cameWithKey(_ id: UUID) throws -> Bool {
+            guard !exists(secrets[id]), case .record(let record) = known[id], let theirs = record.item, let ours = logins[id], ours.username == theirs.username,
+                  let key = theirs.importedKey, ours.importedKey == key, savedKeys[key]?.stamp == .imported, case .record(let original) = cloudKeys[key],
+                  let publicKey = original.item?.publicKey else { return false }
+            return try keys.table.load(key)?.publicKey == publicKey
+        }
+        let foreign = try Set(imported.map(\.id).filter { id in
+            guard exists(known[id]) || exists(secrets[id]) else { return false }
+            if try cameWithKey(id) { return false }
+            guard case .record(let record) = secrets[id], let theirs = record.item, let version = saved[id], let ours = try table.load(id) else { return true }
+            // Heslo, které tu uživatel uložil později, platit zůstane.
+            return (ours.username, ours.password) != (theirs.username, theirs.password) && version.stamp?.modified ?? time(version.modified) <= record.modified
+        })
+        guard !foreign.isEmpty else { return [] }
+        let cloudProfiles: [UUID: SyncEngine.Cloud<ConnectionProfile>] = cloudRecords("profile.", pass), cloudTunnels: [UUID: SyncEngine.Cloud<SavedTunnel>] = cloudRecords("tunnel.", pass)
+        var unlinked: Set<UUID> = []
+        for var profile in profiles.profiles where profile.login.map(foreign.contains) ?? false {
+            if case .record(let record) = cloudProfiles[profile.id], record.item?.sharesLogin(with: profile) == true { continue }
+            if let login = profile.login.flatMap({ logins[$0] }) {
+                if profile.username.isEmpty { profile.username = login.username }
+                if profile.kind == .ssh { profile.sshLoginMethod = login.sshLoginMethod }
+            }
+            profile.login = nil
+            try profiles.write(profile, modified: profiles.files.modified(profile.id))
+            unlinked.insert(profile.id)
+        }
+        for var tunnel in tunnels.tunnels where tunnel.login.map(foreign.contains) ?? false {
+            if case .record(let record) = cloudTunnels[tunnel.id], record.item?.sharesLogin(with: tunnel) == true { continue }
+            if let login = tunnel.login.flatMap({ logins[$0] }) {
+                if tunnel.username.isEmpty { tunnel.username = login.username }
+                tunnel.sshLoginMethod = login.sshLoginMethod
+            }
+            tunnel.login = nil
+            try tunnels.write(tunnel, modified: tunnels.files.modified(tunnel.id))
+            unlinked.insert(tunnel.id)
+        }
+        return unlinked
     }
 
     /// Z toho, co tu zařízení naposledy vidělo, na iCloudu nic nezbylo. Jiná zařízení po sobě nechávají náhrobky, takže to
@@ -398,7 +535,7 @@ public final class SyncModel {
         for (id, record) in outcome.known where !failed.contains(id) { memory.secrets[table.key(id)] = SyncStamp(record) }
     }
 
-    /// Smaže hesla k připojením, která smazalo jiné zařízení. Náhrobek dostane co nejstarší čas, aby nesmazal heslo, které
+    /// Smaže hesla k připojením, tunelům a přístupovým údajům, které smazalo jiné zařízení. Náhrobek dostane co nejstarší čas, aby nesmazal heslo, které
     /// někdo mezitím uložil k obnovenému připojení. Heslo změněného připojení zůstává: patří ke svému serveru a jinému se
     /// nepošle, kdežto smazáním by zmizelo i to, které jiné zařízení právě uložilo k nové adrese.
     ///
@@ -406,8 +543,8 @@ public final class SyncModel {
     private func dropOrphans<Item>(_ table: SecretTable<Item>, _ saved: inout [UUID: KeychainItems.Item], _ pass: inout Pass) {
         let waiting = memory.orphans.filter { $0.key.hasPrefix(table.prefix) }
         for key in waiting.keys { memory.orphans[key] = nil }
-        for (id, version) in saved where profiles[id] == nil {
-            guard let tombstone = memory.profiles[id.uuidString], tombstone.item == nil else { continue }
+        for (id, version) in saved where profiles[id] == nil && tunnels[id] == nil && logins[id] == nil {
+            guard let tombstone = memory.tombstone(of: id) else { continue }
             let modified = version.stamp?.modified ?? time(version.modified)
             if modified > tombstone.modified {
                 let since = min(waiting[table.key(id)] ?? pass.time, pass.time)
@@ -416,12 +553,65 @@ public final class SyncModel {
             }
             do {
                 try table.items.delete(id.uuidString)
-                var last = version.stamp ?? memory.secrets[table.key(id)] ?? SyncStamp(tombstone)
+                var last = version.stamp ?? memory.secrets[table.key(id)] ?? tombstone
                 last.modified = max(last.modified, modified)
                 memory.secrets[table.key(id)] = deletion(of: last, now: tombstone.modified)
                 memory.orphans[table.key(id)] = nil
                 saved[id] = nil
             } catch { pass.fail(error) }
+        }
+    }
+
+    // MARK: - Staré tunely
+
+    /// Založí tunely, které mají připojení z minulé verze v sobě, a teprve potom jejich soubory přepíše. Co se nepovede, zkusí se
+    /// znovu po příštím spuštění.
+    private func convertOldTunnels() {
+        // Neúplný tunel nejde založit, tak ať o něm aspoň zůstane záznam v souboru.
+        for (id, tunnel) in profiles.oldTunnels where tunnel.isWellFormed {
+            do {
+                _ = try add(oldTunnel: tunnel)
+                try profiles.finishConversion(id)
+            } catch {}
+        }
+    }
+
+    /// Převod není úprava uživatele. Tunel, který už zařízení jednou znalo, tedy nevrací, ani když ho někdo smazal.
+    /// - Returns: Jestli přibyl.
+    private func add(oldTunnel tunnel: SavedTunnel) throws -> Bool {
+        guard tunnel.isWellFormed, tunnels[tunnel.id] == nil, memory.tunnels[tunnel.id.uuidString] == nil,
+              !tunnels.unreadableIDs.contains(tunnel.id) else { return false }
+        try tunnels.write(tunnel, modified: .converted)
+        return true
+    }
+
+    /// Heslo, které má připojení k Macu uložené pro SSH, je z doby, kdy byl tunel v něm, nebo ho tam uložilo zařízení se starší
+    /// verzí. Přesune ho k tunelu, když tam žádné není nebo je starší, a teprve potom ho z připojení odebere. Heslo k jinému
+    /// serveru nebo účtu nechá být.
+    private func moveOldTunnelPasswords() {
+        let users = profiles.profiles.filter { $0.kind == .macScreenSharing && $0.sshTunnel != nil }
+        guard !users.isEmpty else { return }
+        let table = passwords.table(.ssh)
+        guard let saved = try? table.versions() else { return }
+        func age(_ id: UUID) -> Int64 { saved[id].map { $0.stamp?.modified ?? time($0.modified) } ?? 0 }
+        for (id, users) in Dictionary(grouping: users.filter { saved[$0.id] != nil }, by: \.sshTunnel) {
+            guard let tunnel = id.flatMap({ tunnels[$0] }), tunnel.login.flatMap({ logins[$0] }) == nil else { continue }
+            do {
+                let old = try users.compactMap { user in
+                    try passwords.credentials(for: user.id, kind: .ssh).flatMap { tunnel.accepts($0, kind: .ssh) ? (user.id, $0) : nil }
+                }
+                guard let (source, password) = old.max(by: { age($0.0) < age($1.0) }) else { continue }
+                // Heslo k podobě tunelu, která sem ještě nedorazila.
+                if saved[tunnel.id] != nil, try passwords.credentials(for: tunnel, kind: .ssh) == nil { continue }
+                let isNewer = saved[tunnel.id] != nil
+                    ? age(source) > age(tunnel.id) : memory.secrets[table.key(tunnel.id)].map { !$0.isDeleted || $0.modified < age(source) } ?? true
+                if isNewer {
+                    // S časem, kdy ho uživatel opravdu uložil, aby nepřebilo novější z jiného zařízení.
+                    let stamp = saved[source]?.stamp ?? SyncStamp(modified: age(source), device: memory.device)
+                    try table.write(SyncedPassword(id: tunnel.id, username: password.username, password: password.password, server: password.server), stamp)
+                }
+                for (user, _) in old { try passwords.discard(for: user, kind: .ssh) }
+            } catch { continue }
         }
     }
 

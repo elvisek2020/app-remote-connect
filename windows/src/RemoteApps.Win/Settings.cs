@@ -16,6 +16,10 @@ internal sealed record Settings
 
     /// <summary>Složky, které jsou v seznamu připojení sbalené; prázdné číslo jsou připojení bez složky.</summary>
     public IReadOnlyList<Guid>? CollapsedFolders { get; init; }
+    /// <summary>Oddíl Oblíbené je sbalený.</summary>
+    public bool HidesFavorites { get; init; }
+    /// <summary>Filtr „Jen oblíbené“.</summary>
+    public bool ShowsOnlyFavorites { get; init; }
 
     public static Settings Load()
     {

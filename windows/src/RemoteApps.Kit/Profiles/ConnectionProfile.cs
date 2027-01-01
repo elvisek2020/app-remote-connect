@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using Rfb.Core.Desktop;
 
 namespace RemoteApps.Kit;
@@ -31,13 +33,40 @@ public abstract record SshLoginMethod
     /// <summary>Klíč Ed25519 tohoto počítače.</summary>
     public sealed record DeviceKey : SshLoginMethod;
     public sealed record ImportedKey(Guid Id) : SshLoginMethod;
+
+    /// <summary>Z polí `importedKey` a `usesDeviceKey`, jak jsou v souborech.</summary>
+    internal static SshLoginMethod Of(Guid? importedKey, bool? usesDeviceKey) =>
+        importedKey is { } key ? new ImportedKey(key) : usesDeviceKey == true ? new DeviceKey() : new Password();
+
+    internal (Guid? ImportedKey, bool? UsesDeviceKey) Fields => ((this as ImportedKey)?.Id, this is DeviceKey ? true : null);
 }
 
 /// <summary>Aplikace pro Windows umí jen <see cref="Standard"/>; volbu z Applu zachová.</summary>
 public enum PictureMode { Standard, HighPerformance }
 
+/// <summary>Starší zápis tunelu přímo v připojení. Nový je samostatná položka <see cref="SshTunnel"/>.</summary>
 /// <param name="Host">Prázdné znamená, že SSH běží přímo na cílovém počítači.</param>
-public sealed record SshTunnel(string Host = "", ushort Port = 22, string Username = "");
+public sealed record EmbeddedTunnel(string Host = "", ushort Port = 22, string Username = "")
+{
+    /// <summary>Číslo položky, kterou z něj udělá aplikace pro Apple, podle docs/FORMAT.md.</summary>
+    /// <param name="profileHost">Adresa připojení, ve kterém je.</param>
+    internal Guid Id(string profileHost) => DerivedId("remoteapps-tunnel/1", HostOr(profileHost), Port, Username.Trimmed());
+
+    /// <summary>Číslo spočítané z toho, kam tunel vede.</summary>
+    internal static Guid DerivedId(string prefix, string host, ushort port, string username)
+    {
+        var text = $"{prefix}\n{host.ToLowerInvariant()}\n{port}\n{TextRules.Canonical(username)}";
+        var bytes = SHA256.HashData(Encoding.UTF8.GetBytes(text)).AsSpan(0, 16);
+        bytes[6] = (byte)(bytes[6] & 0x0F | 0x80);
+        bytes[8] = (byte)(bytes[8] & 0x3F | 0x80);
+        return new(bytes, bigEndian: true);
+    }
+
+    /// <inheritdoc cref="ConnectionProfile.Server"/>
+    internal string Server(string profileHost) => new Endpoint(HostOr(profileHost), Port).ToString().ToLowerInvariant();
+
+    private string HostOr(string profileHost) => Host.Trimmed() is { Length: > 0 } host ? host : profileHost.Trimmed();
+}
 
 /// <summary>
 /// Uložené připojení ve stejném formátu jako v aplikaci pro Apple. Neobsahuje žádné tajemství:
@@ -46,7 +75,7 @@ public sealed record SshTunnel(string Host = "", ushort Port = 22, string Userna
 public sealed record ConnectionProfile
 {
     /// <summary>Verze formátu souboru. Novější formát aplikace neotevře ani nepřepíše.</summary>
-    public const int CurrentSchema = 1;
+    public const int CurrentSchema = 2;
 
     public Guid Id { get; init; } = Guid.NewGuid();
     public ProfileKind Kind { get; init; }
@@ -55,7 +84,10 @@ public sealed record ConnectionProfile
     public ushort Port { get; init; } = 5900;
     public string Username { get; init; } = "";
     public PictureMode PictureMode { get; init; }
-    public SshTunnel? Tunnel { get; init; }
+    /// <inheritdoc cref="EmbeddedTunnel"/>
+    public EmbeddedTunnel? Tunnel { get; init; }
+    /// <summary>Tunel ze správy tunelů. I ten, který tu není, připojení zastaví.</summary>
+    public Guid? SshTunnel { get; init; }
     public bool SharesClipboard { get; init; } = true;
 
     /// <summary>Volba jen pro klávesnici Windows; aplikace pro Apple ji nezná.</summary>
@@ -69,17 +101,31 @@ public sealed record ConnectionProfile
     /// <summary>Složka v seznamu. Když neexistuje, je připojení bez složky, ale údaj zůstane.</summary>
     public Guid? Folder { get; init; }
 
+    /// <summary>Ruční pořadí mezi připojeními ve stejné složce. Bez něj je připojení za nimi podle názvu.</summary>
+    public long? Order { get; init; }
+    public bool IsFavorite { get; init; }
+
+    /// <summary>Přístupové údaje. Když existují, platí místo vlastního účtu, klíče a hesla; viz <see cref="LoginStore.Resolve"/>.</summary>
+    public Guid? Login { get; init; }
+
+    /// <summary>Starší aplikace by odkazům nerozuměla a připojila by se bez tunelu, proto takové připojení nesmí otevřít.</summary>
+    internal int Schema => Login is null && SshTunnel is null ? 1 : 2;
+
+    public bool UsesTunnel => Tunnel is not null || SshTunnel is not null;
+
+    /// <summary>Číslo tunelu, i když je v připojení ve starší podobě.</summary>
+    internal Guid? TunnelId => SshTunnel ?? Tunnel?.Id(Host);
+    /// <summary>Server tunelu ve starší podobě; jinak ho zná <see cref="TunnelStore"/>.</summary>
+    internal string? EmbeddedTunnelServer => SshTunnel is null ? Tunnel?.Server(Host) : null;
+
+    /// <summary>Vede na stejný server přes stejný tunel.</summary>
+    internal bool LeadsLike(ConnectionProfile other) => Kind == other.Kind && Server == other.Server && TunnelId == other.TunnelId;
+
     /// <summary>Čte a zapisuje <see cref="UsesDeviceKey"/> a <see cref="ImportedKey"/>, jak jsou v souboru.</summary>
     public SshLoginMethod SshLogin
     {
-        get => ImportedKey is { } key ? new SshLoginMethod.ImportedKey(key)
-            : UsesDeviceKey == true ? new SshLoginMethod.DeviceKey()
-            : new SshLoginMethod.Password();
-        init
-        {
-            UsesDeviceKey = value is SshLoginMethod.DeviceKey ? true : null;
-            ImportedKey = (value as SshLoginMethod.ImportedKey)?.Id;
-        }
+        get => SshLoginMethod.Of(ImportedKey, UsesDeviceKey);
+        init => (ImportedKey, UsesDeviceKey) = value.Fields;
     }
 
     /// <summary>Nový profil s obvyklým portem.</summary>
@@ -102,7 +148,8 @@ public sealed record ConnectionProfile
     public bool IsComplete => Kind switch
     {
         _ when Host.Length == 0 || Port == 0 => false,
-        ProfileKind.Ssh => Username.Length > 0,
+        // S přístupovými údaji se účet doplní při uložení.
+        ProfileKind.Ssh => Username.Length > 0 || Login is not null,
         ProfileKind.MacScreenSharing when Tunnel is { } tunnel => tunnel.Username.Length > 0 && tunnel.Port != 0,
         _ => true,
     };
@@ -120,17 +167,9 @@ public sealed record ConnectionProfile
     /// účtu, než pro který ho uživatel zadal. Terminál ho posílá čitelné, plocha ne, takže heslo k jednomu nepatří druhému;
     /// druh může změnit jen import.</summary>
     public bool InvalidatesPassword(ConnectionProfile old) =>
-        Server != old.Server || !IsSameAccount(Username, old.Username) || (Kind == ProfileKind.Ssh) != (old.Kind == ProfileKind.Ssh);
+        Server != old.Server || !TextRules.IsSameAccount(Username, old.Username) || (Kind == ProfileKind.Ssh) != (old.Kind == ProfileKind.Ssh);
 
     /// <summary>Jestli heslo uložené pro <paramref name="server"/> a <paramref name="username"/> patří tomuto připojení. Bez účtu
     /// v připojení vyhoví každý.</summary>
-    internal bool Accepts(string server, string username) => server == Server && (Username.Length == 0 || IsSameAccount(Username, username));
-
-    /// <summary>Písmeno s háčkem může být jeden znak, nebo dva. Pro aplikaci pro Apple je to tentýž účet, takže i tady.</summary>
-    private static bool IsSameAccount(string left, string right)
-    {
-        // Text s půlkou znaku mimo základní rovinu převést nejde a porovná se, jak je.
-        static string Canonical(string text) { try { return text.Normalize(); } catch (ArgumentException) { return text; } }
-        return left == right || Canonical(left) == Canonical(right);
-    }
+    internal bool Accepts(string server, string username) => server == Server && (Username.Length == 0 || TextRules.IsSameAccount(Username, username));
 }

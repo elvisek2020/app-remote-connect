@@ -84,9 +84,15 @@ public class ConnectorTests
     [Fact]
     public async Task ATunnelIsNotBypassed()
     {
-        var profile = new ConnectionProfile { Kind = ProfileKind.Windows, Host = "127.0.0.1", Port = 1, Tunnel = new("brana") };
-        var error = await Assert.ThrowsAsync<ConnectionFailedException>(
-            () => RdpConnector.ConnectAsync(new(profile, new Prompts()), new InMemoryKnownServers(), new Phases(), default));
-        Assert.Equal(FailureKind.UnsupportedServer, error.Kind);
+        foreach (var profile in new ConnectionProfile[]
+        {
+            new() { Kind = ProfileKind.Windows, Host = "127.0.0.1", Port = 1, Tunnel = new("brana") },
+            new() { Kind = ProfileKind.Windows, Host = "127.0.0.1", Port = 1, SshTunnel = Guid.NewGuid() },
+        })
+        {
+            var error = await Assert.ThrowsAsync<ConnectionFailedException>(
+                () => RdpConnector.ConnectAsync(new(profile, new Prompts()), new InMemoryKnownServers(), new Phases(), default));
+            Assert.Equal(FailureKind.UnsupportedServer, error.Kind);
+        }
     }
 }
