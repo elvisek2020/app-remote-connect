@@ -1,5 +1,3 @@
-using System.ComponentModel;
-using System.Diagnostics;
 using System.Media;
 using System.Windows;
 using System.Windows.Controls;
@@ -42,7 +40,7 @@ public partial class TerminalWindow : ConnectionWindow
         SystemEvents.UserPreferenceChanged += OnPreferenceChanged;
         FollowTheme();
         ShowTextSize();
-        Start(profile, Card, Notice);
+        Start(profile, Card, Notice, SaveButton, Unchecked, Terminal);
     }
 
     // Připojení
@@ -124,6 +122,8 @@ public partial class TerminalWindow : ConnectionWindow
         Connect();
     }
 
+    private void OnFiles(object sender, RoutedEventArgs e) => App.Current.OpenFiles(App.Current.Find(Profile.Id) ?? Profile);
+
     private void OnClear(object sender, RoutedEventArgs e)
     {
         Terminal.Clear();
@@ -177,24 +177,23 @@ public partial class TerminalWindow : ConnectionWindow
 
     private void FollowTheme() => Terminal.SetTheme(Platform.Theme.IsDark);
 
-    // Schránka a odkazy. O obojí si může říct i program na serveru, číst schránku ale nesmí.
+    // Schránka a odkazy. O obojí si může říct i program na serveru, číst schránku ale nesmí. Zamčená aplikace nedělá nic z toho.
 
     private void Copy(string text)
     {
+        if (App.Current.Lock.IsLocked) return;
         if (!App.Current.TryCopy(text)) Notice.Show(App.ClipboardIsBusy);
     }
 
     private void Paste()
     {
+        if (App.Current.Lock.IsLocked) return;
         if (!App.Current.TryPaste(out var text)) Notice.Show(App.ClipboardIsBusy);
         else if (text is not null) Terminal.Paste(text);
     }
 
     private void OpenLink(Uri link)
     {
-        // Podruhé, protože tady by jiný druh adresy spustil program.
-        if (link.Scheme != Uri.UriSchemeHttp && link.Scheme != Uri.UriSchemeHttps) return;
-        try { Process.Start(new ProcessStartInfo(link.AbsoluteUri) { UseShellExecute = true })?.Dispose(); }
-        catch (Win32Exception) { Notice.Show("Odkaz se nepodařilo otevřít v prohlížeči."); }
+        if (!App.Current.Lock.IsLocked && !Platform.Browser.Open(link)) Notice.Show("Odkaz se nepodařilo otevřít v prohlížeči.");
     }
 }

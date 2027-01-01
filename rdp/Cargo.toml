@@ -1,10 +1,12 @@
 [workspace]
-members = ["core", "spike"]
+# Převzatý balíček je tu jen kvůli svým testům, pouští je testing/rdp/core-test.sh.
+members = ["core", "spike", "vendor/ironrdp-rdpdr-native"]
 resolver = "3"
 exclude = ["vendor"]
 
 [patch.crates-io]
 ironrdp-egfx-native = { path = "vendor/ironrdp-egfx-native" }
+ironrdp-rdpdr-native = { path = "vendor/ironrdp-rdpdr-native" }
 ironrdp-tls = { path = "vendor/ironrdp-tls" }
 
 # Knihovna pro aplikaci: malá a rychlá, ale s čitelným pádem.

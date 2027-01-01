@@ -13,6 +13,8 @@ public sealed class FolderNode
     public required IReadOnlyList<ConnectionProfile> Profiles { get; init; }
     /// <summary>Kolik připojení je ve složce i ve všech podsložkách.</summary>
     public int TotalCount => Profiles.Count + Folders.Sum(folder => folder.TotalCount);
+    /// <summary>Připojení ve složce i ve všech podsložkách v pořadí, v jakém jsou v rozbaleném seznamu.</summary>
+    public IEnumerable<ConnectionProfile> AllProfiles => Folders.SelectMany(folder => folder.AllProfiles).Concat(Profiles);
 }
 
 /// <summary>
@@ -25,10 +27,11 @@ public sealed class LibraryTree
 
     private readonly Dictionary<Guid, FolderNode> _nodes = [];
     private readonly IReadOnlyList<Folder> _folders;
+    private readonly IReadOnlyList<ConnectionProfile> _profiles;
 
     public LibraryTree(IReadOnlyList<Folder> folders, IReadOnlyList<ConnectionProfile> profiles)
     {
-        _folders = folders;
+        (_folders, _profiles) = (folders, profiles);
         var parents = Parents(folders);
         var levels = Levels(parents);
         var children = folders.ToLookup(folder => ShownParent(folder.Id, parents, levels));
@@ -74,6 +77,23 @@ public sealed class LibraryTree
 
     public IReadOnlyList<FolderNode> FoldersIn(Guid? parent) => parent is { } id ? Find(id)?.Folders ?? [] : Folders;
     public IReadOnlyList<ConnectionProfile> ProfilesIn(Guid? folder) => folder is { } id ? Find(id)?.Profiles ?? [] : Profiles;
+
+    /// <summary>Připojení ze všech složek, která mají každé slovo v názvu, v adrese nebo v názvu některé nadřazené složky. Jsou
+    /// podle názvu, protože čísla pořadí platí jen uvnitř složky.</summary>
+    public IReadOnlyList<ConnectionProfile> Search(string text)
+    {
+        var words = TextRules.Searchable(text).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        if (words.Length == 0) return [];
+        bool Matches(ConnectionProfile profile)
+        {
+            // Oddělené řádkem, aby slovo nesedělo přes hranici dvou údajů.
+            List<string> texts = [profile.DisplayName, profile.Address, profile.Endpoint.ToString()];
+            for (var node = FolderOf(profile); node is not null; node = node.Parent is { } parent ? Find(parent) : null) texts.Add(node.Folder.Name);
+            var all = TextRules.Searchable(string.Join('\n', texts));
+            return words.All(word => all.Contains(word, StringComparison.Ordinal));
+        }
+        return Ordering.Sorted(_profiles.Where(Matches), _ => null, profile => profile.DisplayName, profile => profile.Id);
+    }
 
     /// <summary>Jestli puštění připojení hned před jiné, nebo hned za něj, něco změní.</summary>
     /// <param name="before">Před které připojení tím přijde; null je konec složky.</param>

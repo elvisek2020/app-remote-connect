@@ -490,6 +490,23 @@ public sealed class KeyFileTests(Xunit.Abstractions.ITestOutputHelper log)
     }
 
     [Fact]
+    public void PinnedLibraryHasTheFileOperationsWeNeed()
+    {
+        using var client = new SftpClient("127.0.0.1", "nikdo", "nic");
+        Assert.Null(SshInternals.Files(client));
+        // Bez spojení stačí, že se zavolá ta pravá metoda: se zrušeným čekáním hned skončí.
+        var files = System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(SftpClient).Assembly.GetType("Renci.SshNet.Sftp.SftpSession", throwOnError: true)!);
+        var cancelled = new CancellationToken(true);
+        Assert.All(new Task[]
+        {
+            SshInternals.OpenDirectory(files, "/a", cancelled), SshInternals.ReadDirectory(files, [1], cancelled), SshInternals.Close(files, [1], cancelled),
+            SshInternals.Attributes(files, "/a", cancelled), SshInternals.CreateDirectory(files, "/a", cancelled), SshInternals.RemoveFile(files, "/a", cancelled),
+            SshInternals.RemoveDirectory(files, "/a", cancelled), SshInternals.Rename(files, "/a", "/b", cancelled), SshInternals.Resolve(files, "/a", cancelled),
+        }, task => Assert.True(task.IsCanceled));
+        Assert.Throws<NotSupportedException>(() => SshInternals.Replace(files, "/a", "/b"));
+    }
+
+    [Fact]
     public void WeakAlgorithmsAreNotOffered()
     {
         var info = new ConnectionInfo("127.0.0.1", "nikdo", new NoneAuthenticationMethod("nikdo"));

@@ -4,6 +4,7 @@ use std::error::Error;
 use std::io;
 
 use ironrdp_connector::{ConnectorError, ConnectorErrorKind};
+use ironrdp_tls::OtherEndpoint;
 
 pub const CLOSED_LOCALLY: i32 = 0;
 pub const CLOSED_BY_SERVER: i32 = 1;
@@ -15,6 +16,9 @@ pub const CERTIFICATE_REFUSED: i32 = 6;
 pub const TIMED_OUT: i32 = 7;
 pub const UNREACHABLE: i32 = 8;
 pub const FAILED: i32 = 9;
+
+/// Kolik znaků z adresy cíle přesměrování ukázat.
+const MAXIMUM_TARGET: usize = 80;
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Outcome {
@@ -31,8 +35,19 @@ impl Outcome {
         Self::new(FAILED, detail)
     }
 
+    /// Server poslal klienta na jiný počítač. Není to výpadek sítě, aplikace tedy spojení sama neobnoví.
+    pub fn redirected(target: &str) -> Self {
+        Self::failed(format!(
+            "Server připojení předává jinému počítači ({}). Heslo mu aplikace neposlala. Jestli se k němu chceš připojit, přidej ho jako samostatné připojení.",
+            shown(target)
+        ))
+    }
+
     /// Připojení se nepodařilo dokončit.
     pub fn of_connecting(error: &ConnectorError) -> Self {
+        if let Some(target) = other_endpoint(error) {
+            return Self::redirected(target);
+        }
         let detail = chain(error);
         match error.kind() {
             ConnectorErrorKind::Credssp(cause) => Self::new(cause.nstatus.map_or(FAILED, |status| login_reason(status.0)), detail),
@@ -83,6 +98,29 @@ fn network_error(error: &(dyn Error + 'static)) -> Option<io::ErrorKind> {
     None
 }
 
+/// Kam spojení vedlo, když ho před odesláním hesla zastavila ironrdp-tls.
+fn other_endpoint<'a>(error: &'a (dyn Error + 'static)) -> Option<&'a str> {
+    let mut current = Some(error);
+    while let Some(error) = current {
+        let inner = error.downcast_ref::<io::Error>().and_then(io::Error::get_ref);
+        if let Some(OtherEndpoint(target)) = inner.and_then(|inner| inner.downcast_ref()) {
+            return Some(target);
+        }
+        current = error.source();
+    }
+    None
+}
+
+/// Jméno, které poslal server, do hlášky: jen znaky, které do adresy patří, a zkrácené.
+fn shown(target: &str) -> String {
+    let mut clean = target.chars().filter(|character| character.is_alphanumeric() || "-._:[]%".contains(*character));
+    let mut text: String = clean.by_ref().take(MAXIMUM_TARGET).collect();
+    if clean.next().is_some() {
+        text.push('…');
+    }
+    text
+}
+
 fn chain(error: &(dyn Error + 'static)) -> String {
     let mut text = error.to_string();
     let mut current = error.source();
@@ -129,5 +167,18 @@ mod tests {
         // Chyba certifikátu nebo TLS se netváří jako výpadek sítě.
         assert_eq!(Outcome::of_session(&Wrapped(io::Error::other("tls"))).reason, FAILED);
         assert_eq!(Outcome::of_session(&Wrapped(io::Error::new(io::ErrorKind::InvalidData, "tls"))).reason, FAILED);
+    }
+
+    #[test]
+    fn a_redirection_says_where_it_leads() {
+        let error = ironrdp_connector::custom_err!("TLS upgrade", io::Error::other(OtherEndpoint("jiny.firma.cz:3389".into())));
+        let outcome = Outcome::of_connecting(&error);
+        assert_eq!(outcome, Outcome::redirected("jiny.firma.cz:3389"));
+        assert_eq!(outcome.reason, FAILED);
+        assert!(outcome.detail.contains("(jiny.firma.cz:3389)"), "{}", outcome.detail);
+
+        assert_eq!(shown("zlý\n\u{202E}server\0 (x):3389"), "zlýserverx:3389");
+        assert_eq!(shown(&"a".repeat(MAXIMUM_TARGET)), "a".repeat(MAXIMUM_TARGET));
+        assert_eq!(shown(&"a".repeat(5000)), "a".repeat(MAXIMUM_TARGET) + "…");
     }
 }

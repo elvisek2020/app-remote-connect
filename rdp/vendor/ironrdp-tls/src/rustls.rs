@@ -4,9 +4,11 @@ use std::sync::Arc;
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt as _};
 use tokio_rustls::rustls::pki_types::ServerName;
 
+use crate::received::Counted;
 use crate::{CertificateValidation, CertificateValidationCallback};
 
-pub type TlsStream<S> = tokio_rustls::client::TlsStream<S>;
+// RemoteApps: the stream under TLS counts the bytes it reads, see received.rs.
+pub type TlsStream<S> = tokio_rustls::client::TlsStream<Counted<S>>;
 
 pub async fn upgrade<S>(stream: S, server_name: &str) -> io::Result<(TlsStream<S>, x509_cert::Certificate)>
 where
@@ -31,7 +33,7 @@ where
 
         let domain = ServerName::try_from(server_name.to_owned()).map_err(io::Error::other)?;
 
-        tokio_rustls::TlsConnector::from(config).connect(domain, stream).await?
+        tokio_rustls::TlsConnector::from(config).connect(domain, Counted::new(stream)).await?
     };
 
     tls_stream.flush().await?;
@@ -63,7 +65,7 @@ pub async fn upgrade_with_certificate_validation_callback<S>(
     callback: CertificateValidationCallback,
 ) -> io::Result<(TlsStream<S>, x509_cert::Certificate)>
 where
-    S: Unpin + AsyncRead + AsyncWrite,
+    S: Unpin + AsyncRead + AsyncWrite + 'static,
 {
     upgrade_with_certificate_validation_callback_for_endpoint(stream, server_name, server_name, callback).await
 }
@@ -79,12 +81,15 @@ pub async fn upgrade_with_certificate_validation_callback_for_endpoint<S>(
     callback: CertificateValidationCallback,
 ) -> io::Result<(TlsStream<S>, x509_cert::Certificate)>
 where
-    S: Unpin + AsyncRead + AsyncWrite,
+    S: Unpin + AsyncRead + AsyncWrite + 'static,
 {
+    // RemoteApps: a redirection must not take the password to another server, see endpoint.rs.
+    let peer = crate::endpoint::peer(&stream)?;
+    let callback = crate::endpoint::check(endpoint, peer, callback).await?;
     let config = crate::rustls_client_config(CertificateValidation::Strict, endpoint, Some(callback))?;
     let domain = ServerName::try_from(server_name.to_owned()).map_err(io::Error::other)?;
     let mut tls_stream = tokio_rustls::TlsConnector::from(Arc::new(config))
-        .connect(domain, stream)
+        .connect(domain, Counted::new(stream))
         .await?;
     tls_stream.flush().await?;
 

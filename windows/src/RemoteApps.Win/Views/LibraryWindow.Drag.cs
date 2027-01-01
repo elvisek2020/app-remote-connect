@@ -36,8 +36,8 @@ public partial class LibraryWindow
     private void OnListPressed(object sender, MouseButtonEventArgs e)
     {
         var row = e.OriginalSource is DependencyObject source && ItemsControl.ContainerFromElement(List, source) is ListBoxItem item ? item.DataContext : null;
-        // Filtr ukazuje oblíbená podle názvu, takže v něm pořadí měnit nejde.
-        _pressed = !App.Current.Settings.ShowsOnlyFavorites && row is ProfileRow or HeaderRow { Folder: not null } ? row : null;
+        // Filtr i hledání ukazují připojení podle názvu, takže v nich pořadí měnit nejde.
+        _pressed = !App.Current.Settings.ShowsOnlyFavorites && !IsSearching && row is ProfileRow or HeaderRow { Folder: not null } ? row : null;
         _pressedAt = e.GetPosition(List);
     }
 

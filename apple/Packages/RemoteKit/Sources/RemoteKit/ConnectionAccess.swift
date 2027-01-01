@@ -43,6 +43,8 @@ public struct ConnectionAccess: Sendable, Hashable {
         case tunnelWithoutAccount
         /// Tunel umí jen připojení k Macu.
         case unsupportedTunnel
+        /// Odkaz otevírá prohlížeč, relaci nemá.
+        case webLink
     }
 
     public enum Route: Sendable, Hashable {
@@ -72,6 +74,10 @@ public struct ConnectionAccess: Sendable, Hashable {
         )
         if !isSSH { self.account.method = .password }
 
+        guard profile.kind != .web else {
+            route = .blocked(.webLink)
+            return
+        }
         guard let id = profile.sshTunnel else {
             route = .direct
             return
@@ -98,7 +104,13 @@ public struct ConnectionAccess: Sendable, Hashable {
     public var tunnel: Tunnel? { if case .tunnel(let tunnel) = route { tunnel } else { nil } }
 
     /// SSH server, jehož klíč si aplikace pro tohle připojení pamatuje, nebo počítač s certifikátem RDP.
-    public var identityServer: Endpoint? { kind == .macScreenSharing ? tunnel?.server : endpoint }
+    public var identityServer: Endpoint? {
+        switch kind {
+        case .macScreenSharing: tunnel?.server
+        case .windows, .ssh: endpoint
+        case .web: nil
+        }
+    }
 
     /// Účet, na jehož heslo se přihlášení ptá.
     public func account(for context: PromptContext) -> Account { context.isSSH && kind != .ssh ? tunnel?.account ?? account : account }
@@ -113,9 +125,10 @@ extension ConnectionAccess.Obstacle {
         case .missingTunnel: "Tunel, který připojení používá, v tomhle zařízení není. V úpravě připojení vyber jiný. Bez tunelu se aplikace sama nepřipojí."
         case .tunnelWithoutAccount: "Tunel nemá uživatele, protože jeho přístupové údaje v tomhle zařízení nejsou. Doplň ho ve správě SSH tunelů."
         case .unsupportedTunnel: "Přes SSH tunel se jde připojit jen k Macu."
+        case .webLink: "Webový odkaz se otevírá v prohlížeči."
         }
     }
 
     /// Tunel, který chybí, se opakováním neobjeví.
-    static func isBehind(_ failure: ConnectionFailure) -> Bool { [missingTunnel, tunnelWithoutAccount, unsupportedTunnel].contains { $0.failure == failure } }
+    static func isBehind(_ failure: ConnectionFailure) -> Bool { [missingTunnel, tunnelWithoutAccount, unsupportedTunnel, webLink].contains { $0.failure == failure } }
 }

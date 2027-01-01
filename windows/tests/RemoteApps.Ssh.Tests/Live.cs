@@ -118,6 +118,9 @@ internal sealed class Machine
     public Task<ITerminalSession> OpenAsync(ConnectionProfile? profile = null, CancellationToken cancellation = default) =>
         SshTerminalConnector.Create(Servers, Keys, Timeouts)(new(profile ?? Live.Profile(), Answers), () => Size, new Progress(this), cancellation);
 
+    public Task<IRemoteFileSystem> OpenFilesAsync(ConnectionProfile? profile = null, CancellationToken cancellation = default) =>
+        SshFileConnector.Create(Servers, Keys, Timeouts)(new(profile ?? Live.Profile(), Answers), new Progress(this), cancellation);
+
     public async Task<ConnectionFailedException> FailAsync(ConnectionProfile? profile = null, CancellationToken cancellation = default) =>
         await Assert.ThrowsAsync<ConnectionFailedException>(() => OpenAsync(profile, cancellation));
 

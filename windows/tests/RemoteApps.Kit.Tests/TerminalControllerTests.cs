@@ -326,6 +326,18 @@ public sealed class TerminalControllerTests
         Assert.DoesNotContain("ztratí se", Last.Input);
     }
 
+    /// <summary>V `tmux` programy výpadek přežijí, takže se o jejich konci nepíše. Rozhoduje, co se opravdu otevřelo: server mohl příkaz
+    /// odmítnout.</summary>
+    [Theory, InlineData(null, false, true), InlineData("prace", true, false), InlineData("prace", false, true)]
+    public void OnlyAnOrdinaryTerminalLosesItsPrograms(string? tmux, bool isInTmux, bool isLost)
+    {
+        _make = () => new() { IsInTmux = isInTmux };
+        var controller = Connected(_profile with { Tmux = tmux });
+        Drop(controller);
+        Assert.Contains("obnovuji ho.", _screen.ToString());
+        Assert.Equal(isLost, _screen.ToString().Contains("mimo tmux"));
+    }
+
     [Fact]
     public void AServerThatAlwaysDropsIsGivenUp()
     {
@@ -499,6 +511,35 @@ public sealed class TerminalControllerTests
         _ = controller.CloseAsync();
         controller.Connect();
         _ui.Until("otázka", () => controller.Login.Pending is SessionPrompt.Passphrase { Request.Attempt: 1 });
+    }
+
+    /// <summary>Po skončeném rychlém připojení se aplikace na všechno ptá znovu a nikam nic neuloží.</summary>
+    [Fact]
+    public void ATemporaryTerminalForgetsEverythingAtTheEnd()
+    {
+        List<TrustAnswer> answers = [];
+        _before = async (prompts, cancellation) =>
+        {
+            answers.Add(await prompts.TrustAsync(new(_profile.Endpoint, "ssh-ed25519", "SHA256:otisk", null), cancellation));
+            return false;
+        };
+        var controller = new TerminalController(_profile, new(Connector, _secrets, _ui) { Time = _time, IsTemporary = true });
+        void Login()
+        {
+            controller.Connect();
+            _ui.Until("otisk", () => controller.Login.Pending is SessionPrompt.Trust);
+            controller.Login.Answer((SessionPrompt.Trust)controller.Login.Pending!, TrustAnswer.Once);
+            _ui.Until("heslo", () => controller.Login.Pending is SessionPrompt.Login { CanRemember: false });
+            controller.Login.Answer((SessionPrompt.Login)controller.Login.Pending!, new("pi", _password), remember: true);
+            _ui.Until("připojení", () => controller.State is SessionState.Connected);
+        }
+        Login();
+        Assert.Null(_secrets.Load(_profile.Id));
+        Last.End();
+        _ui.Until("konec", () => controller.State is SessionState.Ended);
+        Login();
+        Assert.Equal([TrustAnswer.Once, TrustAnswer.Once], answers);
+        Assert.Null(_secrets.Load(_profile.Id));
     }
 
     [Fact]

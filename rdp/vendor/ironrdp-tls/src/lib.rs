@@ -20,6 +20,16 @@ mod impl_;
 #[path = "stub.rs"]
 mod impl_;
 
+#[cfg(feature = "rustls-no-provider")]
+mod endpoint;
+#[cfg(feature = "rustls-no-provider")]
+pub use endpoint::{OtherEndpoint, only_endpoint};
+
+#[cfg(feature = "rustls-no-provider")]
+mod received;
+#[cfg(feature = "rustls-no-provider")]
+pub use received::count_received;
+
 #[cfg(feature = "rustls-verifier")]
 mod rustls_verifier;
 

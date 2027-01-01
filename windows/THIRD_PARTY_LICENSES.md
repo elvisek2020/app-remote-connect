@@ -15,7 +15,7 @@ Co cizího je v `RemoteApps.exe` pro Windows. Soubor vyrábí `windows/src/Remot
 | Windows Presentation Foundation | 10.0.16 | MIT | okna |
 | Rust, standardní knihovna |  | MIT | Vzdálená plocha (RDP) |
 | mingw-w64 |  | volné dílo a ZPL-2.1 | Vzdálená plocha (RDP) |
-| Knihovny v Rustu, hlavně IronRDP | 291 knihoven | MIT, Apache-2.0, BSD, ISC a další volné | Vzdálená plocha (RDP) |
+| Knihovny v Rustu, hlavně IronRDP | 295 knihoven | MIT, Apache-2.0, BSD, ISC a další volné | Vzdálená plocha (RDP) |
 
 Plná znění licencí následují.
 
@@ -3727,7 +3727,7 @@ Permission is granted to anyone to use this software for any purpose, including 
 3. This notice may not be removed or altered from any source distribution.
 ````
 
-## Rust: windows 0.62.2, windows-collections 0.3.2, windows-core 0.62.2, windows-future 0.3.2, windows-link 0.101.0, windows-link 0.2.1, windows-numerics 0.3.1, windows-registry 0.6.1, windows-registry 0.101.0, windows-result 0.101.0, windows-result 0.4.1, windows-strings 0.5.1, windows-strings 0.101.0, windows-sys 0.61.2, windows-threading 0.2.1
+## Rust: windows 0.62.2, windows-collections 0.3.2, windows-core 0.62.2, windows-future 0.3.2, windows-link 0.101.0, windows-link 0.2.1, windows-numerics 0.3.1, windows-registry 0.101.0, windows-registry 0.6.1, windows-result 0.101.0, windows-result 0.4.1, windows-strings 0.101.0, windows-strings 0.5.1, windows-sys 0.61.2, windows-threading 0.2.1
 
 ````text
     MIT License
@@ -4047,7 +4047,7 @@ freely, subject to the following restrictions:
 ## Rust: knihovny s licencí MIT
 
 ````text
-adler2 2.0.1, anyhow 1.0.105, atomic-waker 1.1.2, group 0.14.0, ironrdp-async 0.14.0, ironrdp-bulk 0.2.0, ironrdp-cfg 0.5.0, ironrdp-client 0.3.0, ironrdp-cliprdr 0.10.0, ironrdp-cliprdr-native 0.10.0, ironrdp-connector 0.14.0, ironrdp-core 0.3.1, ironrdp-displaycontrol 0.12.0, ironrdp-dvc 0.11.0, ironrdp-echo 0.7.0, ironrdp-egfx 0.6.0, ironrdp-error 0.2.1, ironrdp-graphics 0.12.0, ironrdp-mstsgu 0.1.2, ironrdp-pdu 0.12.0, ironrdp-propertyset 0.1.1, ironrdp-rail 0.4.0, ironrdp-rdcleanpath 0.3.1, ironrdp-rdpei 0.4.0, ironrdp-rdpemsc 0.2.0, ironrdp-rdpsec 0.1.0, ironrdp-session 0.15.0, ironrdp-str 0.2.2, ironrdp-svc 0.11.0, ironrdp-tls 0.3.2, ironrdp-tokio 0.14.0, itoa 1.0.19, minimal-lexical 0.2.1, once_cell 1.21.4, picky 7.0.0-rc.31, picky-asn1 0.10.3, picky-asn1-der 0.5.9, picky-asn1-x509 0.16.2, picky-krb 0.13.3, pin-project-lite 0.2.19, rsa 0.10.0, rustc-hash 2.1.5, serde 1.0.230, serde_bytes 0.11.19, serde_core 1.0.230, serde_json 1.0.157, sspi 0.24.0, thiserror 1.0.69, thiserror 2.0.27, tinyvec 1.13.3, zmij 1.0.23
+adler2 2.0.1, anyhow 1.0.105, atomic-waker 1.1.2, group 0.14.0, ironrdp-async 0.14.0, ironrdp-bulk 0.2.0, ironrdp-cfg 0.5.0, ironrdp-client 0.3.0, ironrdp-cliprdr 0.10.0, ironrdp-cliprdr-native 0.10.0, ironrdp-connector 0.14.0, ironrdp-core 0.3.1, ironrdp-displaycontrol 0.12.0, ironrdp-dvc 0.11.0, ironrdp-echo 0.7.0, ironrdp-egfx 0.6.0, ironrdp-egfx-native 0.3.0, ironrdp-error 0.2.1, ironrdp-graphics 0.12.0, ironrdp-mstsgu 0.1.2, ironrdp-pdu 0.12.0, ironrdp-propertyset 0.1.1, ironrdp-rail 0.4.0, ironrdp-rdcleanpath 0.3.1, ironrdp-rdpdr 0.10.0, ironrdp-rdpdr-native 0.10.0, ironrdp-rdpei 0.4.0, ironrdp-rdpemsc 0.2.0, ironrdp-rdpsec 0.1.0, ironrdp-rdpsnd 0.12.0, ironrdp-session 0.15.0, ironrdp-str 0.2.2, ironrdp-svc 0.11.0, ironrdp-tls 0.3.2, ironrdp-tokio 0.14.0, itoa 1.0.19, minimal-lexical 0.2.1, once_cell 1.21.4, picky 7.0.0-rc.31, picky-asn1 0.10.3, picky-asn1-der 0.5.9, picky-asn1-x509 0.16.2, picky-krb 0.13.3, pin-project-lite 0.2.19, rsa 0.10.0, rustc-hash 2.1.5, serde 1.0.230, serde_bytes 0.11.19, serde_core 1.0.230, serde_json 1.0.157, sspi 0.24.0, thiserror 1.0.69, thiserror 2.0.27, tinyvec 1.13.3, zmij 1.0.23
 adler32furious 0.1.2
     Copyright 2026 adler32furious contributors
     Copyright 2016 Eric Biggers
@@ -4254,7 +4254,7 @@ quinn 0.11.12, quinn-proto 0.11.19, quinn-udp 0.5.16
     Copyright (c) 2018 The quinn Developers
 radium 0.7.0
     Copyright (c) 2019 kneecaw (Nika Layzell)
-rand 0.8.8, rand 0.10.5, rand 0.9.5, rand_chacha 0.3.1, rand_chacha 0.9.0, rand_core 0.6.4, rand_core 0.9.5
+rand 0.10.5, rand 0.8.8, rand 0.9.5, rand_chacha 0.3.1, rand_chacha 0.9.0, rand_core 0.6.4, rand_core 0.9.5
     Copyright 2018 Developers of the Rand project
     Copyright (c) 2014 The Rust Project Developers
 rand_core 0.10.1

@@ -9,11 +9,11 @@ namespace RemoteApps.Win;
 internal static class CoreConnector
 {
     public static Task<IDesktopSession> ConnectAsync(
-        ConnectRequest request, IKnownServers servers, IProgress<ConnectionPhase> progress, CancellationToken cancellation) => request.Profile switch
+        ConnectRequest request, IKnownServers servers, RdpPreferences preferences, IProgress<ConnectionPhase> progress, CancellationToken cancellation) => request.Profile switch
     {
         // Profil s tunelem sem relace nepustí; kdyby ano, nesmí se připojit napřímo.
         { UsesTunnel: true } profile => throw new ConnectionFailedException(FailureKind.OtherProtocol, Texts.Limitation(profile)),
-        { Kind: ProfileKind.Windows } => RdpConnector.ConnectAsync(request, servers, progress, cancellation),
+        { Kind: ProfileKind.Windows } => RdpConnector.ConnectAsync(request, servers, preferences, progress, cancellation),
         { Kind: ProfileKind.MacScreenSharing } profile => MacSession.ConnectAsync(
             profile.Endpoint, new MacSessionOptions { WantsClipboard = profile.SharesClipboard, ClientName = "RemoteApps" },
             request.Prompts.CredentialsAsync, progress, cancellation),

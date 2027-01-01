@@ -15,9 +15,9 @@ public enum SSHPrivateKeyFile {
             throw .library(code: LIBSSH2_ERROR_ALLOC, message: "libssh2 could not allocate a session")
         }
         defer { libssh2_session_free(session) }
-        var algorithm: UnsafeMutablePointer<UInt8>?
+        var algorithm: UnsafeMutablePointer<CChar>?
         var key: UnsafeMutablePointer<UInt8>?
-        var (algorithmLength, keyLength) = (0, 0)
+        var keyLength = 0
         defer {
             // Allocated with the session's allocator, which is malloc's.
             free(algorithm)
@@ -26,15 +26,12 @@ public enum SSHPrivateKeyFile {
         let status = file.withUnsafeBytes { bytes in
             remoteapps_ssh2_public_key(
                 session, bytes.bindMemory(to: CChar.self).baseAddress, bytes.count, passphrase ?? "",
-                &algorithm, &algorithmLength, &key, &keyLength
+                &algorithm, &key, &keyLength
             )
         }
-        guard status == 0, let algorithm, let key, algorithmLength > 0, keyLength > 0 else {
+        guard status == 0, let algorithm, let key, keyLength > 0 else {
             throw .unusableKey("code \(status)")
         }
-        return (
-            String(decoding: UnsafeBufferPointer(start: algorithm, count: algorithmLength), as: UTF8.self),
-            Data(bytes: key, count: keyLength)
-        )
+        return (String(cString: algorithm), Data(bytes: key, count: keyLength))
     }
 }

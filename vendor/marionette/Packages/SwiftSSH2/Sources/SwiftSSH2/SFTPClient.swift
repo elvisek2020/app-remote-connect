@@ -8,6 +8,8 @@ public struct SFTPAttributes: Sendable, Hashable {
     public var size: UInt64?
     public var isDirectory: Bool
     public var isSymbolicLink: Bool
+    /// RemoteApps: a device, a pipe or a socket, which has no contents to copy.
+    public var isSpecial: Bool
     /// POSIX permission bits, without the file type.
     public var permissions: UInt16?
     public var modified: Date?
@@ -18,6 +20,7 @@ public struct SFTPAttributes: Sendable, Hashable {
         let type = raw.permissions & UInt(LIBSSH2_SFTP_S_IFMT)
         isDirectory = hasPermissions && type == UInt(LIBSSH2_SFTP_S_IFDIR)
         isSymbolicLink = hasPermissions && type == UInt(LIBSSH2_SFTP_S_IFLNK)
+        isSpecial = hasPermissions && type != 0 && !isDirectory && !isSymbolicLink && type != UInt(LIBSSH2_SFTP_S_IFREG)
         permissions = hasPermissions ? UInt16(raw.permissions & 0o7777) : nil
         modified = raw.flags & UInt(LIBSSH2_SFTP_ATTR_ACMODTIME) != 0 ? Date(timeIntervalSince1970: TimeInterval(raw.mtime)) : nil
     }
@@ -87,12 +90,15 @@ public final class SFTPClient: @unchecked Sendable {
     // MARK: Directories and metadata
 
     /// The entries of a directory, without "." and "..".
-    public func list(_ path: String) async throws -> [SFTPEntry] {
+    ///
+    /// - Parameter limit: RemoteApps: where to stop, so that a server cannot fill the memory with a directory that has no end.
+    public func list(_ path: String, limit: Int = .max) async throws -> [SFTPEntry] {
         let sftp = sftp
         let handle = try await open { marionette_ssh2_sftp_opendir(sftp.raw, path) }
         var entries: [SFTPEntry] = []
         do {
-            while true {
+            while entries.count < limit {
+                try Task.checkCancellation()
                 let entry = try await session.perform(abandonable: false) { [self] session -> Step<SFTPEntry?> in
                     guard session.pointer != nil else { return .failed(.disconnected) }
                     var name = [CChar](repeating: 0, count: 1024)
@@ -115,12 +121,13 @@ public final class SFTPClient: @unchecked Sendable {
         return entries
     }
 
-    public func attributes(of path: String) async throws -> SFTPAttributes {
+    /// - Parameter followsLink: RemoteApps: false describes a symbolic link itself.
+    public func attributes(of path: String, followsLink: Bool = true) async throws -> SFTPAttributes {
         let sftp = sftp
         return try await session.perform(abandonable: false) { [self] session -> Step<SFTPAttributes> in
             guard session.pointer != nil else { return .failed(.disconnected) }
             var attributes = LIBSSH2_SFTP_ATTRIBUTES()
-            let result = marionette_ssh2_sftp_stat(sftp.raw, path, &attributes)
+            let result = followsLink ? marionette_ssh2_sftp_stat(sftp.raw, path, &attributes) : remoteapps_ssh2_sftp_lstat(sftp.raw, path, &attributes)
             if result == LIBSSH2_ERROR_EAGAIN { return .again }
             return result == 0 ? .done(SFTPAttributes(attributes)) : .failed(failure(session))
         }
@@ -159,6 +166,26 @@ public final class SFTPClient: @unchecked Sendable {
         try await status { marionette_ssh2_sftp_rename(sftp.raw, source, destination) }
     }
 
+    /// RemoteApps: renames over an existing file in one step, so that the name always leads to a whole file. A server without
+    /// OpenSSH's extension makes this throw ``SFTPStatus/unsupported``.
+    public func replace(_ destination: String, with source: String) async throws {
+        let sftp = sftp
+        try await status { remoteapps_ssh2_sftp_replace(sftp.raw, source, destination) }
+    }
+
+    /// RemoteApps: the size of an open file, `nil` when the server does not say.
+    private func size(_ handle: LibraryPointer) async throws -> UInt64? {
+        try await session.perform(abandonable: false) { [self] session -> Step<UInt64?> in
+            guard session.pointer != nil else { return .failed(.disconnected) }
+            var attributes = LIBSSH2_SFTP_ATTRIBUTES()
+            let result = libssh2_sftp_fstat_ex(handle.raw, &attributes, 0)
+            if result == LIBSSH2_ERROR_EAGAIN { return .again }
+            // A server that cannot tell is no reason not to copy.
+            if result == LIBSSH2_ERROR_SFTP_PROTOCOL { return .done(nil) }
+            return result == 0 ? .done(SFTPAttributes(attributes).size) : .failed(failure(session))
+        }
+    }
+
     // MARK: Transfers
 
     /// Copies a remote file to a local one. `progress` is called with the bytes copied so far.
@@ -176,6 +203,7 @@ public final class SFTPClient: @unchecked Sendable {
             }
             var total: UInt64 = 0
             progress(0)
+            let size = try await size(handle)
             while true {
                 try Task.checkCancellation()
                 let chunk = try await session.perform(abandonable: false) { [self] session -> Step<Data?> in
@@ -192,12 +220,23 @@ public final class SFTPClient: @unchecked Sendable {
                 total += UInt64(chunk.count)
                 progress(total)
             }
+            // RemoteApps: libssh2 takes a short answer for the end of the file (its issue #2735). The file may have grown or
+            // shrunk in the meantime, so the smaller size is the one that must be here.
+            if let size, total < size, let now = try await self.size(handle), total < now { throw SSHError.incompleteDownload }
+            // RemoteApps: a network disk keeps writes to itself and may report a failed one only here.
+            try Self.settle(output)
             succeeded = true
         } catch {
             await closeHandle(handle)
             throw error
         }
         await closeHandle(handle)
+    }
+
+    /// RemoteApps: writes everything out and closes the file. Some file systems cannot sync at all, which says nothing about the file.
+    private static func settle(_ output: FileHandle) throws {
+        if fsync(output.fileDescriptor) != 0, ![EINVAL, ENOTSUP].contains(errno) { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        try output.close()
     }
 
     /// Copies a local file to a remote path, replacing what is there.

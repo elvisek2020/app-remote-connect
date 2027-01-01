@@ -74,10 +74,10 @@ public final class TouchSurfaceView: UIView, UIPointerInteractionDelegate, UIGes
         displayLink = link
 
         let center = NotificationCenter.default
-        center.addObserver(self, selector: #selector(sceneDidEnterBackground), name: UIScene.didEnterBackgroundNotification, object: nil)
-        center.addObserver(self, selector: #selector(sceneWillEnterForeground), name: UIScene.willEnterForegroundNotification, object: nil)
-        center.addObserver(self, selector: #selector(sceneDidActivate), name: UIScene.didActivateNotification, object: nil)
-        center.addObserver(self, selector: #selector(sceneWillDeactivate), name: UIScene.willDeactivateNotification, object: nil)
+        center.addObserver(self, selector: #selector(sceneDidEnterBackground(_:)), name: UIScene.didEnterBackgroundNotification, object: nil)
+        center.addObserver(self, selector: #selector(sceneWillEnterForeground(_:)), name: UIScene.willEnterForegroundNotification, object: nil)
+        center.addObserver(self, selector: #selector(sceneDidActivate(_:)), name: UIScene.didActivateNotification, object: nil)
+        center.addObserver(self, selector: #selector(sceneWillDeactivate(_:)), name: UIScene.willDeactivateNotification, object: nil)
     }
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError("nepoužívá se") }
@@ -88,6 +88,17 @@ public final class TouchSurfaceView: UIView, UIPointerInteractionDelegate, UIGes
         session.onFeedback = nil
         NotificationCenter.default.removeObserver(self)
         session.setActive(false)
+    }
+
+    /// Okno na pozadí může systém uvolnit a po návratu postavit znovu. Přechod do popředí pak proběhl dřív, než nová plocha
+    /// vznikla, a relace by zůstala uspaná.
+    public override func didMoveToWindow() {
+        super.didMoveToWindow()
+        // Až po dokončení aktualizace SwiftUI, jinak by měnila stav uprostřed ní.
+        Task { [weak self] in
+            guard let self, let state = self.window?.windowScene?.activationState, state == .foregroundActive || state == .foregroundInactive else { return }
+            self.session.enterForeground()
+        }
     }
 
     // MARK: Rozměry
@@ -153,7 +164,11 @@ public final class TouchSurfaceView: UIView, UIPointerInteractionDelegate, UIGes
         if showsKeyboard { onKeyboardDismissed?() }
     }
 
-    @objc private func sceneDidEnterBackground() {
+    /// Na iPadu může mít aplikace víc oken a každé má vlastní scénu. Odložené okno nesmí uspat relace v ostatních.
+    private func isOwnScene(_ notification: Notification) -> Bool { notification.object as? UIScene === window?.windowScene && window != nil }
+
+    @objc private func sceneDidEnterBackground(_ notification: Notification) {
+        guard isOwnScene(notification) else { return }
         // Kreslení se zastaví hned tady; na rozloučení se serverem si aplikace vyžádá chvíli navíc.
         var identifier = UIBackgroundTaskIdentifier.invalid
         let end = {
@@ -169,9 +184,9 @@ public final class TouchSurfaceView: UIView, UIPointerInteractionDelegate, UIGes
         }
     }
 
-    @objc private func sceneWillEnterForeground() { session.enterForeground() }
-    @objc private func sceneDidActivate() { if isLive { session.setActive(true) } }
-    @objc private func sceneWillDeactivate() { session.setActive(false) }
+    @objc private func sceneWillEnterForeground(_ notification: Notification) { if isOwnScene(notification) { session.enterForeground() } }
+    @objc private func sceneDidActivate(_ notification: Notification) { if isLive, isOwnScene(notification) { session.setActive(true) } }
+    @objc private func sceneWillDeactivate(_ notification: Notification) { if isOwnScene(notification) { session.setActive(false) } }
 
     // MARK: Dotyky
 
@@ -232,12 +247,15 @@ public final class TouchSurfaceView: UIView, UIPointerInteractionDelegate, UIGes
 
     @objc private func hover(_ recognizer: UIHoverGestureRecognizer) {
         switch recognizer.state {
-        case .began, .changed: session.movePointer(to: point(recognizer.location(in: self)))
+        case .began, .changed:
+            LocalInput.happened()
+            session.movePointer(to: point(recognizer.location(in: self)))
         default: session.pointerExited()
         }
     }
 
     @objc private func scroll(_ recognizer: UIPanGestureRecognizer) {
+        LocalInput.happened()
         let phase: ScrollEvent.Phase = switch recognizer.state {
         case .began: .began
         case .changed: .changed
@@ -276,6 +294,7 @@ public final class TouchSurfaceView: UIView, UIPointerInteractionDelegate, UIGes
     fileprivate func press(_ presses: Set<UIPress>, isDown: Bool) -> Bool {
         let keys = presses.compactMap(\.key)
         guard isLive, !keys.isEmpty else { return false }
+        LocalInput.happened()
         for key in keys {
             // Kódy kláves UIKit jsou přímo kódy USB HID.
             let code = KeyCode(rawValue: UInt16(key.keyCode.rawValue))
@@ -307,8 +326,15 @@ public final class TouchSurfaceView: UIView, UIPointerInteractionDelegate, UIGes
 
     // MARK: Softwarová klávesnice
 
-    fileprivate func insert(_ text: String) { session.insertText(text) }
-    fileprivate func deleteBackward() { session.deleteBackward() }
+    fileprivate func insert(_ text: String) {
+        LocalInput.happened()
+        session.insertText(text)
+    }
+
+    fileprivate func deleteBackward() {
+        LocalInput.happened()
+        session.deleteBackward()
+    }
 }
 
 /// Drží softwarovou klávesnici otevřenou a předává, co se na ní napíše.

@@ -1,4 +1,3 @@
-import LocalAuthentication
 import RemoteKit
 import SwiftUI
 import UniformTypeIdentifiers
@@ -40,29 +39,4 @@ nonisolated struct ExportDocument: FileDocument {
     init(data: Data) { self.data = data }
     init(configuration: ReadConfiguration) throws { data = configuration.file.regularFileContents ?? Data() }
     func fileWrapper(configuration: WriteConfiguration) -> FileWrapper { FileWrapper(regularFileWithContents: data) }
-}
-
-/// Ověření, že zařízení drží jeho majitel.
-enum OwnerCheck {
-    /// Bez kódu zařízení není čím ověřovat a pokračuje se. False znamená, že to uživatel zrušil.
-    static func confirm() async throws -> Bool {
-        let context = LAContext()
-        var problem: NSError?
-        guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &problem) else {
-            if problem?.domain == LAError.errorDomain, problem?.code == LAError.passcodeNotSet.rawValue { return true }
-            throw problem ?? LAError(.authenticationFailed)
-        }
-        do {
-            return try await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)
-        } catch let error as LAError where [.userCancel, .appCancel, .systemCancel].contains(error.code) {
-            return false
-        }
-    }
-
-    // Mac text připojí za „RemoteApps se pokouší“.
-    #if os(macOS)
-    private static let reason = "vyexportovat hesla a SSH klíče"
-    #else
-    private static let reason = "Potvrď export hesel a SSH klíčů."
-    #endif
 }

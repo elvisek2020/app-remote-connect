@@ -15,10 +15,18 @@ public static class RdpConnector
     /// <summary>První paket do VPN na vyžádání tunel teprve probudí, proto se neúspěch zkouší znovu.</summary>
     private static readonly TimeSpan[] RedialDelays = [TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(2)];
 
+    /// <summary>Jestli tenhle počítač umí rozbalit H.264. Zjišťuje se jednou, mimo vlákno volajícího.</summary>
+    public static Task<bool> IsH264AvailableAsync() => Task.Run(() =>
+    {
+        try { return Native.IsH264Available(); }
+        // Že knihovna chybí, řekne až připojení. Tady by to vypadalo, že chybí jen H.264.
+        catch (Exception error) when (error is DllNotFoundException or EntryPointNotFoundException or BadImageFormatException) { return true; }
+    });
+
     /// <summary>Připojí se a vrátí relaci, až má první obraz.</summary>
     /// <exception cref="ConnectionFailedException">Připojení se nepovedlo nebo bylo zrušeno.</exception>
     public static async Task<IDesktopSession> ConnectAsync(
-        ConnectRequest request, IKnownServers servers, IProgress<ConnectionPhase> progress, CancellationToken cancellation)
+        ConnectRequest request, IKnownServers servers, RdpPreferences preferences, IProgress<ConnectionPhase> progress, CancellationToken cancellation)
     {
         var server = request.Profile.Endpoint;
         // Tunel se nesmí tiše obejít přímým spojením.
@@ -36,7 +44,7 @@ public static class RdpConnector
                 progress.Report(ConnectionPhase.Authenticating);
                 try
                 {
-                    return await LogInAsync(request, credentials, certificate, progress, cancellation).ConfigureAwait(false);
+                    return await LogInAsync(request, preferences, credentials, certificate, progress, cancellation).ConfigureAwait(false);
                 }
                 catch (ConnectionFailedException error) when (error.Kind == FailureKind.AuthenticationFailed)
                 {
@@ -52,7 +60,7 @@ public static class RdpConnector
     }
 
     private static async Task<IDesktopSession> LogInAsync(
-        ConnectRequest request, Credentials credentials, CertificatePolicy certificate, IProgress<ConnectionPhase> progress, CancellationToken cancellation)
+        ConnectRequest request, RdpPreferences preferences, Credentials credentials, CertificatePolicy certificate, IProgress<ConnectionPhase> progress, CancellationToken cancellation)
     {
         var (domain, username) = Account(credentials.Username);
         // Nula by v C jméno nebo heslo potichu zkrátila.
@@ -63,7 +71,7 @@ public static class RdpConnector
             cancellation.ThrowIfCancellationRequested();
             var session = new RdpSession(
                 new(request.Profile.Endpoint, domain, username, (request.Display ?? new(new(1440, 900), 100)).Normalized(),
-                    request.KeyboardLayout, request.Profile.SharesClipboard, certificate.Trusted),
+                    request.KeyboardLayout, request.Profile.SharesClipboard, certificate.Trusted, request.Profile.SkipsServerCheck, preferences),
                 () => progress.Report(ConnectionPhase.PreparingDisplays));
             (RdpEnd Reason, string Detail)? end;
             try
@@ -144,8 +152,9 @@ public static class RdpConnector
         RdpEnd.Unreachable or RdpEnd.ConnectionLost => FailureKind.Unreachable,
         RdpEnd.CertificateRefused => FailureKind.HostKeyRejected,
         RdpEnd.ClosedLocally => FailureKind.Cancelled,
+        _ when RdpSession.RedirectionTarget(reason, detail) is not null => FailureKind.Redirected,
         _ => FailureKind.ProtocolViolation,
-    }, detail.Length == 0 ? null : detail);
+    }, RdpSession.RedirectionTarget(reason, detail) ?? (detail.Length == 0 ? null : detail));
 }
 
 /// <summary>Kterému certifikátu se při jednom připojování věří, když ho neověřil systém.</summary>

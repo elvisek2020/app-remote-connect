@@ -303,6 +303,8 @@ final class ScriptedMac: Sendable {
         case displayConfiguration([VirtualDisplayMode], dynamic: Bool)
         case mediaOffer(videoKeys: [MediaLegKeys])
         case curtain(curtained: Bool, note: String)
+        /// RemoteApps.
+        case scaling(Double)
         /// A drag entering the picture, by the names of the files it carries. No names: the drag is over.
         case drag(token: UInt32, names: [String])
         /// A request for what the drag held on the Mac carries (`0x0e`).
@@ -517,21 +519,22 @@ final class ScriptedMac: Sendable {
         return writer.data
     }
 
-    private func layoutUpdate(flags: DisplayLayout.Flags) -> Data {
+    private func layoutUpdate(flags: DisplayLayout.Flags, scale: Double = 1) -> Data {
+        let width = Int(Double(options.width) * scale), height = Int(Double(options.height) * scale)
         var payload = WireWriter()
         payload.u16(1) // version
         payload.u16(UInt16(options.width / 2))
         payload.u16(UInt16(options.height / 2))
-        payload.u16(UInt16(options.width))
-        payload.u16(UInt16(options.height))
+        payload.u16(UInt16(width))
+        payload.u16(UInt16(height))
         payload.u32(.max) // every screen
         payload.u32(flags.rawValue)
         payload.u16(1)
         payload.f64(2) // density
-        payload.f64(1) // server scale
+        payload.f64(scale) // server scale
         payload.u32(77) // the screen's id
         for edge in [0, 0, options.height / 2, options.width / 2] { payload.i16(Int16(edge)) }
-        for edge in [0, 0, options.height, options.width] { payload.i16(Int16(edge)) }
+        for edge in [0, 0, height, width] { payload.i16(Int16(edge)) }
         payload.u32(DisplayLayout.Screen.Flags.main.rawValue)
         payload.zeros(16)
         var body = WireWriter()
@@ -602,8 +605,8 @@ final class ScriptedMac: Sendable {
             let mask = try reader.u8()
             return .pointer(mask: mask, x: Int(try reader.u16()), y: Int(try reader.u16()))
         case ClientMessageType.setServerScaling:
-            try reader.skip(9)
-            return .framed(type: type, length: 8)
+            try reader.skip(1)
+            return .scaling(try reader.f64())
         case ClientMessageType.autoFramebufferUpdate:
             try reader.skip(3)
             let interval = try reader.u32()
@@ -1123,6 +1126,8 @@ final class ScriptedMac: Sendable {
         var codec: Int32?
         // Sealed input is taken only by a Mac that said so, under the record layer's key.
         let inputKey = options.takesEncryptedInput && !options.isWayshare ? keys?.key : nil
+        // RemoteApps: how much smaller than the screen the viewer wants the picture.
+        var scale = 1.0
         // The viewer's drag over the picture: its token, and whether its button has gone down.
         var viewerDrag: (token: UInt32, isHeld: Bool)?
         while let chunk = try await stream.read(upTo: 65536) {
@@ -1180,6 +1185,9 @@ final class ScriptedMac: Sendable {
                     codec = first
                 case .curtain(let curtained, _) where options.standardLayoutFlags.contains(.curtain):
                     send(layoutUpdate(flags: curtained ? [.onVirtualDisplay, .curtain] : [.onConsole, .lockScreen]))
+                case .scaling(let factor):
+                    scale = factor // RemoteApps
+                    send(layoutUpdate(flags: options.standardLayoutFlags, scale: factor))
                 case .displayConfiguration(let modes, _):
                     configured(modes)
                 case .mediaOffer(let keys):
@@ -1188,7 +1196,7 @@ final class ScriptedMac: Sendable {
                     if codec == Encoding.appleAdaptive.rawValue {
                         for update in adaptiveWhiteScreen() { send(update) }
                     } else {
-                        outboxContinuation.yield(Self.zlibMarker(x: 0, y: 0, width: options.width, height: options.height))
+                        outboxContinuation.yield(Self.zlibMarker(x: 0, y: 0, width: Int(Double(options.width) * scale), height: Int(Double(options.height) * scale)))
                     }
                 default:
                     break

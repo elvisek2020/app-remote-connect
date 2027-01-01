@@ -22,6 +22,31 @@ enum {
     RDP_FAILED = 9,
 };
 
+// Jak se přenáší obraz. Neznámá hodnota je totéž jako RDP_GRAPHICS_CLASSIC.
+enum {
+    RDP_GRAPHICS_CLASSIC = 0,
+    // Grafický kanál s kodeky, které H.264 nepotřebují.
+    RDP_GRAPHICS_PIPELINE = 1,
+    // Grafický kanál s H.264. Když ho zařízení neumí, je to totéž jako RDP_GRAPHICS_PIPELINE.
+    RDP_GRAPHICS_H264 = 2,
+};
+
+// Čím přišla poslední změna obrazu. Server může v grafickém kanálu kodeky podle obsahu střídat.
+enum {
+    RDP_ENCODING_UNKNOWN = 0,   // ještě žádný obraz
+    RDP_ENCODING_CLASSIC = 1,
+    RDP_ENCODING_PIPELINE = 2,  // grafický kanál bez H.264
+    RDP_ENCODING_H264 = 3,
+};
+
+// Stav sdílené složky.
+enum {
+    RDP_FOLDER_NONE = 0,    // nesdílí se, nebo o ní server ještě nerozhodl
+    RDP_FOLDER_SHARED = 1,
+    RDP_FOLDER_FAILED = 2,  // složka nejde otevřít, nebo ji server odmítl; relace běží bez ní
+};
+
+// Nové položky přibývají jen na konec a nula v nich znamená dosavadní chování.
 typedef struct {
     const char *host;
     uint16_t port;
@@ -33,7 +58,19 @@ typedef struct {
     uint32_t scale_percent;
     uint32_t keyboard_layout;
     bool clipboard;
+    uint32_t graphics;          // RDP_GRAPHICS_*
+    // Úplná cesta ke složce, kterou Windows uvidí jako disk RemoteApps; NULL nebo prázdná nesdílí nic.
+    // Aplikace k ní musí mít přístup až do volání closed.
+    const char *shared_folder;
 } RdpOptions;
+
+// Měření od začátku relace. Nové spojení začíná od nuly.
+typedef struct {
+    uint64_t received_bytes;  // všechno přijaté ze sítě, i se šifrováním a daty schránky a disku
+    uint64_t frames;          // kolikrát present vrátilo true
+    uint32_t encoding;        // RDP_ENCODING_*
+    uint32_t folder;          // RDP_FOLDER_*
+} RdpStatistics;
 
 // Všechna volání přicházejí z vlákna relace, nikdy dvě najednou. Ukazatele platí jen během volání.
 typedef struct {
@@ -75,5 +112,10 @@ void rdp_resize(const RdpSession *session, uint16_t width, uint16_t height, uint
 // Text zdejší schránky v UTF-8.
 void rdp_offer_clipboard(const RdpSession *session, const uint8_t *utf8, size_t length);
 void rdp_request_clipboard(const RdpSession *session);
+
+// Levné čtení z kteréhokoli vlákna, dokud se nezavolá rdp_close. Pro NULL vyplní nuly.
+void rdp_statistics(const RdpSession *session, RdpStatistics *statistics);
+// Jestli systém umí H.264. Zjišťuje se při prvním volání a může to trvat i sekundy, proto nevolat z hlavního vlákna.
+bool rdp_h264_available(void);
 
 #endif

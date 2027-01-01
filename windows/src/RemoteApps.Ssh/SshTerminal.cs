@@ -20,7 +20,6 @@ internal sealed class SshTerminal : ITerminalSession
     /// <summary>Kolik smí server poslat napřed, než si to někdo přečte. Tím je omezená i paměť.</summary>
     internal const int Window = 2 * 1024 * 1024;
     private const int MaximumPacket = 32 * 1024;
-    private const int MaximumSilence = 3;
     /// <summary>Číslo kanálu na naší straně; jiný v tomhle spojení není.</summary>
     private const uint LocalChannel = 0;
 
@@ -67,17 +66,19 @@ internal sealed class SshTerminal : ITerminalSession
     }
 
     public string? UnlockedPassphrase { get; }
-    public string? Notice { get; }
+    public string? Notice { get; private set; }
+    public bool IsInTmux { get; private set; }
 
     /// <summary>Spustí shell. Spojení si převezme, i když se to nepovede.</summary>
+    /// <param name="tmux">Název relace `tmux`, ve které se má pokračovat, nebo null.</param>
     /// <exception cref="ConnectionFailedException"/>
     public static async Task<SshTerminal> OpenAsync(
-        SshConnection connection, Func<TerminalSize> size, SshTimeouts timeouts, string? unlockedPassphrase, string? notice, CancellationToken cancellation)
+        SshConnection connection, Func<TerminalSize> size, SshTimeouts timeouts, string? unlockedPassphrase, string? notice, string? tmux, CancellationToken cancellation)
     {
         var terminal = new SshTerminal(connection, timeouts, unlockedPassphrase, notice);
         try
         {
-            await terminal.StartAsync(size, cancellation).ConfigureAwait(false);
+            await terminal.StartAsync(size, tmux, cancellation).ConfigureAwait(false);
             return terminal;
         }
         catch (Exception error)
@@ -90,7 +91,7 @@ internal sealed class SshTerminal : ITerminalSession
 
     private sealed class LostException(string reason) : Exception(reason);
 
-    private async Task StartAsync(Func<TerminalSize> size, CancellationToken cancellation)
+    private async Task StartAsync(Func<TerminalSize> size, string? tmux, CancellationToken cancellation)
     {
         switch (await AskAsync(new ChannelOpenMessage(LocalChannel, Window, MaximumPacket, new SessionChannel()), cancellation).ConfigureAwait(false))
         {
@@ -106,11 +107,24 @@ internal sealed class SshTerminal : ITerminalSession
         }
         if (await AskAsync(new ChannelRequestMessage(_remoteChannel, new TerminalRequest(size())), cancellation).ConfigureAwait(false) is not ChannelSuccessMessage)
             throw Refused("Server nepřidělil terminál.");
-        if (await AskAsync(new ChannelRequestMessage(_remoteChannel, new ShellRequest()), cancellation).ConfigureAwait(false) is not ChannelSuccessMessage)
+        IsInTmux = await ContinueInTmuxAsync(tmux, cancellation).ConfigureAwait(false);
+        if (!IsInTmux
+            && await AskAsync(new ChannelRequestMessage(_remoteChannel, new ShellRequest()), cancellation).ConfigureAwait(false) is not ChannelSuccessMessage)
             throw Refused("Server nespustil shell.");
         _ = PumpInputAsync();
         _ = PumpControlAsync();
         _ = WatchAsync();
+    }
+
+    /// <summary>False znamená, že se má spustit obyčejný shell.</summary>
+    private async Task<bool> ContinueInTmuxAsync(string? name, CancellationToken cancellation)
+    {
+        // Název se kontroluje i tady, těsně před odesláním.
+        if (TmuxSession.Command(name) is not { } command) return false;
+        if (await AskAsync(new ChannelRequestMessage(_remoteChannel, new CommandRequest(command)), cancellation).ConfigureAwait(false) is ChannelSuccessMessage) return true;
+        const string refusal = "Server nedovolil spustit tmux, otevřel se běžný terminál.";
+        Notice = Notice is null ? refusal : $"{Notice} {refusal}";
+        return false;
     }
 
     private static ConnectionFailedException Refused(string detail) => new(FailureKind.PermissionDenied, detail);
@@ -257,7 +271,7 @@ internal sealed class SshTerminal : ITerminalSession
             for (var silence = 0; await timer.WaitForNextTickAsync(_closed.Token).ConfigureAwait(false);)
             {
                 silence = Interlocked.Exchange(ref _heard, 0) != 0 ? 0 : silence + 1;
-                if (silence == MaximumSilence)
+                if (silence == SshTimeouts.MaximumSilence)
                 {
                     End("Server přestal odpovídat.");
                     _connection.Abort();
@@ -338,6 +352,21 @@ internal sealed class SshTerminal : ITerminalSession
     {
         public ShellRequest() => WantReply = true;
         public override string RequestName => "shell";
+    }
+
+    private sealed class CommandRequest : RequestInfo
+    {
+        private readonly byte[] _command;
+
+        public CommandRequest(string command) => (_command, WantReply) = (Encoding.UTF8.GetBytes(command), true);
+        public override string RequestName => "exec";
+        protected override int BufferCapacity => -1;
+
+        protected override void SaveData()
+        {
+            base.SaveData();
+            WriteBinaryString(_command);
+        }
     }
 
     private sealed class TerminalRequest : RequestInfo

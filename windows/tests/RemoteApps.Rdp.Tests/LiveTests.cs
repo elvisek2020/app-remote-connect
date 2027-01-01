@@ -24,8 +24,12 @@ public class LiveTests
         // Okna, která na serveru opravdu jsou.
         await Live.UntilAsync("barvy oken", () => session.HasColor(660, 360, Red) && session.HasColor(299, 200, Green) && session.HasColor(1399, 200, Blue));
         Assert.False(session.Completion.IsCompleted);
+        var statistics = session.Statistics;
+        Assert.True(statistics is { ReceivedBytes: > 1000, Frames: > 0, Encoding: "běžný obraz" }, statistics.ToString());
+        Assert.Equal(FolderSharing.None, ((IFolderSharing)session).SharedFolder);
 
         await session.DisposeAsync();
+        Assert.True(session.Statistics.ReceivedBytes >= statistics.ReceivedBytes);
         Assert.True(((RdpSession)session).Closed.IsCompleted);
         Assert.Equal(EndKind.UserInitiated, (await session.Completion).Kind);
         // Po konci se všechno tiše zahodí a poslední obraz zůstává.
@@ -64,7 +68,7 @@ public class LiveTests
             var login = new SharedLogin { Name = "Firma", Username = Live.User };
             library.Logins.Save(login, "staré");
             var profile = new ConnectionProfile { Kind = ProfileKind.Windows, Host = "127.0.0.1", Port = Live.Port, Username = "nikdo", Login = login.Id };
-            SessionController Open() => new(profile, new((request, progress, cancellation) => RdpConnector.ConnectAsync(request, _servers, progress, cancellation), secrets, ui) { Logins = library.Logins });
+            SessionController Open() => new(profile, new((request, progress, cancellation) => RdpConnector.ConnectAsync(request, _servers, new(), progress, cancellation), secrets, ui) { Logins = library.Logins });
             var first = Open();
             Assert.Equal(1, ui.Connect(first, Live.Password, remember: true));
             await first.CloseAsync();
@@ -112,6 +116,18 @@ public class LiveTests
         Assert.Equal(FailureKind.HostKeyRejected, await Live.FailureAsync(Live.ConnectAsync(prompts, _servers)));
         Assert.Equal("starý", Assert.Single(prompts.Certificates).PreviousFingerprint);
         Assert.Equal("starý", _servers.Find(Server)!.Fingerprint);
+    }
+
+    /// <summary>Na certifikát se neptá, ani na změněný, a ten schválený nechá být. Bez NLA se nepřipojí ani tak.</summary>
+    [LiveFact]
+    public async Task AnUncheckedServerMayShowAnyCertificate()
+    {
+        _servers.Remember(Server, new(KnownServer.RdpCertificate, new byte[32], "starý"));
+        var prompts = new Prompts();
+        await using (await Live.ConnectAsync(prompts, _servers, skipsServerCheck: true)) { }
+        Assert.Empty(prompts.Certificates);
+        Assert.Equal("starý", _servers.Find(Server)!.Fingerprint);
+        Assert.Equal(FailureKind.UnsupportedServer, await Live.FailureAsync(Live.ConnectAsync(port: Live.PortWithoutNla, skipsServerCheck: true)));
     }
 
     [LiveFact]

@@ -59,6 +59,54 @@ public struct ConnectionLibrary {
         try profiles.save(profile, discardingFrom: secrets)
     }
 
+    /// Nové připojení k úpravě v editoru. Když všechna stejného druhu přímo v té složce používají tytéž přístupové údaje,
+    /// předvyplní i je; rozhodne až uživatel, který je v editoru uvidí.
+    ///
+    /// - Parameter folder: Složka, ve které vzniká.
+    public func newProfile(_ kind: ConnectionProfile.Kind, in folder: UUID?) -> ConnectionProfile {
+        var profile = ConnectionProfile(kind: kind, folder: folder.flatMap { folders[$0]?.id })
+        guard let folder = profile.folder else { return profile }
+        let used = Set(tree.profiles(in: folder).filter { $0.kind == kind }.map { $0.login.flatMap { logins[$0]?.id } })
+        if used.count == 1, let login = used.first { profile.login = login }
+        return profile
+    }
+
+    /// Přiřadí přístupové údaje připojením, která uživatel vybral. Každé dostane vlastní odkaz, složka si nic nepamatuje.
+    ///
+    /// - Parameters:
+    ///   - login: Nil údaje odebere. Zůstane jméno účtu a na heslo se aplikace zeptá jako po smazání údajů.
+    ///   - chosen: Připojení v podobě, kterou uživatel viděl. Co mezitím vede jinam, se nezmění, jinak by heslo dostal server,
+    ///     který nikdo nevybral.
+    /// - Returns: Co se nepodařilo a proč, pro uživatele. Taková připojení zůstala, jak byla.
+    public func assign(login: UUID?, to chosen: [ConnectionProfile]) -> [String] {
+        if let login, logins[login] == nil { return ["Vybrané přístupové údaje už tu nejsou, nic se nezměnilo."] }
+        var failures: [String] = []
+        profiles.together {
+            for seen in chosen where seen.kind != .web {
+                guard var profile = profiles[seen.id], profile.login != login else { continue }
+                guard profile.leads(like: seen) else {
+                    failures.append("\(profile.displayName): Adresa připojení se mezitím změnila, zkontroluj ji a zkus to znovu.")
+                    continue
+                }
+                do {
+                    let old = profile.login.flatMap { logins[$0] }
+                    profile.login = login
+                    if login == nil, let old {
+                        profile.username = old.username
+                        try profiles.save(profile)
+                        // Heslo z doby před přístupovými údaji by teď začalo znovu platit, aniž by o něm uživatel věděl.
+                        for kind in ConnectionProfile.secretKinds { try secrets.discard(for: profile.id, kind: kind) }
+                    } else {
+                        try save(profile)
+                    }
+                } catch {
+                    failures.append("\(profile.displayName): \(ConnectionExport.reason(error))")
+                }
+            }
+        }
+        return failures
+    }
+
     /// Kopie k otevření v editoru. Dokud ji `save(copy:of:)` neuloží, nikde není.
     public func copy(of profile: ConnectionProfile) -> ConnectionProfile {
         var copy = profile

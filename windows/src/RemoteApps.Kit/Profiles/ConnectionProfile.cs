@@ -12,6 +12,8 @@ public enum ProfileKind
     Windows,
     /// <summary>Terminál přes SSH.</summary>
     Ssh,
+    /// <summary>Odkaz na web. Nemá relaci ani přihlášení, otevře ho prohlížeč.</summary>
+    Web,
 }
 
 public static class ProfileKinds
@@ -20,6 +22,7 @@ public static class ProfileKinds
     {
         ProfileKind.Windows => 3389,
         ProfileKind.Ssh => 22,
+        ProfileKind.Web => 443,
         _ => 5900,
     };
 }
@@ -105,8 +108,26 @@ public sealed record ConnectionProfile
     public long? Order { get; init; }
     public bool IsFavorite { get; init; }
 
+    /// <summary>Vlastní ikona a barva, jména jako u <see cref="Kit.Folder"/>. Null je vzhled podle druhu; jméno z novější verze se
+    /// taky ukáže podle druhu, ale zůstane.</summary>
+    public string? Icon { get; init; }
+    /// <inheritdoc cref="Icon"/>
+    public string? Color { get; init; }
+
+    public FolderIcon? KnownIcon => Kit.Folder.Icons.FirstOrDefault(icon => icon.Name == Icon);
+    public FolderColor? KnownColor => Kit.Folder.Colors.FirstOrDefault(color => color.Name == Color);
+
+    /// <summary>Jen u SSH a Windows: přijme se jakýkoli klíč serveru nebo certifikát. Schválený klíč se přitom nemění, po vypnutí platí zase on.</summary>
+    public bool SkipsServerCheck { get; init; }
+
     /// <summary>Přístupové údaje. Když existují, platí místo vlastního účtu, klíče a hesla; viz <see cref="LoginStore.Resolve"/>.</summary>
     public Guid? Login { get; init; }
+
+    /// <summary>Název relace `tmux`, jen u SSH. Null je obyčejný terminál; viz <see cref="TmuxSession"/>.</summary>
+    public string? Tmux { get; init; }
+
+    /// <summary>Celá adresa webového odkazu. <see cref="Host"/> a <see cref="Port"/> jsou u něj jen odvozené.</summary>
+    public string? Url { get; init; }
 
     /// <summary>Starší aplikace by odkazům nerozuměla a připojila by se bez tunelu, proto takové připojení nesmí otevřít.</summary>
     internal int Schema => Login is null && SshTunnel is null ? 1 : 2;
@@ -121,6 +142,9 @@ public sealed record ConnectionProfile
     /// <summary>Vede na stejný server přes stejný tunel.</summary>
     internal bool LeadsLike(ConnectionProfile other) => Kind == other.Kind && Server == other.Server && TunnelId == other.TunnelId;
 
+    /// <summary>Liší se nanejvýš tím, kde a jak je vidět v seznamu. Otevřené připojení se kvůli tomu měnit nemusí.</summary>
+    public bool ConnectsLike(ConnectionProfile other) => this == other with { Folder = Folder, Order = Order, IsFavorite = IsFavorite, Icon = Icon, Color = Color };
+
     /// <summary>Čte a zapisuje <see cref="UsesDeviceKey"/> a <see cref="ImportedKey"/>, jak jsou v souboru.</summary>
     public SshLoginMethod SshLogin
     {
@@ -133,6 +157,9 @@ public sealed record ConnectionProfile
 
     public string DisplayName => Name.Length == 0 ? Host : Name;
     public Endpoint Endpoint => new(Host, Port);
+
+    /// <summary>Adresa, jak ji vidí uživatel: obvyklý port v ní není.</summary>
+    public string Address => Kind == ProfileKind.Web ? Url ?? "" : Port == Kind.DefaultPort() ? Host : Endpoint.ToString();
 
     /// <summary>Server, kterému patří uložené heslo.</summary>
     public string Server => Endpoint.ToString().ToLowerInvariant();
@@ -147,6 +174,7 @@ public sealed record ConnectionProfile
 
     public bool IsComplete => Kind switch
     {
+        ProfileKind.Web => WebLink.Parse(Url) is not null,
         _ when Host.Length == 0 || Port == 0 => false,
         // S přístupovými údaji se účet doplní při uložení.
         ProfileKind.Ssh => Username.Length > 0 || Login is not null,
@@ -161,15 +189,27 @@ public sealed record ConnectionProfile
         Host = Host.Trimmed(),
         Username = Username.Trimmed(),
         Tunnel = Tunnel is { } tunnel ? tunnel with { Host = tunnel.Host.Trimmed(), Username = tunnel.Username.Trimmed() } : null,
+        Url = Url?.Trimmed(),
     };
 
+    /// <summary>U odkazu odvodí server a port z adresy a zahodí přihlášení, klíč i tunel: nemá k čemu je použít, ani když je soubor
+    /// nese. Ostatní druhy nechá, jak jsou.</summary>
+    internal ConnectionProfile Normalized() => Kind == ProfileKind.Web && WebLink.Parse(Url) is { } link
+        ? this with
+        {
+            Host = link.DnsSafeHost, Port = (ushort)link.Port, Username = "", PictureMode = PictureMode.Standard, SharesClipboard = false,
+            Tunnel = null, SshTunnel = null, Login = null, ImportedKey = null, UsesDeviceKey = null,
+        }
+        : this;
+
     /// <summary>Jestli po úpravě přestalo platit uložené heslo. Nesmí se samo poslat jinému počítači nebo
-    /// účtu, než pro který ho uživatel zadal. Terminál ho posílá čitelné, plocha ne, takže heslo k jednomu nepatří druhému;
-    /// druh může změnit jen import.</summary>
+    /// účtu, než pro který ho uživatel zadal. Terminál ho posílá čitelné, plocha ne, takže heslo k jednomu nepatří druhému,
+    /// a odkaz heslo nemá; druh může změnit jen import.</summary>
     public bool InvalidatesPassword(ConnectionProfile old) =>
-        Server != old.Server || !TextRules.IsSameAccount(Username, old.Username) || (Kind == ProfileKind.Ssh) != (old.Kind == ProfileKind.Ssh);
+        Server != old.Server || !TextRules.IsSameAccount(Username, old.Username) || (Kind == ProfileKind.Ssh) != (old.Kind == ProfileKind.Ssh)
+        || (Kind == ProfileKind.Web) != (old.Kind == ProfileKind.Web);
 
     /// <summary>Jestli heslo uložené pro <paramref name="server"/> a <paramref name="username"/> patří tomuto připojení. Bez účtu
-    /// v připojení vyhoví každý.</summary>
-    internal bool Accepts(string server, string username) => server == Server && (Username.Length == 0 || TextRules.IsSameAccount(Username, username));
+    /// v připojení vyhoví každý, odkaz žádné heslo nemá.</summary>
+    internal bool Accepts(string server, string username) => Kind != ProfileKind.Web && server == Server && (Username.Length == 0 || TextRules.IsSameAccount(Username, username));
 }

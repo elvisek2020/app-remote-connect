@@ -119,6 +119,45 @@ public sealed class ProfileTests : IDisposable
         Assert.Equal("rozbité", Read("rozbity.json"));
     }
 
+    /// <summary>Položka z novější verze není poškozená. Poškozená se za novější vydávat nesmí a kopie pod jiným jménem položka není.</summary>
+    [Fact]
+    public void TellsNewerFilesFromDamagedOnes()
+    {
+        string Name(int number) => $"00000000-0000-4000-8000-{number:D12}.json";
+        string Item(int number, string from, string to) => SwiftSimple.Replace(SimpleName[..^5], Name(number)[..^5]).Replace(from, to);
+        Put(Name(1), Item(1, "\"schema\" : 1", "\"schema\" : 99"));
+        Put(Name(2), Item(2, "\"macScreenSharing\"", "\"budouci\""));
+        // Neznámý druh bez adresy, nesmyslný druh a cizí číslo.
+        Put(Name(3), Item(3, "\"macScreenSharing\"", "\"budouci\"").Replace("\"host\"", "\"hostitel\""));
+        Put(Name(4), Item(4, "\"macScreenSharing\"", "\"\""));
+        Put(Name(5), Item(6, "\"macScreenSharing\"", "\"budouci\""));
+        Put("novy.json", """{"schema": 99}""");
+        var store = Store();
+        Assert.Empty(store.Profiles);
+        Assert.Equal(6, store.UnreadableFiles.Count);
+        Assert.Equal([Name(1), Name(2)], store.NewerFiles.Order());
+        Assert.Null(Texts.NewerItems(0));
+        Assert.Equal("2 položky jsou z novější verze. Aktualizuj aplikaci.", Texts.NewerItems(2));
+    }
+
+    [Theory]
+    [InlineData("order", true), InlineData("favorite", true), InlineData("look", true), InlineData("folder", true)]
+    [InlineData("name", false), InlineData("port", false), InlineData("check", false)]
+    public void PlacementAndLookDoNotChangeTheConnection(string change, bool isSame)
+    {
+        var profile = ConnectionProfile.Create(ProfileKind.Ssh) with { Host = "pi", Username = "pi" };
+        Assert.Equal(isSame, profile.ConnectsLike(change switch
+        {
+            "order" => profile with { Order = 5 },
+            "favorite" => profile with { IsFavorite = true },
+            "look" => profile with { Icon = "server", Color = "red" },
+            "folder" => profile with { Folder = Guid.NewGuid() },
+            "name" => profile with { Name = "Jinak" },
+            "port" => profile with { Port = 23 },
+            _ => profile with { SkipsServerCheck = true },
+        }));
+    }
+
     [Fact]
     public void NeverOverwritesANewerFile()
     {
@@ -155,7 +194,6 @@ public sealed class ProfileTests : IDisposable
     [InlineData("\"port\" : 5900", "\"port\" : 70000")]
     [InlineData("\"port\" : 5900", "\"port\" : \"5900\"")]
     [InlineData("\"port\" : 5900,", "")]
-    [InlineData("macScreenSharing", "neznamy")]
     [InlineData("\"standard\"", "\"8k\"")]
     [InlineData("\"mac.local\"", "null")]
     [InlineData("\"mac.local\"", "1")]
@@ -164,6 +202,9 @@ public sealed class ProfileTests : IDisposable
     [InlineData("7B0C6C0E-6E0B-4B55-9E0D-6B0C2E0C9A01", "nic")]
     [InlineData("\"schema\" : 1", "\"schema\" : \"1\"")]
     public void RejectsNonsense(string old, string changed) => Assert.Throws<InvalidDataException>(() => Decode(SwiftSimple.Replace(old, changed)));
+
+    [Fact]
+    public void AnUnknownKindIsFromANewerVersion() => Assert.Throws<NewerProfileException>(() => Decode(SwiftSimple.Replace("macScreenSharing", "neznamy")));
 
     [Theory]
     [InlineData("")]

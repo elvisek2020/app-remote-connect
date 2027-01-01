@@ -61,6 +61,21 @@ public interface IResizableDesktop
     void Resize(DisplayRequest display);
 }
 
+public enum FolderSharing
+{
+    /// <summary>Nesdílí se, nebo o ní vzdálený počítač ještě nerozhodl.</summary>
+    None,
+    Shared,
+    /// <summary>Složka nejde otevřít, nebo ji vzdálený počítač odmítl. Relace běží bez ní.</summary>
+    Failed,
+}
+
+/// <summary>Vzdálený počítač, který vidí složku odsud jako disk (Windows přes RDP).</summary>
+public interface IFolderSharing
+{
+    FolderSharing SharedFolder { get; }
+}
+
 /// <summary>Vzdálený systém, kterému se posílají zámky klávesnice.</summary>
 public interface ILockKeys
 {
@@ -92,6 +107,9 @@ public interface ITerminalSession : IAsyncDisposable
 
     /// <summary>Sdělení k přihlášení, třeba že klíč nešel použít a stačilo heslo.</summary>
     string? Notice { get; }
+
+    /// <summary>Server přijal příkaz pro `tmux`, takže programy v něm výpadek přežijí.</summary>
+    bool IsInTmux { get; }
 }
 
 /// <summary>Otevře terminál. Chybu hlásí jako <see cref="ConnectionFailedException"/>.</summary>

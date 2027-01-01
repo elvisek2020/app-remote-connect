@@ -10,7 +10,8 @@ public abstract record SessionPrompt
     /// <param name="Username">Účet z profilu k předvyplnění; může být prázdný.</param>
     /// <param name="AsksForUsername">False u SSH a s přístupovými údaji: účet je daný a zadává se jen heslo.</param>
     /// <param name="Shared">Přístupové údaje, do kterých se heslo uloží. Používat je můžou i jiná připojení.</param>
-    public sealed record Login(CredentialRequest Request, string Username, bool AsksForUsername, SharedLogin? Shared = null) : SessionPrompt;
+    /// <param name="CanRemember">False u rychlého připojení: uložení se ani nenabízí.</param>
+    public sealed record Login(CredentialRequest Request, string Username, bool AsksForUsername, SharedLogin? Shared = null, bool CanRemember = true) : SessionPrompt;
 
     public sealed record Trust(TrustRequest Request) : SessionPrompt
     {
@@ -51,13 +52,26 @@ public sealed class LoginBroker
     /// <summary>Server schválený jen pro tuhle relaci. Platí i pro její obnovení, jiný klíč nebo certifikát už ne.</summary>
     private TrustRequest? _approvedOnce;
 
-    internal LoginBroker(ConnectionProfile profile, ISecretStore secrets, SynchronizationContext ui, ISshKeyStore? keys = null, LoginStore? logins = null)
+    internal LoginBroker(ConnectionProfile profile, ISecretStore secrets, SynchronizationContext ui, ISshKeyStore? keys = null, LoginStore? logins = null, bool isTemporary = false)
     {
         _profile = _resolved = profile;
         _secrets = secrets;
         _ui = ui;
         _keys = keys;
         _logins = logins;
+        IsTemporary = isTemporary;
+    }
+
+    /// <summary>Rychlé připojení mimo seznam: heslo se nikam neuloží a po konci relace nezůstane ani v paměti.</summary>
+    public bool IsTemporary { get; }
+
+    /// <summary>Převezme přihlášení, které prošlo v jiném okně téhož připojení, aby se na heslo nebylo potřeba ptát znovu. Heslo zůstane
+    /// jen v paměti a platí dál jen pro stejný server a účet: kdyby se účet mezitím změnil, zahodí ho <see cref="Resolve()"/>.</summary>
+    internal void TakeOver(LoginBroker other)
+    {
+        if (other._profile.Id != _profile.Id || !other._profile.LeadsLike(_profile)) return;
+        (_resolved, _shared, _savedBefore) = (other._resolved, other._shared, other._savedBefore);
+        (_verified, _verifiedPassphrase) = (other._verified, other._verifiedPassphrase);
     }
 
     /// <summary>Otázka, která čeká na odpověď, nebo null.</summary>
@@ -99,7 +113,7 @@ public sealed class LoginBroker
         // Účet přístupových údajů se při připojování nemění, ani kdyby okno poslalo jiný.
         if (prompt.Shared is not null) credentials = credentials is null ? null : credentials with { Username = prompt.Username };
         if (!Settle(prompt, credentials)) return;
-        if (credentials is not null) _entered = (credentials, remember);
+        if (credentials is not null) _entered = (credentials, remember && !IsTemporary);
         PendingChanged?.Invoke();
     }
 
@@ -194,7 +208,7 @@ public sealed class LoginBroker
             Reject();
         }
         if (automatic) Fail(new(FailureKind.AuthenticationFailed, request.PreviousFailure), answer);
-        else Ask(new SessionPrompt.Login(request, _resolved.Username, AsksForUsername: _shared is null && _profile.Kind != ProfileKind.Ssh, _shared), answer);
+        else Ask(new SessionPrompt.Login(request, _resolved.Username, AsksForUsername: _shared is null && _profile.Kind != ProfileKind.Ssh, _shared, CanRemember: !IsTemporary), answer);
     }
 
     private void Resolve(TrustRequest request, bool automatic, TaskCompletionSource<TrustAnswer> answer)
@@ -252,6 +266,7 @@ public sealed class LoginBroker
 
     private Credentials? Saved()
     {
+        if (IsTemporary) return null;
         SavedCredentials? saved;
         try
         {
@@ -299,6 +314,7 @@ public sealed class LoginBroker
 
     private string? Store(Credentials credentials, bool remember)
     {
+        if (IsTemporary) return null;
         try
         {
             if (_shared is not null)

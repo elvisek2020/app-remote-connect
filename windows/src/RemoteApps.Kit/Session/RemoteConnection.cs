@@ -179,6 +179,7 @@ public abstract class RemoteConnection<TSession> : IRemoteConnection where TSess
     private protected void SetState(SessionState state)
     {
         if (State == state) return;
+        if (Login.IsTemporary && state is SessionState.Idle or SessionState.Failed or SessionState.Ended) Login.Reset();
         State = state;
         StateChanged?.Invoke(state);
     }

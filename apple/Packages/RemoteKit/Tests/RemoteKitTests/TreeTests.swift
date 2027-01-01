@@ -50,6 +50,32 @@ struct ConnectionTreeTests {
         }
     }
 
+    @Test func searchesNamesAddressesAndFolders() {
+        let home = ConnectionFolder(name: "Domácí síť"), rack = ConnectionFolder(name: "Skříň", parent: home.id), lost = UUID()
+        let nas = ConnectionProfile(kind: .web, name: "Úložiště", folder: rack.id, url: "https://nas.example.com:5001/web")
+        let pi = ConnectionProfile(kind: .ssh, name: "Malina", host: "pi.local", username: "eva", folder: home.id)
+        let pc = ConnectionProfile(kind: .windows, host: "PC.local", port: 3390, folder: lost)
+        let tree = makeTree([home, rack], [nas, pi, pc])
+        func found(_ text: String) -> [UUID] { tree.search(text).map(\.id) }
+        // Bez ohledu na diakritiku a velikost, v názvu, adrese i nadřazených složkách. Výsledek je podle názvu.
+        #expect(found("uloziste") == [nas.id] && found("ÚLOŽ") == [nas.id] && found("u\u{301}loz") == [nas.id])
+        #expect(found("local") == [pi.id, pc.id] && found(":3390") == [pc.id] && found("5001/web") == [nas.id])
+        #expect(found("domaci") == [pi.id, nas.id] && found("skrin") == [nas.id])
+        // Všechna slova, v jakémkoli pořadí a každé klidně jinde.
+        #expect(found(" sit  malina ") == [pi.id] && found("malina skrin").isEmpty && found("eva").isEmpty)
+        // Slovo nesmí sednout přes hranici dvou údajů.
+        #expect(found("malinapi").isEmpty && found("").isEmpty && found(" \n").isEmpty)
+        // Obvyklý port v seznamu není, hledat ho ale jde.
+        #expect(pi.address == "pi.local" && found("pi.local:22") == [pi.id] && pc.address == "PC.local:3390")
+    }
+
+    @Test func listsAFolderWithItsSubfolders() {
+        let home = ConnectionFolder(name: "Doma"), rack = ConnectionFolder(name: "Skříň", parent: home.id), other = ConnectionFolder(name: "Jinde")
+        let a = ConnectionProfile(name: "a", host: "x", folder: home.id), b = ConnectionProfile(name: "b", host: "x", folder: rack.id)
+        let tree = makeTree([home, rack, other], [a, b, ConnectionProfile(name: "c", host: "x", folder: other.id), ConnectionProfile(name: "d", host: "x")])
+        #expect(tree.allProfiles(in: home.id).map(\.id) == [b.id, a.id] && tree.allProfiles(in: rack.id) == [b] && tree.allProfiles(in: UUID()).isEmpty)
+    }
+
     @Test func countsPathsAndFavorites() {
         let home = ConnectionFolder(name: "Doma"), rack = ConnectionFolder(name: "Skříň", parent: home.id), lost = ConnectionFolder(name: "Ztracená", parent: UUID())
         var star = ConnectionProfile(name: "b", host: "x", folder: rack.id)

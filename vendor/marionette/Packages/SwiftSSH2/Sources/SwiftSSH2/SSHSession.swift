@@ -28,10 +28,23 @@ public enum SSHError: Error, Sendable, Equatable {
     /// The server refused to open the channel (for a tunnel: it could not reach the destination).
     case channelRefused(String)
     case sftp(SFTPStatus)
+    /// RemoteApps: a download ended before the whole file had arrived.
+    case incompleteDownload
     case library(code: Int32, message: String)
     case disconnected
     /// The server did not answer in time, and the session was ended.
     case timedOut
+
+    /// RemoteApps: the connection, or the channel the call used, is gone: nothing more will work on it.
+    public var isConnectionLoss: Bool {
+        switch self {
+        case .transportClosed, .transportFailed, .disconnected, .timedOut: true
+        case .library(let code, _):
+            [LIBSSH2_ERROR_SOCKET_SEND, LIBSSH2_ERROR_SOCKET_RECV, LIBSSH2_ERROR_SOCKET_DISCONNECT, LIBSSH2_ERROR_BAD_SOCKET,
+             LIBSSH2_ERROR_CHANNEL_CLOSED, LIBSSH2_ERROR_CHANNEL_EOF_SENT].contains(code)
+        default: false
+        }
+    }
 }
 
 /// Status codes of the SFTP protocol that callers act on.
@@ -39,6 +52,8 @@ public enum SFTPStatus: Sendable, Equatable {
     case noSuchFile
     case permissionDenied
     case failure
+    /// RemoteApps: the server does not know the request.
+    case unsupported
     case other(code: UInt)
 
     init(code: UInt) {
@@ -46,6 +61,7 @@ public enum SFTPStatus: Sendable, Equatable {
         case 2: self = .noSuchFile
         case 3: self = .permissionDenied
         case 4: self = .failure
+        case 8: self = .unsupported
         default: self = .other(code: code)
         }
     }
@@ -181,6 +197,14 @@ public final class SSHSession: @unchecked Sendable {
 
     private static let libraryReady: Bool = libssh2_init(0) == 0
 
+    /// RemoteApps: the host keys to ask for, in order. A server usually has several, and a remembered
+    /// one is only recognised if the server presents the same one again, so neither the order nor the
+    /// names may ever change; libssh2 reorders its own list. Certificates are left out, because every
+    /// renewal would look like a changed key.
+    static let hostKeyAlgorithms = [
+        "ecdsa-sha2-nistp256", "ecdsa-sha2-nistp384", "ecdsa-sha2-nistp521", "ssh-ed25519", "rsa-sha2-512", "rsa-sha2-256",
+    ]
+
     private init(transport: any SSHTransport) {
         self.transport = transport
         queue = DispatchQueue(label: "llc.turing.SwiftSSH2.session")
@@ -241,6 +265,9 @@ public final class SSHSession: @unchecked Sendable {
             }
             session.session = created
             libssh2_session_set_blocking(created, 0)
+            guard libssh2_session_method_pref(created, LIBSSH2_METHOD_HOSTKEY, Self.hostKeyAlgorithms.joined(separator: ",")) == 0 else {
+                throw SSHError.library(code: session.lastError(), message: session.lastErrorMessage())
+            }
             // libssh2 insists on a socket to mark non-blocking; all real I/O goes through the callbacks.
             session.placeholderSocket = socket(AF_UNIX, SOCK_STREAM, 0)
 

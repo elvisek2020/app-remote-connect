@@ -1,5 +1,5 @@
 #!/bin/bash
-# Testy terminálu proti OpenSSH v Dockeru.
+# Testy terminálu a souborů proti OpenSSH v Dockeru (je v něm i tmux) a proti serveru rude.py, který se chová hůř.
 #   test.sh          spustí server a testy balíčku RemoteKit
 #   test.sh windows  spustí server a testy terminálu pro Windows; další parametry dostane `dotnet test`
 #   test.sh serve    nechá server běžet na portu 12222 a vypíše heslo

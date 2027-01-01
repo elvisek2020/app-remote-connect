@@ -29,6 +29,7 @@ internal sealed class MacConnection
     private ServerInit? _serverInit;
     /// <summary>Od kdy čtení čeká na bajty; 0, když nečeká.</summary>
     private long _waitingSince;
+    private long _received;
 
     public MacConnection(Stream stream, TimeProvider time)
     {
@@ -41,6 +42,9 @@ internal sealed class MacConnection
 
     /// <summary>Jak dlouho od Macu nic nepřišlo. Čas, kdy si pro bajty nikdo nejde, se nepočítá: to nemlčí Mac.</summary>
     public TimeSpan Silence => Volatile.Read(ref _waitingSince) is var since and not 0 ? _time.GetElapsedTime(since) : TimeSpan.Zero;
+
+    /// <summary>Všechny bajty přijaté ze sítě.</summary>
+    public long Received => Volatile.Read(ref _received);
 
     // Navázání
 
@@ -229,5 +233,7 @@ internal sealed class MacConnection
         finally { Volatile.Write(ref _waitingSince, 0); }
         if (count == 0) throw new EndOfStreamException();
         _wire.Advance(count);
+        // Čte vždycky jen jeden, takže stačí, aby hodnotu viděli ostatní.
+        Volatile.Write(ref _received, _received + count);
     }
 }

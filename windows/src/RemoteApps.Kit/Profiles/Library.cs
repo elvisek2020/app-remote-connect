@@ -36,6 +36,11 @@ public sealed partial class Library
 
     /// <summary>Soubory, které se nepodařilo přečíst.</summary>
     public IReadOnlyList<string> UnreadableFiles => [.. Folders.UnreadableFiles, .. Profiles.UnreadableFiles, .. Logins.UnreadableFiles, .. Tunnels.UnreadableFiles];
+    /// <summary>Kolik z nich je položek z novější verze aplikace. Tahle je neukáže ani nepřepíše.</summary>
+    public int NewerItems => Folders.NewerFiles.Count + Profiles.NewerFiles.Count + Logins.NewerFiles.Count + Tunnels.NewerFiles.Count;
+    /// <summary>Soubory, které jsou opravdu poškozené.</summary>
+    public IReadOnlyList<string> DamagedFiles =>
+        [.. Folders.UnreadableFiles.Except(Folders.NewerFiles), .. Profiles.UnreadableFiles.Except(Profiles.NewerFiles), .. Logins.UnreadableFiles.Except(Logins.NewerFiles), .. Tunnels.UnreadableFiles.Except(Tunnels.NewerFiles)];
 
     /// <summary>Současné uspořádání seznamu. Počítá se pokaždé znovu.</summary>
     public LibraryTree Tree => new(Folders.Folders, Profiles.Profiles);
@@ -204,6 +209,46 @@ public sealed partial class Library
             });
         }
         Folders.Delete(folder.Id);
+    }
+
+    // Nové připojení a údaje celé složky
+
+    /// <summary>Nové připojení k úpravě v editoru. Když všechna stejného druhu v téže složce používají tytéž přístupové údaje,
+    /// předvyplní i je; rozhodne až uživatel, který je v editoru uvidí.</summary>
+    /// <param name="folder">Složka, ve které vzniká; null je žádná.</param>
+    public ConnectionProfile New(ProfileKind kind, Guid? folder)
+    {
+        List<Guid?> logins = folder is null ? [] : [.. Tree.ProfilesIn(folder).Where(profile => profile.Kind == kind).Select(profile => Logins.Of(profile)?.Id).Distinct()];
+        return ConnectionProfile.Create(kind) with { Folder = folder, Login = logins.Count == 1 ? logins[0] : null };
+    }
+
+    /// <summary>Přiřadí přístupové údaje připojením, která uživatel vybral. Každé dostane vlastní odkaz, složka si nic nepamatuje.</summary>
+    /// <param name="login">Null údaje odebere. Zůstane jméno účtu a na heslo se aplikace zeptá jako po smazání údajů.</param>
+    /// <returns>Co se nepodařilo a proč. Taková připojení zůstala, jak byla.</returns>
+    public IReadOnlyList<string> Assign(SharedLogin? login, IEnumerable<Guid> profiles)
+    {
+        List<string> failures = [];
+        Profiles.Together(() =>
+        {
+            foreach (var profile in profiles.Select(Profiles.Find).OfType<ConnectionProfile>().Where(profile => profile.Kind != ProfileKind.Web && profile.Login != login?.Id))
+            {
+                try
+                {
+                    if (login is null && Logins.Of(profile) is { } old)
+                    {
+                        // Heslo z doby před přístupovými údaji by teď začalo znovu platit, aniž by o něm uživatel věděl.
+                        Secrets.Delete(profile.Id);
+                        Profiles.Save(profile with { Username = old.Username, Login = null });
+                    }
+                    else Profiles.Save(profile with { Login = login?.Id });
+                }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException or SecretStoreException or NewerProfileException)
+                {
+                    failures.Add($"{profile.DisplayName}: {error.Message}");
+                }
+            }
+        });
+        return failures;
     }
 
     // Duplikování

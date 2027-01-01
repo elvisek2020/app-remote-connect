@@ -6,18 +6,20 @@ namespace RemoteApps.Kit;
 /// v počítači není.</param>
 /// <param name="WithoutLogin">Připojení a tunely, které se odpojí od přístupových údajů a zbyde jim jen jméno účtu, protože by se
 /// jinak cizí soubor dostal k uloženému heslu.</param>
+/// <param name="Checked">Připojení, která se uloží bez volby neověřovat server, i když ji v souboru nebo dosud měla.</param>
 /// <param name="WithoutTunnel">Zdejší připojení, kterým dál bude chybět tunel, i když soubor jeho kopii nese.</param>
 public sealed record ImportPreview(
-    int Folders, int Logins, int Tunnels, int Keys, int Passwords, int WithoutKey, int WithoutLogin, IReadOnlyList<string> WithoutTunnel,
+    int Folders, int Logins, int Tunnels, int Keys, int Passwords, int WithoutKey, int WithoutLogin, int Checked, IReadOnlyList<string> WithoutTunnel,
     IReadOnlyDictionary<ImportSkip, int> Skipped);
 
 /// <param name="Kept">Stávající připojení, která zůstala beze změny.</param>
 /// <param name="WithoutKey"><inheritdoc cref="ImportPreview" path="/param[@name='WithoutKey']"/></param>
 /// <param name="WithoutLogin"><inheritdoc cref="ImportPreview" path="/param[@name='WithoutLogin']"/></param>
+/// <param name="Checked"><inheritdoc cref="ImportPreview" path="/param[@name='Checked']"/></param>
 /// <param name="WithoutTunnel"><inheritdoc cref="ImportPreview" path="/param[@name='WithoutTunnel']"/></param>
 /// <param name="Failures">Co se nepodařilo uložit a proč.</param>
 public sealed record ImportResult(
-    int Added, int Overwritten, int Kept, int Folders, int Logins, int Tunnels, int Keys, int Passwords, int WithoutKey, int WithoutLogin,
+    int Added, int Overwritten, int Kept, int Folders, int Logins, int Tunnels, int Keys, int Passwords, int WithoutKey, int WithoutLogin, int Checked,
     IReadOnlyList<string> WithoutTunnel, IReadOnlyList<string> Failures);
 
 /// <summary>Přečtený a ověřený export a co by se z něj uložilo. Dokud se nezavolá <see cref="Apply"/>, nic se nemění.
@@ -178,6 +180,15 @@ public sealed class ImportPlan
     /// <summary>Položka smí na přístupové údaje ukazovat, když jsou bezpečné, nebo když je stejně používá už teď.</summary>
     private static bool KeepsLogin(Guid id, Guid? login, HashSet<Guid> safe, HashSet<Guid> linked) => login is not { } known || safe.Contains(known) || linked.Contains(id);
 
+    /// <summary>Jestli se připojení uloží s volbou neověřovat server a jestli o ni tím přijde. Ze souboru se nebere nikdy: zůstane,
+    /// jen když ji má zdejší připojení na stejném serveru.</summary>
+    private (bool Skips, bool IsLost) ServerCheck(ConnectionProfile profile)
+    {
+        var here = _library.Profiles.Find(profile.Id);
+        var skips = here is { SkipsServerCheck: true } && here.Kind == profile.Kind && here.Server == profile.Server;
+        return (skips, !skips && (profile.SkipsServerCheck || here is { SkipsServerCheck: true }));
+    }
+
     /// <param name="overwrite">Přepsat stávající připojení, jejich složky, přístupové údaje a tunely.</param>
     /// <exception cref="SecretStoreException">Klíče v tomto počítači nejdou přečíst.</exception>
     public ImportPreview Preview(bool overwrite)
@@ -232,6 +243,7 @@ public sealed class ImportPlan
             passwords,
             usedKeys.Count(key => key is { } id && !usable.Contains(id)),
             choice.Profiles.Count(profile => !KeepsLogin(profile.Id, profile.Login, safe, linked)) + choice.Tunnels.Count(tunnel => !KeepsLogin(tunnel.Id, tunnel.Login, safe, linked)),
+            choice.Profiles.Count(profile => ServerCheck(profile).IsLost),
             [.. WithoutTunnel(tunnels).Where(profile => !profiles.ContainsKey(profile.Id)).Select(profile => profile.DisplayName)],
             skipped);
     }
@@ -320,7 +332,7 @@ public sealed class ImportPlan
                 if (Try($"Složka {folder.Name}", () => _library.Folders.Restore(folder))) savedFolders++;
         });
 
-        int added = 0, overwritten = 0, savedPasswords = 0;
+        int added = 0, overwritten = 0, savedPasswords = 0, checkedAgain = 0;
         Dictionary<Guid, ConnectionProfile> imported = [];
         _library.Profiles.Together(() =>
         {
@@ -330,11 +342,14 @@ public sealed class ImportPlan
                 var profile = method is SshLoginMethod.ImportedKey or null ? original with { SshLogin = method ?? new SshLoginMethod.Password() } : original;
                 var keepsLogin = KeepsLogin(profile.Id, profile.Login, safe, linked);
                 if (!keepsLogin) profile = profile with { Login = null };
+                (var skipsCheck, var losesSkip) = ServerCheck(original);
+                profile = profile with { SkipsServerCheck = skipsCheck };
                 var isNew = _library.Profiles.Find(profile.Id) is null;
                 if (!Try($"Připojení {profile.DisplayName}", () => _library.Profiles.Save(profile))) continue;
                 // Účet mohl při uložení přijít z přístupových údajů.
                 imported[profile.Id] = _library.Profiles.Find(profile.Id)!;
                 if (isNew) added++; else overwritten++;
+                if (losesSkip) checkedAgain++;
                 if (!keepsLogin) withoutLogin++;
                 if (method is null) withoutKey++;
             }
@@ -352,7 +367,7 @@ public sealed class ImportPlan
                 }
             }
         });
-        return new(added, overwritten, overwrite ? 0 : Existing.Count, savedFolders, logins.Count, savedTunnels, savedKeys, savedPasswords, withoutKey, withoutLogin,
+        return new(added, overwritten, overwrite ? 0 : Existing.Count, savedFolders, logins.Count, savedTunnels, savedKeys, savedPasswords, withoutKey, withoutLogin, checkedAgain,
             [.. WithoutTunnel([]).Select(profile => profile.DisplayName)], failures);
     }
 

@@ -25,14 +25,18 @@ public partial class LibraryWindow : Window
         App.Current.Folders.Changed += Refresh;
         App.Current.Logins.Changed += Refresh;
         App.Current.SessionsChanged += Refresh;
+        App.Current.Updates.Changed += ShowUpdate;
+        ShowUpdate();
         Closed += (_, _) =>
         {
             App.Current.Profiles.Changed -= Refresh;
             App.Current.Folders.Changed -= Refresh;
             App.Current.Logins.Changed -= Refresh;
             App.Current.SessionsChanged -= Refresh;
+            App.Current.Updates.Changed -= ShowUpdate;
         };
         Loaded += (_, _) => FocusSelection();
+        ContentRendered += (_, _) => App.Current.TellAboutSettings(this);
         Activated += (_, _) => { if (_needsFocus) FocusSelection(); };
         _dragTimer.Tick += OnDragTick;
         DropLayer.LostMouseCapture += (_, _) => EndDrag();
@@ -46,7 +50,7 @@ public partial class LibraryWindow : Window
         ShowBanner();
     }
 
-    private void ShowBanner() => Show(Banner, List.HasItems && ActualHeight >= LowestWithBanner);
+    private void ShowBanner() => Show(Banner, List.HasItems && !IsSearching && ActualHeight >= LowestWithBanner);
     private static void Show(UIElement element, bool isVisible) => element.Visibility = isVisible ? Visibility.Visible : Visibility.Collapsed;
 
     private List<object> Rows => (List<object>)List.ItemsSource;
@@ -56,7 +60,7 @@ public partial class LibraryWindow : Window
     private void Refresh()
     {
         var app = App.Current;
-        var rows = LibraryRows.Of(app);
+        var rows = LibraryRows.Of(app, SearchedText);
         if (List.ItemsSource is not List<object> old || !old.SequenceEqual(rows))
         {
             // Fokus okna, ne klávesnice: ta je v okně relace, ale po návratu mají šipky fungovat dál.
@@ -70,16 +74,20 @@ public partial class LibraryWindow : Window
         var isFiltered = app.Settings.ShowsOnlyFavorites;
         var isEmpty = app.Profiles.Profiles.Count + app.Folders.Folders.Count == 0;
         Show(Empty, isEmpty);
-        Show(NoFavorites, !isEmpty && isFiltered && rows.Count == 0);
-        Show(FilterBar, !isEmpty && isFiltered);
+        Show(SearchField, !isEmpty);
+        Show(NoFavorites, !isEmpty && isFiltered && !IsSearching && rows.Count == 0);
+        Show(NoResults, !isEmpty && IsSearching && rows.Count == 0);
+        Show(FilterBar, !isEmpty && isFiltered && !IsSearching);
         Show(List, rows.Count > 0);
         foreach (var button in new UIElement[] { FavoritesButton, EditButton, DeleteButton, ConnectButton }) Show(button, !isEmpty);
         FavoritesButton.IsChecked = isFiltered;
         ExportItem.IsEnabled = !isEmpty || app.Logins.Logins.Count + app.Library.Tunnels.Tunnels.Count > 0;
         ShowBanner();
         ShowSelection();
-        var unreadable = app.Library.UnreadableFiles;
-        Unreadable.Text = unreadable.Count == 0 ? "" : $"Nešlo načíst: {string.Join(", ", unreadable)}";
+        var (newer, damaged) = (app.Library.NewerItems, app.Library.DamagedFiles);
+        Unreadable.Text = string.Join('\n', new[] { Texts.NewerItems(newer), damaged.Count == 0 ? null : $"Nešlo načíst: {string.Join(", ", damaged)}" }.Where(text => text is not null));
+        // Pole zmizelo i s textem, který by po přidání prvního připojení zase začal platit.
+        if (isEmpty) Search.Clear();
     }
 
     /// <summary>Tentýž řádek v novém seznamu. Co zmizelo ve sbalené složce, zastoupí její záhlaví.</summary>
@@ -131,6 +139,7 @@ public partial class LibraryWindow : Window
     private void ShowSelection()
     {
         ConnectButton.IsEnabled = Selected is not null;
+        ConnectButton.Content = OpenTitle(Selected?.Profile);
         // Oblíbené a připojení bez složky nic, co by šlo upravit nebo smazat, nemají.
         EditButton.IsEnabled = DeleteButton.IsEnabled = Selected is not null || SelectedHeader?.Folder is not null;
         var what = SelectedHeader is null ? "připojení" : "složku";
@@ -146,7 +155,84 @@ public partial class LibraryWindow : Window
         Open();
     }
 
+    /// <summary>K odkazu se nepřipojuje.</summary>
+    private static string OpenTitle(ConnectionProfile? profile) => profile?.Kind == ProfileKind.Web ? "_Otevřít" : "_Připojit";
+
+    // Hledání
+
+    private string SearchedText => Search.Text.Trimmed();
+    private bool IsSearching => SearchedText.Length > 0;
+
+    private void OnSearchChanged(object sender, TextChangedEventArgs e)
+    {
+        Show(SearchHint, Search.Text.Length == 0);
+        Refresh();
+        if (!IsSearching)
+        {
+            if (List.SelectedItem is { } selected) List.ScrollIntoView(selected);
+            return;
+        }
+        if (List.HasItems)
+        {
+            // Enter má připojit první výsledek, ne ten, který zbyl z předchozího písmene.
+            List.SelectedIndex = 0;
+            List.ScrollIntoView(List.SelectedItem);
+            return;
+        }
+        Show(ConnectToSearched, QuickAddress.IsLikely(SearchedText));
+        // Text místo řetězce: podtržítko v adrese by tlačítko bralo jako přístupovou klávesu.
+        ConnectToSearched.Content = new TextBlock { Text = $"Připojit k {SearchedText}…", TextTrimming = System.Windows.TextTrimming.CharacterEllipsis };
+        ConnectionWindow.Announce(NoResultsTitle);
+    }
+
+    /// <summary>Výsledky se procházejí bez odchodu z pole, takže jde rovnou psát dál.</summary>
+    private void OnSearchKeyDown(object sender, KeyEventArgs e)
+    {
+        if (Keyboard.Modifiers != ModifierKeys.None) return;
+        switch (e.Key)
+        {
+            case Key.Enter when IsSearching && Selected is not null: Connect(); break;
+            case Key.Enter when NoResults.IsVisible && ConnectToSearched.IsVisible: QuickConnect(SearchedText); break;
+            case Key.Down when !IsSearching: FocusSelection(); break;
+            case Key.Down: Step(1); break;
+            case Key.Up when IsSearching: Step(-1); break;
+            default: return;
+        }
+        e.Handled = true;
+
+        void Step(int by)
+        {
+            if (!List.HasItems) return;
+            List.SelectedIndex = Math.Clamp(List.SelectedIndex + by, 0, List.Items.Count - 1);
+            List.ScrollIntoView(List.SelectedItem);
+        }
+    }
+
+    private void OnConnectToSearched(object sender, RoutedEventArgs e) => QuickConnect(SearchedText);
+
     // Klávesnice
+
+    protected override void OnPreviewKeyDown(KeyEventArgs e)
+    {
+        base.OnPreviewKeyDown(e);
+        // Při tažení patří klávesy jemu.
+        if (e.Handled || _dragged is not null) return;
+        switch (e.Key, Keyboard.Modifiers)
+        {
+            case (Key.F or Key.K, ModifierKeys.Control) when SearchField.IsVisible:
+                Search.Focus();
+                Search.SelectAll();
+                break;
+            case (Key.K, ModifierKeys.Control | ModifierKeys.Shift): QuickConnect(""); break;
+            case (Key.OemComma, ModifierKeys.Control): ShowSettings(); break;
+            case (Key.Escape, ModifierKeys.None) when Search.IsKeyboardFocused || IsSearching:
+                Search.Clear();
+                FocusSelection();
+                break;
+            default: return;
+        }
+        e.Handled = true;
+    }
 
     private void OnListKeyDown(object sender, KeyEventArgs e)
     {
@@ -236,6 +322,7 @@ public partial class LibraryWindow : Window
     /// <summary>Rozbalí všechno nad položkou a vypne filtr, který by ji skryl.</summary>
     private void Uncover(Guid? folder, bool isFavorite = false)
     {
+        Search.Clear();
         if (!isFavorite) SetFavoritesOnly(false);
         List<Guid> above = [];
         var tree = App.Current.Library.Tree;
@@ -245,7 +332,13 @@ public partial class LibraryWindow : Window
 
     // Oblíbené
 
-    private void OnFavoritesOnly(object sender, RoutedEventArgs e) => SetFavoritesOnly(FavoritesButton.IsChecked == true);
+    private void OnFavoritesOnly(object sender, RoutedEventArgs e)
+    {
+        var isOn = FavoritesButton.IsChecked == true;
+        // Hledá se ve všech, takže by stisk hvězdy nic neukázal.
+        Search.Clear();
+        SetFavoritesOnly(isOn);
+    }
 
     private void OnShowAll(object sender, RoutedEventArgs e)
     {
@@ -317,7 +410,8 @@ public partial class LibraryWindow : Window
     {
         var library = App.Current.Library;
         var profile = row.Profile;
-        menu.Add(Item("_Připojit", Connect, "Enter"));
+        menu.Add(Item(OpenTitle(profile), Connect, "Enter"));
+        if (profile.Kind == ProfileKind.Ssh && Texts.Limitation(profile) is null) menu.Add(Item("Sou_bory…", () => App.Current.OpenFiles(profile)));
         menu.Add(Item("_Upravit…", Edit, "F2"));
         menu.Add(Item("_Duplikovat…", Duplicate, "Ctrl+D"));
         menu.Add(new Separator());
@@ -341,6 +435,8 @@ public partial class LibraryWindow : Window
         var tree = library.Tree;
         menu.Add(Item("_Upravit složku…", Edit, "F2"));
         if (row.Level < LibraryTree.DeepestLevel) menu.Add(Item("_Nová podsložka…", () => NewFolder(folder.Id)));
+        menu.Add(Item("Nastavit _přístupové údaje…", () => new FolderLoginWindow(folder) { Owner = this }.ShowDialog(),
+            isEnabled: tree.Find(folder.Id)!.AllProfiles.Any(profile => profile.Kind != ProfileKind.Web)));
         menu.Add(new Separator());
         menu.Add(MoveMenu("Nejvyšší úroveň", row.Parent, target => tree.CanMove(folder.Id, target), target => Move(folder, target)));
         AddShifts(menu);
@@ -389,6 +485,7 @@ public partial class LibraryWindow : Window
 
     private void OnMore(object sender, RoutedEventArgs e)
     {
+        LockItem.IsEnabled = App.Current.Lock.Options.IsOn;
         MoreButton.ContextMenu.PlacementTarget = MoreButton;
         MoreButton.ContextMenu.IsOpen = true;
     }
@@ -399,19 +496,45 @@ public partial class LibraryWindow : Window
     private void OnImport(object sender, RoutedEventArgs e)
     {
         var dialog = new OpenFileDialog { Title = "Vyber soubor s připojeními", Filter = $"Připojení RemoteApps|*{ExportFile.Extension}|Všechny soubory|*.*" };
-        if (dialog.ShowDialog(this) != true) return;
+        if (dialog.ShowDialog(this) == true) Import(dialog.FileName);
+    }
+
+    /// <summary>Otevře soubor s připojeními; cestu mohlo předat i druhé spuštění aplikace. Nic se neuloží, dokud to uživatel nepotvrdí.</summary>
+    internal void Import(string path)
+    {
         ExportFile file;
-        try { file = ExportFile.ReadFile(dialog.FileName); }
+        try { file = ExportFile.ReadFile(path); }
         catch (Exception error) when (error is ExportException or IOException or UnauthorizedAccessException)
         {
             MessageBox.Show(this, error.Message, "Soubor nejde otevřít", MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
         var (before, wasEmpty) = (List.ItemsSource, !List.HasItems);
-        new ImportWindow(file, dialog.SafeFileName) { Owner = this }.ShowDialog();
+        new ImportWindow(file, Path.GetFileName(path)) { Owner = this }.ShowDialog();
         if (ReferenceEquals(List.ItemsSource, before)) return;
         // Složky se ukládají dřív než připojení, takže by v dosud prázdném seznamu zůstala vybraná složka.
         Select(wasEmpty ? List.Items.OfType<ProfileRow>().FirstOrDefault() : null);
+    }
+
+    private void OnSettings(object sender, RoutedEventArgs e) => ShowSettings();
+    private void ShowSettings() => new SettingsWindow { Owner = this }.ShowDialog();
+    private void OnLock(object sender, RoutedEventArgs e) => App.Current.Lock.Lock();
+
+    // Nová verze
+
+    private void OnCheckUpdates(object sender, RoutedEventArgs e) => _ = App.Current.Updates.CheckAsync(isAutomatic: false);
+    private void OnUpdateDownload(object sender, RoutedEventArgs e) => App.Current.Updates.Download();
+    private void OnUpdateLater(object sender, RoutedEventArgs e) => App.Current.Updates.Dismiss();
+
+    private void ShowUpdate()
+    {
+        var news = App.Current.Updates.News;
+        Show(UpdateBar, news is not null);
+        if (news is null) return;
+        UpdateText.Text = news.Text;
+        Show(UpdateDownload, news.Release is not null);
+        UpdateLater.Content = news.Release is null ? "Zavřít" : "Později";
+        ConnectionWindow.Announce(UpdateText);
     }
 
     private void OnAbout(object sender, RoutedEventArgs e) => new AboutWindow { Owner = this }.ShowDialog();
@@ -431,9 +554,10 @@ public partial class LibraryWindow : Window
     private void OnAddMac(object sender, RoutedEventArgs e) => Add(ProfileKind.MacScreenSharing);
     private void OnAddWindows(object sender, RoutedEventArgs e) => Add(ProfileKind.Windows);
     private void OnAddSsh(object sender, RoutedEventArgs e) => Add(ProfileKind.Ssh);
+    private void OnAddWeb(object sender, RoutedEventArgs e) => Add(ProfileKind.Web);
 
     /// <summary>Kdo stojí na složce, chce nejspíš přidávat do ní; v editoru to jde změnit.</summary>
-    private void Add(ProfileKind kind) => Add(new ProfileEditor(ConnectionProfile.Create(kind) with { Folder = SelectedHeader?.Folder?.Id }, isNew: true));
+    private void Add(ProfileKind kind) => Add(new ProfileEditor(App.Current.Library.New(kind, SelectedHeader?.Folder?.Id), isNew: true));
 
     private void Duplicate()
     {
@@ -447,6 +571,15 @@ public partial class LibraryWindow : Window
         Uncover(App.Current.Library.Tree.FolderOf(added)?.Folder.Id, added.IsFavorite);
         // Připojit se má to, co uživatel právě přidal.
         Select(Rows.OfType<ProfileRow>().LastOrDefault(row => row.Profile.Id == added.Id));
+    }
+
+    private void OnQuickConnect(object sender, RoutedEventArgs e) => QuickConnect("");
+
+    /// <param name="address">Předvyplněná adresa, třeba z hledání.</param>
+    private void QuickConnect(string address)
+    {
+        var window = new QuickConnectWindow(address) { Owner = this };
+        if (window.ShowDialog() == true && window.Target is { } target) App.Current.Open(target);
     }
 
     private void Connect()
@@ -467,8 +600,9 @@ public partial class LibraryWindow : Window
     {
         if (Selected is { Profile: var profile })
         {
-            var password = App.Current.Logins.Of(profile) is { } login ? $"Přístupové údaje {login.Name} zůstanou." : "Smaže se i uložené heslo.";
-            if (Dialog.Confirms(this, $"Smazat připojení {profile.DisplayName}?\n\n{password}", "Smazat připojení")) App.Current.Delete(this, profile);
+            var password = profile.Kind == ProfileKind.Web ? "" : App.Current.Logins.Of(profile) is { } login ? $"\n\nPřístupové údaje {login.Name} zůstanou." : "\n\nSmaže se i uložené heslo.";
+            var transfers = App.Current.IsTransferring(profile.Id) ? "\n\nV okně Soubory se ještě něco přenáší. Zavře se a zbylé přenosy se zruší." : "";
+            if (Dialog.Confirms(this, $"Smazat připojení {profile.DisplayName}?{password}{transfers}", "Smazat připojení")) App.Current.Delete(this, profile);
         }
         else if (SelectedHeader is { Folder: { } folder } header)
         {

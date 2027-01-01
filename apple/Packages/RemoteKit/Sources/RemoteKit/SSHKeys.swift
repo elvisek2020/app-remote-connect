@@ -52,6 +52,10 @@ public enum SSHKeyImportError: Error, LocalizedError, Equatable {
     case compressedPoint
     case passphrase
     case duplicate(name: String)
+    /// Soubor tu není, nebo ho nejde přečíst.
+    case missing
+    /// Chráněný klíč, o kterém soubor bez hesla nic neřekne.
+    case sealed
 
     public var errorDescription: String? {
         switch self {
@@ -65,6 +69,8 @@ public enum SSHKeyImportError: Error, LocalizedError, Equatable {
         case .cipher: "Klíč je zašifrovaný způsobem, který aplikace neumí. Na počítači, kde ho máš, spusť ssh-keygen -p -f a cestu ke klíči, a pak ho importuj znovu."
         case .compressedPoint: "Klíč má zkráceně zapsanou veřejnou část a tu SSH servery nepřijímají. Na počítači, kde ho máš, spusť ssh-keygen -p -f a cestu ke klíči, a pak ho importuj znovu."
         case .passphrase: "Heslo ke klíči nesouhlasí, nebo je klíč zašifrovaný způsobem, který aplikace neumí."
+        case .missing: "Soubor tu není, nebo ho nejde přečíst."
+        case .sealed: "Klíč je chráněný heslem a bez něj nejde poznat, který to je. Importuj ho ručně."
         case .duplicate(let name): "Tento klíč už v aplikaci je pod názvem \(name)."
         }
     }
@@ -183,6 +189,15 @@ public struct SSHKeyFile: Sendable, Equatable {
                 ) == 1
             }
         }
+    }
+
+    /// Chráněný klíč k uložení bez hesla. Otevřít ho nejde, takže zbývá porovnat, co je v souboru čitelné.
+    /// - Parameter publicKey: Nil, když ho kromě souboru nikdo neuvádí.
+    func locked(id: UUID = UUID(), name: String, publicKey: Data?) -> ImportedSSHKey? {
+        guard let key = openPublicKey ?? publicKey, publicKey ?? key == key, let algorithm = Self.algorithm(of: key) else { return nil }
+        return ImportedSSHKey(
+            info: SSHKeyInfo(id: id, name: name.isEmpty ? "SSH klíč" : name, algorithm: algorithm, publicKey: key, asksForPassphrase: true), file: contents, passphrase: nil
+        )
     }
 
     /// Otevře klíč a připraví ho k uložení. Heslo se ukládá, jen když si to uživatel přeje.

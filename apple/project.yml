@@ -46,7 +46,7 @@ targets:
         NSHumanReadableCopyright: © 2027 ElvisEK
         CFBundleDevelopmentRegion: cs
         NSLocalNetworkUsageDescription: "RemoteApps se přes místní síť připojuje k tvým počítačům."
-        NSFaceIDUsageDescription: "Před exportem hesel a SSH klíčů se ověří, že jsi to ty."
+        NSFaceIDUsageDescription: "Ověří, že jsi to ty: při odemčení aplikace, změně zámku a před exportem hesel a SSH klíčů."
         UTExportedTypeDeclarations:
           - UTTypeIdentifier: cz.elvisek.remoteapps.export
             UTTypeDescription: Připojení RemoteApps
@@ -61,7 +61,8 @@ targets:
         LSSupportsOpeningDocumentsInPlace: true
         UILaunchScreen: {}
         UIApplicationSceneManifest:
-          UIApplicationSupportsMultipleScenes: false
+          # Jestli se víc oken opravdu používá, rozhoduje volba v Nastavení. iPhone má vždycky jedno.
+          UIApplicationSupportsMultipleScenes: true
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         "UISupportedInterfaceOrientations~ipad": [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
     settings:

@@ -22,7 +22,7 @@ extension ConnectionProfile: SecretOwner {
     static let secretKinds: [SecretKind] = [.screenSharing, .ssh]
 
     func accepts(_ credentials: Credentials, kind: SecretKind) -> Bool {
-        // Terminál žádné heslo k ploše nemá a plocha žádné k SSH.
+        // Terminál žádné heslo k ploše nemá, plocha žádné k SSH a odkaz žádné vůbec.
         guard kind == (self.kind == .ssh ? .ssh : .screenSharing), let server = server(for: kind) else { return false }
         return credentials.server == server && (username.isEmpty || username == credentials.username)
     }

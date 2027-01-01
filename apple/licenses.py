@@ -115,7 +115,7 @@ def rust() -> None:
 
 
 add("Marionette", "1.0.2", "Apache-2.0", "Sdílení obrazovky Macu, obraz a spojení",
-    "Balíčky z Marionette (Turing Software, LLC) jsou převzaté s vlastními úpravami, které popisuje vendor/marionette/UPSTREAM.md. Soubor NOTICE níže patří k celému původnímu projektu; LibVNCServer ani jiný kód pod GPL v aplikaci není.",
+    "Balíčky z Marionette (Turing Software, LLC) jsou převzaté s vlastními úpravami, které popisuje vendor/marionette/UPSTREAM.md. Soubor NOTICE níže patří k celému původnímu projektu; LibVNCServer ani jiný kód pod GPL v aplikaci není. Knihovna libssh2 je proti údaji v NOTICE upravená podle vendor/marionette/Patches/libssh2.patch.",
     read(VENDOR / "NOTICE"), "Licence MIT pro remotex a rootshell-vnc:", MIT, read(VENDOR / "LICENSE-APACHE"))
 version = dict(re.findall(r"^(MAJOR|MINOR|PATCH)=(\d+)", (VENDOR / "ThirdParty/openssl/VERSION.dat").read_text(), re.M))
 add("OpenSSL", "{MAJOR}.{MINOR}.{PATCH}".format(**version), "Apache-2.0", "šifrování pro SSH",

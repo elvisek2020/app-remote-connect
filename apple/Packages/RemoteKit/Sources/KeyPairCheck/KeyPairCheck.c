@@ -3,16 +3,8 @@
 #include <openssl/evp.h>
 #include "KeyPairCheck.h"
 
-/* libssh2 soukromé klíče čte, ale tyhle funkce nemá v hlavičkách. Klíč je v nich EVP_PKEY, protože knihovna je sestavená
- * s OpenSSL 3. */
-typedef struct _LIBSSH2_SESSION LIBSSH2_SESSION;
-int libssh2_init(int flags);
-LIBSSH2_SESSION *libssh2_session_init_ex(void *alloc, void *free, void *realloc, void *abstract);
-int libssh2_session_free(LIBSSH2_SESSION *session);
-typedef int open_key(EVP_PKEY **key, LIBSSH2_SESSION *session, const char *file, size_t length, const unsigned char *passphrase);
-open_key _libssh2_ed25519_new_private_frommemory, _libssh2_rsa_new_private_frommemory, _libssh2_ecdsa_new_private_frommemory;
-
-_Static_assert(OPENSSL_VERSION_MAJOR == 3, "EVP_PKEY plati jen pro OpenSSL 3");
+/* Z balíčku SwiftSSH2 (CLibSSH2.h), který hlavičku ven nedává. */
+int remoteapps_ssh2_open_private_key(EVP_PKEY **key, const char *algorithm, const char *file, size_t file_length, const char *passphrase);
 
 enum { ED25519_LENGTH = 32, LARGEST_RSA_BITS = 16384 };
 
@@ -45,17 +37,12 @@ static int derives(EVP_PKEY *key, const unsigned char *public_key, size_t length
 
 int remoteapps_key_pair_matches(remoteapps_key_kind kind, const char *file, size_t file_length, const char *passphrase,
                                 const unsigned char *public_key, size_t public_key_length) {
-    open_key *open = kind == REMOTEAPPS_KEY_ED25519 ? _libssh2_ed25519_new_private_frommemory
-                     : kind == REMOTEAPPS_KEY_RSA   ? _libssh2_rsa_new_private_frommemory
-                                                    : _libssh2_ecdsa_new_private_frommemory;
-    LIBSSH2_SESSION *session = libssh2_init(0) == 0 ? libssh2_session_init_ex(NULL, NULL, NULL, NULL) : NULL;
-    if (!session) return 0;
+    const char *algorithm = kind == REMOTEAPPS_KEY_ED25519 ? "ssh-ed25519" : kind == REMOTEAPPS_KEY_RSA ? "ssh-rsa" : "ecdsa-sha2-";
     EVP_PKEY *key = NULL;
     int matches = 0;
-    if (open(&key, session, file, file_length, (const unsigned char *)passphrase) == 0 && key)
+    if (remoteapps_ssh2_open_private_key(&key, algorithm, file, file_length, passphrase) == 0 && key)
         matches = kind == REMOTEAPPS_KEY_ED25519 ? derives(key, public_key, public_key_length) : signs(key);
     EVP_PKEY_free(key);
-    libssh2_session_free(session);
     ERR_clear_error();
     return matches;
 }

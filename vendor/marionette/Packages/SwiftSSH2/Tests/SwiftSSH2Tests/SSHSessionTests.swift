@@ -3,6 +3,7 @@
 
 import CryptoKit
 import Foundation
+import LibraryProbe
 @testable import SwiftSSH2
 import SwiftSSH2TestSupport
 import Synchronization
@@ -32,6 +33,60 @@ import Testing
         #expect(await !session.isAuthenticated)
         #expect(try await session.authenticationMethods(for: try server.username) == ["publickey"])
         await session.disconnect()
+    }
+
+    /// RemoteApps: another choice than last time would look like a changed key and lock the user out.
+    @Test func asksForTheSameHostKeyAsEarlierVersions() async throws {
+        #expect(SSHSession.hostKeyAlgorithms == [
+            "ecdsa-sha2-nistp256", "ecdsa-sha2-nistp384", "ecdsa-sha2-nistp521", "ssh-ed25519", "rsa-sha2-512", "rsa-sha2-256",
+        ])
+        for (kinds, chosen, algorithm) in [
+            (["rsa", "ed25519", "ecdsa"], "ecdsa", "ecdsa-sha2-nistp256"), (["rsa", "ed25519"], "ed25519", "ssh-ed25519"), (["rsa"], "rsa", "rsa-sha2-512"),
+        ] {
+            // With certificates too: libssh2 would prefer them, and they change with every renewal.
+            for certified in [false, true] {
+                let server = try LocalSSHServer(hostKeys: kinds, certified: certified)
+                let session = try await server.connect()
+                #expect(session.hostKey?.algorithm == algorithm)
+                #expect(session.hostKey?.fingerprint == server.hostFingerprints[chosen])
+                await session.disconnect()
+                server.stop()
+            }
+        }
+    }
+
+    /// RemoteApps: a server asks for new keys after some amount of data, in the middle of whatever is going on.
+    @Test(.timeLimit(.minutes(2))) func newKeysInTheMiddleOfTransfers() async throws {
+        let server = try LocalSSHServer(options: "RekeyLimit 1M")
+        defer { server.stop() }
+        let echo = try EchoServer()
+        let session = try await server.login()
+        let sftp = try await session.openSFTP()
+        let payload = Data((0..<12_000_000).map { UInt8(truncatingIfNeeded: $0 &* 73 &+ ($0 >> 9)) })
+        let local = server.directory.appending(path: "upload.bin"), copy = server.directory.appending(path: "download.bin")
+        let remote = server.directory.appending(path: "remote.bin").path
+        try payload.write(to: local)
+
+        let tunnel = try await session.openTunnel(toHost: "127.0.0.1", port: echo.port)
+        async let echoed = readExactly(4_000_000, from: tunnel)
+        async let writing: Void = tunnel.write(payload.prefix(4_000_000))
+        try await sftp.upload(local, to: remote)
+        try await sftp.download(remote, to: copy)
+        try await writing
+        #expect(try await echoed == payload.prefix(4_000_000))
+        #expect(try Data(contentsOf: copy) == payload)
+        #expect(try await session.run("echo still here").exitStatus == 0)
+        await session.disconnect()
+    }
+
+    /// RemoteApps: this and the next one are the changes in `Patches/libssh2.patch`.
+    @Test func aPacketCutShortDuringKeyExchangeIsKept() {
+        #expect(library_probe_partial_packet_during_rekey() == 1)
+    }
+
+    @Test(arguments: ["aes256-ctr", "aes256-cbc", "aes256-gcm@openssh.com"])
+    func aPacketOfImpossibleLengthIsRefused(_ cipher: String) {
+        for length in [UInt32(5), 17, 23, 33] { #expect(library_probe_refuses_packet_length(cipher, length) == 1, "\(length)") }
     }
 
     @Test(arguments: ["ed25519", "ecdsa", "rsa"])
@@ -302,6 +357,31 @@ import Testing
         }
         #expect(!FileManager.default.fileExists(atPath: try server.directory.appending(path: "never").path))
         await #expect(throws: SSHError.self) { try await sftp.makeDirectory("/System/marionette-not-allowed") }
+        await session.disconnect()
+    }
+
+    /// RemoteApps.
+    @Test func replacingAFileAndLookingAtALink() async throws {
+        let session = try await server.login()
+        let sftp = try await session.openSFTP()
+        let root = try server.directory.appending(path: "replace-\(UUID().uuidString.prefix(6))")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        func path(_ name: String) -> String { root.appending(path: name).path }
+        try Data("old".utf8).write(to: root.appending(path: "old"))
+        try Data("new".utf8).write(to: root.appending(path: "new"))
+        try FileManager.default.createSymbolicLink(atPath: path("link"), withDestinationPath: "old")
+
+        // OpenSSH does not rename over what is there, except on request.
+        await #expect(throws: SSHError.sftp(.failure)) { try await sftp.rename(path("new"), to: path("old")) }
+        try await sftp.replace(path("old"), with: path("new"))
+        #expect(try String(contentsOfFile: path("old"), encoding: .utf8) == "new")
+        #expect(!FileManager.default.fileExists(atPath: path("new")))
+
+        #expect(try await sftp.attributes(of: path("link"), followsLink: false).isSymbolicLink)
+        #expect(try await !sftp.attributes(of: path("link")).isSymbolicLink)
+        #expect(try await sftp.attributes(of: "/dev/null").isSpecial)
+        #expect(try await sftp.list(root.path, limit: 1).count == 1)
+        #expect(try await sftp.list(root.path, limit: 10).count == 2)
         await session.disconnect()
     }
 

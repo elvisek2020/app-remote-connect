@@ -31,6 +31,8 @@ public struct ImportPreview: Sendable {
     public var withoutKeyCount: Int
     /// Připojení a tunely, které se nesmí napojit na zdejší přístupové údaje a zůstane jim jen jméno.
     public var withoutLoginCount: Int
+    /// Připojení, kterým se nepřevezme volba neověřovat server.
+    public var checkedAgainCount: Int
     /// Zdejší připojení, kterým dál bude chybět tunel, i když soubor jeho kopii nese.
     public var withoutTunnel: [String]
     public var skipped: [ImportSkip: Int]
@@ -48,6 +50,8 @@ public struct ImportResult: Sendable, Equatable {
     public var passwords = 0
     public var withoutKey = 0
     public var withoutLogin = 0
+    /// Připojení, kterým se nepřevzala volba neověřovat server.
+    public var checkedAgain = 0
     /// Zdejší připojení, kterým pořád chybí tunel. Ten ze souboru je tu jako nový a uživatel ho v nich musí vybrat.
     public var withoutTunnel: [String] = []
     /// Co se uložit nepodařilo a proč, pro uživatele.
@@ -79,6 +83,8 @@ public struct ConnectionImport: Sendable, Redacted {
     private let usedFolders: Set<UUID>
     /// Tunely, které soubor sám nemá. Stávající položku nikdy nepřepíšou.
     private let convertedTunnels: Set<UUID>
+    /// Připojení, která v souboru server neověřují. V `profiles` už tu volbu nemají.
+    private let unchecked: Set<UUID>
     /// Tunely, které mají jiné číslo než v souboru: původní a nové.
     private var renumberedTunnels: [UUID: UUID] = [:]
 
@@ -104,7 +110,7 @@ public struct ConnectionImport: Sendable, Redacted {
 
     /// Položka, které tahle verze nemusí rozumět. Co má být známé a nejde přečíst, znamená odmítnutí celého souboru.
     private struct Entry<Item: StoredItem>: Decodable {
-        enum Key: CodingKey { case schema, id, kind, folder, tunnel, sshTunnel }
+        enum Key: CodingKey { case schema, id, kind, folder, tunnel, sshTunnel, url }
         var id: UUID?
         var folder: UUID?
         var item: Item?
@@ -123,9 +129,16 @@ public struct ConnectionImport: Sendable, Redacted {
             }
             guard schema >= 1 else { throw ArchiveError.unreadable }
             id = try fields.decode(UUID.self, forKey: .id)
-            if Item.self == ConnectionProfile.self, ConnectionProfile.Kind(rawValue: try fields.decode(String.self, forKey: .kind)) == nil {
-                skip = .unknownKind
-                return
+            if Item.self == ConnectionProfile.self {
+                guard let kind = ConnectionProfile.Kind(rawValue: try fields.decode(String.self, forKey: .kind)) else {
+                    skip = .unknownKind
+                    return
+                }
+                // Jeden špatný odkaz nesmí znemožnit otevřít zbytek.
+                if kind == .web, WebLink(try fields.decode(String.self, forKey: .url).trimmed) == nil {
+                    skip = .invalid
+                    return
+                }
             }
             let item = try Item(from: decoder)
             self.item = item
@@ -139,7 +152,9 @@ public struct ConnectionImport: Sendable, Redacted {
         guard let schema = try? JSONDecoder().decode(SchemaHeader.self, from: data).schema, schema >= 1 else { throw .unreadable }
         if schema > 1 { throw .newer }
         // Bez příčiny: její text by mohl nést kus obsahu.
-        guard let content = try? JSONDecoder().decode(Content.self, from: data) else { throw .unreadable }
+        let decoder = JSONDecoder()
+        decoder.userInfo[.isImport] = true
+        guard let content = try? decoder.decode(Content.self, from: data) else { throw .unreadable }
         let logins = content.logins ?? [], tunnels = content.tunnels ?? []
         guard content.profiles.count <= Self.mostItems, content.folders.count <= Self.mostItems, content.keys.count <= Self.mostKeys,
               logins.count <= Self.mostShared, tunnels.count <= Self.mostShared, content.credentials.count <= 2 * (Self.mostItems + Self.mostShared),
@@ -156,7 +171,13 @@ public struct ConnectionImport: Sendable, Redacted {
             return nil
         }
         folders = content.folders.compactMap { keep($0, Self.checked) }
-        profiles = content.profiles.compactMap { keep($0, Self.checked) }
+        let profiles = content.profiles.compactMap { keep($0, Self.checked) }
+        unchecked = Set(profiles.filter(\.skipsServerCheck).map(\.id))
+        self.profiles = profiles.map {
+            var profile = $0
+            profile.skipsServerCheck = false
+            return profile
+        }
         self.logins = logins.compactMap { keep($0, Self.checked) }
         var known = tunnels.compactMap { keep($0, Self.checked) }
 
@@ -206,7 +227,7 @@ public struct ConnectionImport: Sendable, Redacted {
     private static func areUnique<ID: Hashable>(_ ids: [ID]) -> Bool { Set(ids).count == ids.count }
 
     /// Název se jen ukazuje, takže stačí, aby nerozhodil řádky a nic nepředstíral.
-    private static func plain(_ name: String) -> String {
+    static func plain(_ name: String) -> String {
         String(String.UnicodeScalarView(name.unicodeScalars.map { isDeceptive($0) ? " " : $0 })).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
@@ -214,9 +235,9 @@ public struct ConnectionImport: Sendable, Redacted {
     private static func isDeceptive(_ scalar: Unicode.Scalar) -> Bool { scalar.isDeceptive || scalar == "\u{200E}" || scalar == "\u{200F}" }
 
     /// Účet, ikona, barva a klávesnice; délku hlídá i `isWellFormed`, ale účet přichází také zvlášť u hesla.
-    private static func isPlain(_ text: String, upTo length: Int) -> Bool { text.isPlain(upTo: length) && !text.unicodeScalars.contains(where: isDeceptive) }
+    static func isPlain(_ text: String, upTo length: Int) -> Bool { text.isPlain(upTo: length) && !text.unicodeScalars.contains(where: isDeceptive) }
 
-    private static func isAccount(_ name: String) -> Bool { isPlain(name, upTo: 256) }
+    static func isAccount(_ name: String) -> Bool { isPlain(name, upTo: 256) }
 
     private static func checked(_ folder: ConnectionFolder) -> ConnectionFolder? {
         var folder = folder
@@ -224,11 +245,11 @@ public struct ConnectionImport: Sendable, Redacted {
         return folder.isWellFormed && [folder.icon, folder.color].allSatisfy { isPlain($0, upTo: 64) } ? folder : nil
     }
 
-    private static func checked(_ profile: ConnectionProfile) -> ConnectionProfile? {
+    static func checked(_ profile: ConnectionProfile) -> ConnectionProfile? {
         var profile = profile.trimmed()
         profile.name = plain(profile.name)
-        let isHost = !profile.host.unicodeScalars.contains { $0.properties.isWhitespace || $0.properties.generalCategory == .format }
-        return profile.isWellFormed && profile.isComplete && isHost && isPlain(profile.windowsKeyboard ?? "", upTo: 64) && isAccount(profile.username) ? profile : nil
+        guard [profile.windowsKeyboard, profile.icon, profile.color].allSatisfy({ isPlain($0 ?? "", upTo: 64) }) else { return nil }
+        return profile.isWellFormed && profile.isComplete && profile.host.isHost && isAccount(profile.username) ? profile : nil
     }
 
     private static func checked(_ login: AccessLogin) -> AccessLogin? {
@@ -248,11 +269,7 @@ public struct ConnectionImport: Sendable, Redacted {
         guard name.isPlain(upTo: longestName), (key.passphrase ?? "").utf8.count <= longestPassword, let file = try? SSHKeyFile(key.file) else { return nil }
         if file.isEncrypted, (key.passphrase ?? "").isEmpty {
             // Otevřít ho nejde, takže zbývá porovnat, co je v souboru čitelné.
-            guard file.openPublicKey ?? key.publicKey == key.publicKey, let algorithm = SSHKeyFile.algorithm(of: key.publicKey) else { return nil }
-            return ImportedSSHKey(
-                info: SSHKeyInfo(id: key.id, name: name.isEmpty ? "SSH klíč" : name, algorithm: algorithm, publicKey: key.publicKey, asksForPassphrase: true),
-                file: file.contents, passphrase: nil
-            )
+            return file.locked(id: key.id, name: name, publicKey: key.publicKey)
         }
         guard var opened = try? await file.unlocked(name: name, passphrase: key.passphrase, savesPassphrase: true),
               opened.info.publicKey == key.publicKey else { return nil }
@@ -381,6 +398,16 @@ public struct ConnectionImport: Sendable, Redacted {
         return true
     }
 
+    /// Neověřovat server soubor nikdy nezapne, ani vlastní záloha. Přepsané připojení si volbu nechá, jen když vede na stejný
+    /// server.
+    /// - Returns: Jestli o ni přišlo.
+    private func checkAgain(_ profile: inout ConnectionProfile, _ old: ConnectionProfile?) -> Bool {
+        var skipping = profile
+        skipping.skipsServerCheck = true
+        profile.skipsServerCheck = old.map(skipping.sharesSkippedCheck) ?? false
+        return !profile.skipsServerCheck && (unchecked.contains(profile.id) || old?.skipsServerCheck == true)
+    }
+
     // MARK: - Náhled a uložení
 
     /// - Parameter overwriting: Přepsat stávající připojení a co k nim patří.
@@ -424,6 +451,10 @@ public struct ConnectionImport: Sendable, Redacted {
             passwordCount: passwords,
             withoutKeyCount: selection.profiles.count(where: losesKey) + selection.logins.count(where: losesKey) + selection.tunnels.count(where: losesKey),
             withoutLoginCount: selection.profiles.count { losesLogin($0.id, $0.login) } + selection.tunnels.count { losesLogin($0.id, $0.login) },
+            checkedAgainCount: selection.profiles.count { profile in
+                var profile = profile
+                return checkAgain(&profile, target.profiles[profile.id])
+            },
             withoutTunnel: withoutTunnel(target, saved: Set(selection.tunnels.map(\.id))).filter { importing[$0.id] == nil }.map(\.displayName),
             skipped: skipped
         )
@@ -500,6 +531,7 @@ public struct ConnectionImport: Sendable, Redacted {
         target.logins.together {
             for var login in selection.logins {
                 let old = target.logins[login.id], losesKey = useKey(&login)
+                login.unknownFields = old?.unknownFields ?? UnknownFields()
                 guard attempt("Přístupové údaje \(login.name)", {
                     // V Klíčence může být heslo po údajích, které tu už nejsou, třeba po odinstalaci. K nim cizí soubor nesmí.
                     // Jen tady: na iCloudu může být platné a údaje k němu ještě nedorazily. Až se vrátí, odpojí od nich
@@ -523,6 +555,7 @@ public struct ConnectionImport: Sendable, Redacted {
         target.tunnels.together {
             for var tunnel in selection.tunnels {
                 let old = target.tunnels[tunnel.id], losesKey = useKey(&tunnel)
+                tunnel.unknownFields = old?.unknownFields ?? UnknownFields()
                 let losesLogin = !selection.alreadyLinked.contains(tunnel.id) && unlink(&tunnel.login, &tunnel.username, allowed)
                 guard attempt("SSH tunel \(tunnel.name)", {
                     guard tunnel.isWellFormed else { throw ProfileStoreError.tunnel }
@@ -536,8 +569,9 @@ public struct ConnectionImport: Sendable, Redacted {
             }
         }
         target.folders.together {
-            for folder in selection.folders {
-                let isNew = target.folders[folder.id] == nil
+            for var folder in selection.folders {
+                let old = target.folders[folder.id], isNew = old == nil
+                folder.unknownFields = old?.unknownFields ?? UnknownFields()
                 if attempt("Složka \(folder.name)", { try target.folders.write(folder, modified: isNew ? .imported : nil) }) { result.folders += 1 }
             }
         }
@@ -545,7 +579,8 @@ public struct ConnectionImport: Sendable, Redacted {
         var savedProfiles: [UUID: (profile: ConnectionProfile, isNew: Bool)] = [:]
         target.profiles.together {
             for var profile in selection.profiles {
-                let isNew = target.profiles[profile.id] == nil, losesKey = useKey(&profile)
+                let old = target.profiles[profile.id], isNew = old == nil, losesKey = useKey(&profile), losesSkip = checkAgain(&profile, old)
+                profile.unknownFields = old?.unknownFields ?? UnknownFields()
                 let losesLogin = !selection.alreadyLinked.contains(profile.id) && unlink(&profile.login, &profile.username, allowed)
                 guard attempt("Připojení \(profile.displayName)", {
                     guard profile.isComplete else { throw ProfileStoreError.username }
@@ -557,6 +592,7 @@ public struct ConnectionImport: Sendable, Redacted {
                 }) else { continue }
                 savedProfiles[profile.id] = (profile, isNew)
                 if isNew { result.added += 1 } else { result.overwritten += 1 }
+                if losesSkip { result.checkedAgain += 1 }
                 if losesKey { result.withoutKey += 1 }
                 if losesLogin { result.withoutLogin += 1 }
             }

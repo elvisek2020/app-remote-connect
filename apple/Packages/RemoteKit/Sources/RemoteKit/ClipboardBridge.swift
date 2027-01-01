@@ -23,6 +23,8 @@ final class ClipboardBridge {
     private let sync: any ClipboardSync
     private var seenChange: Int
     private var isActive = false
+    /// Aplikace je zamčená, takže se nesmí dokončit ani rozdělaný přenos.
+    private var isBlocked = false
     private var pendingOffer: RemoteClipboardOffer?
     private var tasks: [Task<Void, Never>] = []
 
@@ -47,14 +49,17 @@ final class ClipboardBridge {
         })
     }
 
-    func setActive(_ active: Bool) {
+    func setActive(_ active: Bool, isBlocked: Bool = false) {
+        self.isBlocked = isBlocked
         guard isActive != active else { return }
         isActive = active
         guard active else { return }
         tasks.append(Task { [weak self] in
+            // Než na úlohu přijde řada, může být okno bez fokusu nebo aplikace zamčená.
+            guard let self, self.isActive else { return }
             // Co se zkopírovalo tady, je novější než to, co čekalo na druhé straně.
-            if await self?.sendIfChanged() == true { self?.pendingOffer = nil }
-            await self?.takePendingOffer()
+            if await self.sendIfChanged() { self.pendingOffer = nil }
+            if self.isActive { await self.takePendingOffer() }
         })
     }
 
@@ -82,7 +87,12 @@ final class ClipboardBridge {
         guard let offer = pendingOffer else { return }
         pendingOffer = nil
         let changeBefore = pasteboard.changeCount
-        guard let items = try? await offer.load(), !Task.isCancelled,
+        let loaded = try? await offer.load()
+        if isBlocked {
+            if pendingOffer == nil { pendingOffer = offer }
+            return
+        }
+        guard let items = loaded, !Task.isCancelled,
               !items.contains(where: { item in Self.concealedTypes.contains { item.representations[$0] != nil } }),
               let text = items.compactMap(\.text).first, !text.isEmpty, text.utf8.count <= Self.maximumBytes,
               // Mezitím mohl uživatel něco zkopírovat tady, a to má přednost.

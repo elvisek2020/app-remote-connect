@@ -48,6 +48,7 @@ public struct TerminalSurface {
         // Lišta SwiftTermu leží přes poslední řádky textu. Klávesy má na starosti obrazovka kolem.
         view.inputAccessoryView = nil
         keyboard?.attach(view)
+        view.onForeground = { [weak session] in session?.enterForeground() }
         #endif
         update(view, coordinator)
         session.attach { [weak view] data in view?.feed(byteArray: ArraySlice(data)) }
@@ -56,6 +57,7 @@ public struct TerminalSurface {
 
     private func update(_ view: TerminalView, _ coordinator: TerminalCoordinator) {
         if view.font.pointSize != fontSize { view.font = .monospacedSystemFont(ofSize: fontSize, weight: .regular) }
+        if session.isInputBlocked { return leaveKeyboard(view, coordinator) }
         // Čtením stavu se SwiftUI přihlásí k jeho změnám. Klávesnici si terminál vezme jednou po
         // připojení; kdo ji pak schová, tomu ji další překreslení nevrátí.
         switch session.phase {
@@ -76,6 +78,22 @@ public struct TerminalSurface {
             Task { [weak view] in if let view, view.isFirstResponder { _ = view.resignFirstResponder() } }
             #endif
         default: break
+        }
+    }
+
+    /// Zamčené aplikaci terminál klávesnici pustí. Kdo do něj psal, tomu se po odemčení vrátí.
+    private func leaveKeyboard(_ view: TerminalView, _ coordinator: TerminalCoordinator) {
+        Task { [weak view, weak coordinator] in
+            guard let view, let coordinator else { return }
+            #if os(macOS)
+            guard let window = view.window, window.firstResponder === view else { return }
+            coordinator.wantsFocus = true
+            window.makeFirstResponder(nil)
+            #else
+            guard view.isFirstResponder else { return }
+            coordinator.wantsFocus = true
+            _ = view.resignFirstResponder()
+            #endif
         }
     }
 }
@@ -191,9 +209,12 @@ public final class TerminalKeyboard {
 /// Terminál, který hlásí, kdy se do něj píše a kdy použil Control z lišty.
 final class KeyboardTerminalView: TerminalView {
     fileprivate(set) weak var keyboard: TerminalKeyboard?
+    /// Okno terminálu se vrátilo z pozadí.
+    fileprivate var onForeground: () -> Void = {}
 
     override init(frame: CGRect) {
         super.init(frame: frame)
+        NotificationCenter.default.addObserver(self, selector: #selector(sceneWillEnterForeground), name: UIScene.willEnterForegroundNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(controlWasReset), name: .terminalViewControlModifierReset, object: self)
     }
 
@@ -202,8 +223,24 @@ final class KeyboardTerminalView: TerminalView {
 
     @objc private func controlWasReset() { keyboard?.controlUsed() }
 
+    /// Na iPadu může mít aplikace víc oken, návrat jiného se terminálu netýká.
+    @objc private func sceneWillEnterForeground(_ notification: Notification) {
+        if let window, notification.object as? UIScene === window.windowScene { onForeground() }
+    }
+
+    override func insertText(_ text: String) {
+        LocalInput.happened()
+        super.insertText(text)
+    }
+
+    override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        LocalInput.happened()
+        super.pressesBegan(presses, with: event)
+    }
+
     /// SwiftTerm mazání pošle bez Controlu a nechá ho zapnutý. Pro další klávesu by pak platil až u písmene po něm.
     override func deleteBackward() {
+        LocalInput.happened()
         super.deleteBackward()
         keyboard?.controlUsed()
     }
@@ -254,7 +291,8 @@ public final class TerminalCoordinator: TerminalViewDelegate {
     }
 
     public func clipboardCopy(source: TerminalView, content: Data) {
-        guard content.count <= Self.largestCopy, let text = String(data: content, encoding: .utf8), !text.isEmpty else { return }
+        // Zamčená aplikace schránku nemění.
+        guard !session.isInputBlocked, content.count <= Self.largestCopy, let text = String(data: content, encoding: .utf8), !text.isEmpty else { return }
         copy(text)
     }
 

@@ -38,7 +38,7 @@
 	<key>LSSupportsOpeningDocumentsInPlace</key>
 	<true/>
 	<key>NSFaceIDUsageDescription</key>
-	<string>Před exportem hesel a SSH klíčů se ověří, že jsi to ty.</string>
+	<string>Ověří, že jsi to ty: při odemčení aplikace, změně zámku a před exportem hesel a SSH klíčů.</string>
 	<key>NSHumanReadableCopyright</key>
 	<string>© 2027 ElvisEK</string>
 	<key>NSLocalNetworkUsageDescription</key>
@@ -46,7 +46,7 @@
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>
-		<false/>
+		<true/>
 	</dict>
 	<key>UILaunchScreen</key>
 	<dict/>

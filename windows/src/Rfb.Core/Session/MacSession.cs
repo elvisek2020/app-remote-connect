@@ -51,6 +51,8 @@ public sealed partial class MacSession : IDesktopSession
     private bool _isControlDenied;
     private string? _closeReason;
     private volatile DesktopLayout _layout = DesktopLayout.Empty;
+    private long _frames;
+    private volatile string? _encoding;
 
     /// <summary>Sdělení čekají, dokud je nemá kdo převzít: zamčenou obrazovku Mac ohlásí dřív, než relaci aplikace dostane.</summary>
     private readonly ConcurrentQueue<SessionNotice> _notices = [];
@@ -85,6 +87,7 @@ public sealed partial class MacSession : IDesktopSession
     public SessionInfo Info { get; }
     public DesktopLayout Layout => _layout;
     public CursorState Cursor => _input.Cursor;
+    public PictureStatistics Statistics => new(_connection.Received, Volatile.Read(ref _frames), _encoding);
     public Task<SessionEnd> Completion => _completion.Task;
 
     /// <summary>Chyba v našem kódu, která relaci ukončila; pro testy a fuzzing.</summary>
@@ -186,8 +189,14 @@ public sealed partial class MacSession : IDesktopSession
                 // Mac k tomu pošle i rozložení, a to řekne víc.
                 if (!_hasServerLayout && !area.Size.IsEmpty) Apply(DisplayLayout.Single(header.Width, header.Height));
                 break;
-            case RectangleBody.Zlib(var chunk): Write(area, picture => picture.WriteZlib(chunk, area)); break;
-            case RectangleBody.Raw(var pixels): Write(area, picture => picture.WriteRaw(pixels, area)); break;
+            case RectangleBody.Zlib(var chunk):
+                Write(area, picture => picture.WriteZlib(chunk, area));
+                _encoding = "Zlib";
+                break;
+            case RectangleBody.Raw(var pixels):
+                Write(area, picture => picture.WriteRaw(pixels, area));
+                _encoding = "bez komprese";
+                break;
             case RectangleBody.Adaptive(var tiles): WriteAdaptive(area, tiles); break;
             case RectangleBody.CursorShape(var id, var deflated):
                 if (_cursors.Apply(id, header, deflated) is { } image) TellCursor(_input.SetCursorImage(image));
@@ -260,7 +269,9 @@ public sealed partial class MacSession : IDesktopSession
             var size = _framebuffer!.Size;
             _connection.Send(ClientMessage.FramebufferUpdateRequest(false, 0, 0, Clamped(size.Width), Clamped(size.Height)));
         }
-        if (hasDrawn) _damage.Add(area.Intersection(new(_framebuffer!.Size)));
+        if (!hasDrawn) return;
+        _encoding = "Adaptive";
+        _damage.Add(area.Intersection(new(_framebuffer!.Size)));
     }
 
     private void PublishDamage()
@@ -270,6 +281,7 @@ public sealed partial class MacSession : IDesktopSession
         _damage = new();
         // Po návratu se žádá o celý obraz, takže zatajená změna nechybí.
         if (IsSuspended) return;
+        Volatile.Write(ref _frames, _frames + 1);
         PictureChanged?.Invoke(damage);
         _ready.TrySetResult(null);
     }

@@ -161,10 +161,11 @@ public sealed class ExportContent
         if (Optional(item, "folder") is { ValueKind: JsonValueKind.String } folder && folder.TryGetGuid(out var used)) UsedFolders.Add(used);
         if (IsNewer(item, ConnectionProfile.CurrentSchema)) return Skip<ConnectionProfile>(ImportSkip.NewerVersion);
         if (ProfileFile.Kind(String(item, "kind")) is null) return Skip<ConnectionProfile>(ImportSkip.UnknownKind);
-        var profile = ProfileFile.Decode(item).Trimmed();
+        var profile = ProfileFile.Decode(item).Trimmed().Normalized();
         profile = profile with { Name = TextRules.Plain(profile.Name), Username = AccountOf(profile.Username, profile.Login) };
         // Neznámou volbu klávesnice aplikace bere jako výchozí, ale musí to být text v mezích jako u ikony složky.
         var isValid = (profile with { Login = null }).IsComplete && TextRules.IsPlain(Optional(item, "windowsKeyboard")?.GetString() ?? "", TextRules.LongestChoice)
+            && TextRules.IsPlain(profile.Icon ?? "", TextRules.LongestChoice) && TextRules.IsPlain(profile.Color ?? "", TextRules.LongestChoice)
             && TextRules.IsPlain(profile.Name, TextRules.LongestTitle) && TextRules.IsHost(profile.Host) && TextRules.IsAccount(profile.Username)
             && (profile.Tunnel is not { } tunnel || TextRules.IsHost(tunnel.Host) && TextRules.IsAccount(tunnel.Username));
         return isValid ? profile : Skip<ConnectionProfile>(ImportSkip.Invalid);

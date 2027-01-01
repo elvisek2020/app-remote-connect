@@ -15,6 +15,7 @@ internal enum RdpEnd
     TimedOut, Unreachable, Failed,
 }
 
+/// <summary>Popis položek je v rdp/core/include/remote_rdp.h. Typ bool je v C jeden bajt.</summary>
 [StructLayout(LayoutKind.Sequential)]
 internal unsafe struct RdpOptions
 {
@@ -24,6 +25,16 @@ internal unsafe struct RdpOptions
     public ushort Width, Height;
     public uint ScalePercent, KeyboardLayout;
     public byte Clipboard;
+    public uint Graphics;
+    public byte* SharedFolder;
+}
+
+/// <summary>Měření od začátku relace.</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct RdpStatistics
+{
+    public ulong ReceivedBytes, Frames;
+    public uint Encoding, Folder;
 }
 
 /// <summary>Popis volání je v rdp/core/include/remote_rdp.h. Typ bool je v C jeden bajt.</summary>
@@ -89,4 +100,12 @@ internal static unsafe partial class Native
 
     [LibraryImport(Library, EntryPoint = "rdp_request_clipboard"), UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     public static partial void RequestClipboard(RdpHandle session);
+
+    [LibraryImport(Library, EntryPoint = "rdp_statistics"), UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial void Statistics(RdpHandle session, out RdpStatistics statistics);
+
+    /// <summary>Poprvé to může trvat i sekundy.</summary>
+    [LibraryImport(Library, EntryPoint = "rdp_h264_available"), UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    [return: MarshalAs(UnmanagedType.U1)]
+    public static partial bool IsH264Available();
 }

@@ -1,18 +1,47 @@
 # RemoteApps pro Windows
 
-Umí tři druhy připojení a všechny běží přímo v okně aplikace:
+Umí tři druhy připojení, které běží přímo v okně aplikace, a k nim odkazy na web:
 
 - **Remote Desktop:** jiný počítač s Windows přes Vzdálenou plochu (RDP)
 - **VNC / Apple Sharing:** Mac přes Sdílení obrazovky
-- **Terminal / SSH:** příkazový řádek na serveru
+- **Terminal / SSH:** příkazový řádek na serveru, na přání s pokračováním v `tmux`: po výpadku se vrátíš tam, kde jsi skončil
+- **Web:** adresa `http` nebo `https`, třeba NAS nebo router; otevře ji výchozí prohlížeč a heslo vyplní jeho správce hesel
+
+U připojení k Windows jde v úpravě zapnout **Sdílet složku**. Vzdálený počítač pak vybranou složku vidí jako disk `RemoteApps` a může v ní všechno číst i měnit. Do jiných složek se nedostane, ani přes odkazy v ní. Volba platí jen v tomhle počítači a pro adresu, u které vznikla: export ji nenese a import ji nezapne. Musí to být složka na disku s písmenem, ne síťová cesta `\\server\složka`.
 
 SSH tunel zatím umí jen aplikace pro Mac, iPad a iPhone. Připojení s tunelem se tu ukáže, zachová a přenese, ale aplikace ho místo tunelu neotevře napřímo. Tunel jde v úpravě připojení vypnout.
 
-Připojení jdou roztřídit do složek s vlastní ikonou a barvou, nejvýš do tří úrovní, a označit jako oblíbená. Pořadí se mění přetažením myší, z nabídky na pravém tlačítku, nebo klávesami Alt+↑ a Alt+↓. Ctrl+D připojení duplikuje.
+Soubory na serveru SSH otevřeš z nabídky připojení na pravém tlačítku, nebo tlačítkem v okně terminálu:
 
-Účet, který používá víc připojení, stačí uložit jednou v nabídce ⋯ › Přístupové údaje a u připojení ho vybrat. Jsou tam i SSH klíče. „Převzít z připojení…“ udělá společné údaje z hesel a klíčů, které už u připojení máš.
+- **Procházení a úpravy:** nová složka, přejmenování a smazání. Smazání složky s obsahem chce potvrdit a odkazy z ní ven nenásleduje.
+- **Přenosy:** nahrát jde i přetažením z Průzkumníka, stahuje se tlačítkem do vybrané složky. Přenáší se po jednom pod dočasným jménem, takže na místě je vždycky celý soubor. Když tam už nějaký je, aplikace se zeptá: přepsat, nechat obojí, nebo přeskočit. Po výpadku sítě se spojení obnoví a přerušený soubor se přenese znovu od začátku. Přetáhnout soubor z okna ven do Průzkumníka ani přenést celou složku zatím nejde.
+- **Přepsání** nechá souboru na serveru jeho práva. Soubor chráněný před ostatními účty zůstane chráněný i během nahrávání, a když to server neumožní, aplikace ho nepřepíše.
+- **Spojení** je vlastní, aby velký přenos nezdržoval psaní v terminálu. Přihlášení z otevřeného terminálu zopakuje bez ptaní.
+- Stažené soubory aplikace sama neotevírá a označí je jako stažené z internetu.
+
+Připojení jdou roztřídit do složek, nejvýš do tří úrovní, a označit jako oblíbená. Složky i připojení můžou mít vlastní ikonu a barvu. Pořadí se mění přetažením myší (úchyt na začátku řádku ukazuje, kde to jde), z nabídky na pravém tlačítku, nebo klávesami Alt+↑ a Alt+↓. Ctrl+D připojení duplikuje.
+
+Hledání (Ctrl+F nebo Ctrl+K) najde připojení podle názvu, adresy i složky, bez ohledu na diakritiku. Enter připojí první výsledek, Esc hledání zruší.
+
+Na adresu, která v seznamu není, se připojíš přes ⋯ › Rychlé připojení (Ctrl+Shift+K), třeba `jana@server.local:22` nebo `rdp://pc.local`. Nic se neuloží, ani heslo; po připojení jde přidat do seznamu tlačítkem v liště.
+
+Účet, který používá víc připojení, stačí uložit jednou v nabídce ⋯ › Přístupové údaje a u připojení ho vybrat. Jsou tam i SSH klíče. „Převzít z připojení…“ udělá společné údaje z hesel a klíčů, které už u připojení máš. Všem připojením ve složce je nastavíš z její nabídky: okno napřed ukáže, kterých serverů se to týká. Nové připojení ve složce předvyplní údaje, které tam mají všechna stejného druhu. Přetažení do složky údaje nikdy nemění.
+
+U SSH a Remote Desktop jde v úpravě připojení zapnout **Neověřovat server**. Aplikace pak přijme jakýkoli klíč nebo certifikát, i změněný, a na nic se neptá. Nepozná ale, když se za server někdo vydává, a pošle mu heslo, takže je to jen do sítě, které věříš. Okno připojení to připomíná. Dřív schválený klíč zůstane a po vypnutí zase platí. Import tuhle volbu nikdy nezapne.
+
+Když vzdálené Windows chtějí připojení předat jinému počítači, aplikace ho nenásleduje a heslo ani sdílenou složku mu nepošle. Napíše, kam spojení mělo jít, a ten počítač jde přidat jako samostatné připojení.
 
 Všechno jde přenést mezi zařízeními jedním souborem `.remoteapps`, zašifrovaným heslem. V něm můžou být i hesla a SSH klíče. Formát dat i souboru je společný s aplikací pro Apple a popisuje ho [docs/FORMAT.md](../docs/FORMAT.md). Heslo k SSH tunelu se do Windows neimportuje, protože ho tahle aplikace nemá k čemu použít.
+
+V ⋯ › Nastavení (Ctrl+,) jsou volby, které platí jen v tomhle počítači:
+
+- **Zámek:** aplikace se zamkne po odchodu z ní, při nečinnosti nebo hned (Ctrl+Alt+L) a po každém spuštění. Zamčená schová všechna okna včetně rozepsaných a odemyká se přes Windows Hello, takže potřebuješ aspoň PIN. Připojení běží dál, ale nedostane klávesy, myš ani schránku. Je to zámek obrazovky, ne šifrování.
+- **Obraz vzdálené plochy:** *Běžný* je výchozí. *Plynulejší* přenáší obraz grafickým kanálem RDP, *Plynulejší s H.264* v něm navíc nabídne video. Kde Windows H.264 neumí (edice N), použije se bez něj, a když video během relace přestane jít rozbalit, okno se připojí znovu bez něj. Platí od příštího připojení.
+- **Měření obrazu:** malý popisek v rohu relace s Windows i s Macem ukazuje snímky a přijatá data za sekundu, data celkem, způsob přenosu a rozměr obrazu.
+- **Aktualizace:** aplikace nejvýš jednou denně zjistí na GitHubu, jestli není novější verze, a napíše to nad seznam. Posílá jen svůj název a verzi a sama nic nestahuje. Hned to zjistíš v ⋯ › Zkontrolovat aktualizace.
+- **Soubory `.remoteapps`:** tlačítkem nastavíš, že je otevře dvojklik.
+
+Aplikace běží u každého uživatele jen jednou. Další spuštění ukáže tu, která už běží, a předá jí soubor k otevření.
 
 ## Sestavení
 
@@ -66,16 +95,16 @@ node testing/terminal/test.mjs
 |---|---|
 | `src/Rfb.Core` | Protokol Sdílení obrazovky, přepis z Marionette (Apache-2.0) |
 | `src/Rfb.Cli` | `rfb-cli`: snímek obrazovky, opakovaná přihlášení, měření rychlosti, fuzzing |
-| `src/RemoteApps.Kit` | Připojení, složky, přístupové údaje, export a import, hesla, relace, klávesnice, schránka; bez závislosti na Windows |
-| `src/RemoteApps.Ssh` | SSH spojení a klíče nad SSH.NET |
+| `src/RemoteApps.Kit` | Připojení, složky, přístupové údaje, export a import, hesla, relace, klávesnice, schránka, soubory na serveru a fronta přenosů, zámek, hledání nové verze; bez závislosti na Windows |
+| `src/RemoteApps.Ssh` | SSH spojení, terminál, soubory (SFTP) a klíče nad SSH.NET |
 | `src/RemoteApps.Rdp` | RDP relace nad knihovnou `remote_rdp.dll` ze složky `rdp` |
 | `src/RemoteApps.Win` | Okna (WPF), terminál (xterm.js) a volání Windows |
 
 Výstupy sestavení jsou v `windows/artifacts.nosync`, protože složky s příponou `.nosync` iCloud vynechává.
 
-Data jsou v `%LOCALAPPDATA%\RemoteApps`: připojení v `Profiles`, složky ve `Folders`, přístupové údaje v `Logins`, tunely v `Tunnels` a otisky serverů v `known-hosts.json`. Heslo v nich žádné není. SSH klíče jsou tamtéž v `Keys` zašifrované pro účet Windows (DPAPI). Hesla jsou ve Správci přihlašovacích údajů, u připojení pod `RemoteApps/screen-sharing/<id>` a u přístupových údajů pod `RemoteApps/login/<id>`.
+Data jsou v `%LOCALAPPDATA%\RemoteApps`: připojení v `Profiles`, složky ve `Folders`, přístupové údaje v `Logins`, tunely v `Tunnels`, otisky serverů v `known-hosts.json` a volby i cesty ke sdíleným složkám v `settings.json`. Heslo v nich žádné není. Když se `settings.json` nedá přečíst, aplikace to po spuštění řekne, protože s ním mohl přestat platit i zámek. Poškozený soubor nechá vedle jako `settings.damaged-….json` a co z něj jde přečíst, platí dál. SSH klíče jsou tamtéž v `Keys` zašifrované pro účet Windows (DPAPI). Hesla jsou ve Správci přihlašovacích údajů, u připojení pod `RemoteApps/screen-sharing/<id>` a u přístupových údajů pod `RemoteApps/login/<id>`.
 
-Vzorové soubory `testing/export/sample.remoteapps` a `sample-2.remoteapps` a případy uspořádání složek v `testing/export/tree-cases.json` jsou společné s aplikací pro Apple.
+Vzorové soubory `testing/export/sample.remoteapps`, `sample-2.remoteapps` a `sample-3.remoteapps` a případy uspořádání složek v `testing/export/tree-cases.json` jsou společné s aplikací pro Apple.
 
 ### Okna ve Wine
 
@@ -83,11 +112,11 @@ Okna jde vyfotit i bez Windows, ve Wine v Dockeru (postup je v [testing/windows/
 
 ## Zkouška na skutečných Windows
 
-Na skutečných Windows funguje připojení ke skutečnému Macu i SSH terminál včetně české diakritiky (31. 12. 2026). RDP je zatím vyzkoušené jen na Macu proti zkušebním serverům. Aplikace není podepsaná, takže Windows při prvním spuštění nejspíš varují.
+Na skutečných Windows funguje připojení ke skutečnému Macu i SSH terminál včetně české diakritiky (31. 12. 2026). Připojení RDP z aplikace ke skutečným Windows funguje (1. 1. 2027); nové režimy obrazu a sdílená složka jsou zatím vyzkoušené jen proti zkušebním serverům. Aplikace není podepsaná, takže Windows při prvním spuštění nejspíš varují.
 
 **Hlavní okno, složky a přenos**
 
-1. **Hlavní stránka:** bez připojení obrázek a tři stejně velká tlačítka, s připojeními pruh s obrázkem nad seznamem, který se v nízkém okně schová. Vyzkoušet i zmenšení okna a měřítko 150 %.
+1. **Hlavní stránka:** bez připojení obrázek a čtyři stejně velká tlačítka, s připojeními pruh s obrázkem nad seznamem, který se v nízkém okně schová. Vyzkoušet i zmenšení okna a měřítko 150 %.
 2. **Složky:** založit i podsložku, změnit ikonu, barvu a umístění, sbalit (Enter, mezerník, šipky vlevo a vpravo), smazat složku. Její obsah zůstane.
 3. **Přetahování:** změnit pořadí připojení i složek, přetáhnout do složky, do Oblíbených a pod seznam. Čára nebo rámeček ukazuje, kam položka spadne, u kraje se seznam posouvá, Esc tažení zruší. Vyzkoušet i dotykem a při měřítku 150 %.
 4. **Oblíbené:** přidat, zapnout a vypnout filtr hvězdou nahoře.
@@ -96,6 +125,16 @@ Na skutečných Windows funguje připojení ke skutečnému Macu i SSH terminál
 7. **Ikony a barvy:** ve Windows 10 i 11 se místo žádné ikony neukáže čtvereček. Barvy se změní hned po přepnutí světlého a tmavého režimu.
 8. **Export a import:** přenést připojení s hesly, přístupovými údaji a klíčem na druhé zařízení, i mezi Windows a Macem, a připojit se bez zadávání hesla. Souhrn a výsledek se překreslí hned. Po importu do prázdné aplikace fungují v seznamu hned šipky a Enter.
 9. **Čtečka obrazovky:** přečte záhlaví složky i s úrovní a s tím, jestli je sbalená, a názvy ikon a barev.
+10. **Hledání:** Ctrl+F, psát bez diakritiky, šipkami vybrat, Enter připojí, Esc vrátí celý seznam. Neznámá adresa nabídne rychlé připojení.
+11. **Rychlé připojení:** druh se odhadne podle adresy a jde přepnout. Okno na heslo uložení nenabízí, po připojení je v liště „Uložit připojení“ a uložené se příště na heslo zeptá.
+12. **Údaje pro složku:** pravé tlačítko na složce, seznam serverů i z podsložek, odškrtnuté zůstane beze změny.
+13. **Web:** adresa bez `https://` se doplní, otevře se výchozí prohlížeč. Adresa se jménem nebo heslem nejde uložit.
+14. **Zámek:** zapnout, vypnout i prodloužit čas chce Windows Hello, po zrušení zůstane, co bylo. Zamknout s otevřenou relací RDP, terminálem, rozepsaným oknem, hlášením i výběrem souboru: všechno zmizí, i z hlavního panelu a Alt+Tab, a po odemčení je to zpátky na svém místě, i na celé obrazovce a na druhém monitoru. Zamčená relace běží dál a nepřenáší schránku. Na pozadí se zamkne potichu a po návratu se na Windows Hello zeptá sama. Vyzkoušet i obličejem, po Win+L a po probuzení počítače. Vyzkoušet ve Windows 10 i 11.
+15. **Nečinnost:** s nastavenými 5 minutami se aplikace nezamkne, když se v relaci celou dobu jen píše.
+16. **Druhé spuštění:** ukáže běžící aplikaci, i minimalizovanou a zamčenou. Dvojklik na soubor `.remoteapps` otevře import, při rozepsaném okně až po jeho zavření. Když první kopie stojí (třeba pozastavená ve Sledování prostředků), druhá to do několika sekund napíše.
+17. **Nová verze:** starší program ukáže pruh, Stáhnout otevře stránku vydání. Stažený program pak žádnou novou verzi nenabízí.
+18. **Vzhled připojení:** v úpravě vybrat ikonu a barvu, pak zpátky „Podle druhu“. Změní se v seznamu, v oblíbených i v hledání.
+19. **Úchyt:** kurzor nad ním je ruka a jde za něj táhnout. V oblíbených a ve výsledcích hledání úchyt není.
 
 **SSH terminál**
 
@@ -105,6 +144,20 @@ Na skutečných Windows funguje připojení ke skutečnému Macu i SSH terminál
 4. **Okno:** změna velikosti, Alt+F4, Ctrl+Alt+Home na lištu a Esc zpět, Alt+Tab jinam a zpět, světlý a tmavý režim.
 5. **Klíče:** přihlášení klíčem zařízení a importovaným klíčem ze souboru i ze schránky.
 6. **Výpadek:** vypnout a zapnout Wi-Fi. Spojení se obnoví samo a na nic se neptá.
+7. **`tmux`:** zapnout v úpravě připojení, spustit `htop` a vypnout Wi-Fi. Po obnovení běží dál, stejně tak po zavření okna a novém připojení. Na serveru bez `tmux` se otevře běžný terminál a řekne to.
+8. **Neověřovat server:** zapnout u serveru s jiným zapamatovaným klíčem. Připojí se bez ptaní a v liště je „Server se neověřuje“. Po vypnutí se změněný klíč zase zablokuje.
+
+**Soubory přes SSH**
+
+1. **Otevření:** z otevřeného terminálu bez dalšího ptaní na heslo, ze seznamu s otázkou jako u terminálu.
+2. **Přenosy:** stáhnout a nahrát víc souborů, i přetažením z Průzkumníka, vyzkoušet všechny tři odpovědi u existujícího souboru a zrušení. Nikde nezůstane soubor `.remoteapps-….tmp`.
+3. **Velký soubor:** při přenosu aspoň 1 GB jde v terminálu k témuž serveru normálně psát.
+4. **Výpadek:** během přenosu vypnout a zapnout Wi-Fi. Spojení se obnoví ve stejné složce a soubor se přenese celý.
+5. **Stažený program:** před spuštěním se na něj Windows zeptají jako na soubor z internetu.
+6. **Zámek:** přenos v zamčené aplikaci doběhne. Ukončení ze zamčeného okna na běžící přenos upozorní.
+7. **Smazání připojení:** při běžícím přenosu se na něj zeptá už potvrzení smazání. Po Ne nezmizí nic, po Ano se okno zavře bez další otázky.
+8. **Úprava připojení:** během výpadku, kdy soubory čekají, změnit název připojení a připojit se znovu. Přenosy pokračují. Po změně adresy se zruší a okno to řekne.
+9. **Nedostupná síťová jednotka:** nahrávat z ní a odpojit ji. Ostatní okna jdou dál ovládat.
 
 **Vzdálená plocha (RDP)**
 
@@ -112,6 +165,14 @@ Na skutečných Windows funguje připojení ke skutečnému Macu i SSH terminál
 2. **Obraz:** ostrý při měřítku 100, 150 a 200 %, správně i po změně velikosti okna, na celé obrazovce a po přesunu na jiný monitor.
 3. **Klávesy:** české QWERTZ i QWERTY, Caps Lock a Num Lock, nabídka zkratek (Ctrl+Alt+Del a další).
 4. **Schránka:** text oběma směry včetně diakritiky.
+5. **Neověřovat server:** připojí se bez otázky na certifikát i po jeho změně. Počítač s vypnutým NLA aplikace odmítne dál.
+6. **Obraz vzdálené plochy:** všechny tři volby v Nastavení, se zapnutým měřením. V rohu má být *běžný obraz*, *grafický kanál* a při videu *H.264*. Porovnat snímky za sekundu a přijatá data při posouvání textu a při videu, barvy a ostrost drobného barevného textu. Změnit velikost okna, přejít na celou obrazovku a nechat relaci běžet aspoň půl hodiny.
+7. **H.264 chybí:** v edici N bez Media Feature Packu to Nastavení napíše a relace běží bez něj.
+8. **Sdílená složka:** zapnout v úpravě. Ve vzdáleném Průzkumníku je disk `RemoteApps`, soubory s diakritikou v názvu jdou číst, zapsat, přejmenovat i smazat oběma směry. Zkopírovat soubor nad 4 GB a mezitím normálně pracovat.
+9. **Hranice složky:** do sdílené složky dát spojku (`mklink /J`) vedoucí ven. Vzdálený počítač se přes ni nikam nedostane.
+10. **Složka, která chybí:** sdílet složku na flash disku a vytáhnout ho. Připojení se povede a řekne, že běží bez složky. Totéž, když přesměrování disků zakazuje vzdálený počítač.
+11. **Jen kde má být:** jiné připojení a rychlé připojení disk nemají. Po změně adresy importem se složka přestane sdílet.
+12. **Předání jinému počítači:** ve farmě se Zprostředkovatelem připojení relace skončí s vysvětlením a jménem cíle, neobnovuje se a na cíli není pokus o přihlášení.
 
 **Mac** (okno relace se kvůli RDP přepracovalo)
 
@@ -121,3 +182,4 @@ Na skutečných Windows funguje připojení ke skutečnému Macu i SSH terminál
 4. **Skutečný Mac:** přihlášení, špatné a pak správné heslo, plynulost, dva displeje, kurzor.
 5. **Schránka:** text oběma směry včetně diakritiky a emoji. Heslo ze správce hesel se přenést nemá.
 6. **Výpadek:** vypnout a zapnout Wi-Fi, uspat a probudit počítač. Připojení se má obnovit bez ptaní na heslo.
+7. **Měření obrazu:** zapnout v Nastavení při otevřené relaci, popisek se ukáže do sekundy a myš pod ním dál ovládá Mac.

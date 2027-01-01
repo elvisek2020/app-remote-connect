@@ -62,9 +62,9 @@ final class UpdateController {
         return !(0..<Self.day).contains(-last.timeIntervalSinceNow) && lastAttempt.map { -$0.timeIntervalSinceNow > 60 * 60 } ?? true
     }
 
-    /// Nic neběží a uživatel nemá nic rozepsaného, takže ho otázka nevyruší.
-    private var isIdle: Bool { runningSessions.isEmpty && !hasOpenSheet }
-    private var runningSessions: [any RemoteConnection] { app.sessions.values.filter(\.isBusy) }
+    /// Nic neběží, uživatel nemá nic rozepsaného a není zamčeno, takže ho otázka nevyruší.
+    private var isIdle: Bool { runningSessions.isEmpty && !hasOpenSheet && !app.lock.isLocked }
+    private var runningSessions: [any RemoteConnection] { app.connections.filter(\.isBusy) }
     private var hasOpenSheet: Bool { NSApp.modalWindow != nil || NSApp.windows.contains { $0.attachedSheet != nil } }
 
     func check(interactive: Bool) async {
@@ -79,7 +79,7 @@ final class UpdateController {
             let release = try await source.latestRelease()
             guard let current = ReleaseVersion(AppInfo.version), release.version > current else {
                 rememberCheck()
-                if interactive { inform("Máš nejnovější verzi", "\(AppInfo.name) \(AppInfo.version) je aktuální.") }
+                if interactive { await inform("Máš nejnovější verzi", "\(AppInfo.name) \(AppInfo.version) je aktuální.") }
                 return
             }
             if !interactive {
@@ -89,7 +89,7 @@ final class UpdateController {
                 if Self.defaults.string(forKey: Key.skippedVersion) == release.version.description { return }
             }
             rememberCheck()
-            switch offer(release, current: current, canSkip: !interactive) {
+            switch await offer(release, current: current, canSkip: !interactive) {
             case .alertFirstButtonReturn:
                 wasAccepted = true
                 try await install(release, from: source, current: current)
@@ -99,7 +99,7 @@ final class UpdateController {
         } catch {
             hideProgress()
             // Bez hlášky, když se nikdo neptal; zkusí se to znovu.
-            if interactive || wasAccepted { inform("Aktualizace se nepovedla", error.localizedDescription, style: .warning) }
+            if interactive || wasAccepted { await inform("Aktualizace se nepovedla", error.localizedDescription, style: .warning) }
         }
     }
 
@@ -119,7 +119,7 @@ final class UpdateController {
     private func install(_ release: Release, from source: UpdateSource, current: ReleaseVersion) async throws {
         let target = Bundle.main.bundleURL
         try UpdateInstaller.check(target)
-        guard !hasOpenSheet else { return askToFinish() }
+        guard !hasOpenSheet else { return await askToFinish() }
         let announced = runningSessions.count
         showProgress("Stahuji \(AppInfo.name) \(release.version)…")
         let installer = try await prepare(release, from: source, replacing: target, current: current)
@@ -127,9 +127,9 @@ final class UpdateController {
         // Stahování nic neblokuje, uživatel se mezitím mohl připojit nebo začít něco upravovat.
         guard !hasOpenSheet else {
             installer.discard()
-            return askToFinish()
+            return await askToFinish()
         }
-        if runningSessions.count > announced, !confirmEndingSessions() { return installer.discard() }
+        if runningSessions.count > announced, await !confirmEndingSessions() { return installer.discard() }
         let script: Process
         do { script = try installer.start(version: release.version) } catch {
             installer.discard()
@@ -140,7 +140,7 @@ final class UpdateController {
         // Sem se dostane, jen když se aplikace neukončila. Skript by po ní čekal minutu.
         script.terminate()
         installer.discard()
-        inform("Aktualizace se nepovedla", "\(AppInfo.name) se nepodařilo ukončit. Zavři otevřená okna a zkus to znovu.", style: .warning)
+        await inform("Aktualizace se nepovedla", "\(AppInfo.name) se nepodařilo ukončit. Zavři otevřená okna a zkus to znovu.", style: .warning)
     }
 
     /// Stažené po sobě uklidí hned, na konci aplikace by na to už nebyla příležitost.
@@ -154,8 +154,9 @@ final class UpdateController {
 
     /// Řádně odpojí relace. Na server, který neodpovídá, se nečeká.
     private func closeSessions() async {
-        var waiting = app.sessions.count
-        for session in app.sessions.values {
+        let connections = app.connections
+        var waiting = connections.count
+        for session in connections {
             Task {
                 await session.close()
                 waiting -= 1
@@ -169,12 +170,13 @@ final class UpdateController {
     private func finishPreviousUpdate() {
         let arguments = ProcessInfo.processInfo.arguments
         func value(_ name: String) -> String? { arguments.firstIndex(of: name).flatMap { arguments.indices.contains($0 + 1) ? arguments[$0 + 1] : nil } }
-        // Až po otevření oken: verze, která spadne při startu, se nesmí počítat jako spuštěná.
+        // Až po otevření oken: verze, která spadne při startu, se nesmí počítat jako spuštěná. Na odemčení aplikace se nečeká, skript
+        // by mezitím vrátil původní.
         Task {
             if let work = value(UpdateInstaller.updatedArgument) { UpdateInstaller.confirmStart(of: Bundle.main.bundleURL, work: work) }
             if let version = value(UpdateInstaller.failedArgument).flatMap(ReleaseVersion.init) {
                 Self.defaults.set(version.description, forKey: Key.skippedVersion)
-                inform("Aktualizace se nepovedla", "Verze \(version) se na tomhle Macu nespustila, proto zůstává původní \(AppInfo.version). Sama se už nabízet nebude.", style: .warning)
+                await inform("Aktualizace se nepovedla", "Verze \(version) se na tomhle Macu nespustila, proto zůstává původní \(AppInfo.version). Sama se už nabízet nebude.", style: .warning)
             }
             #if DEBUG
             await UpdateSelfTest.run(self, app: app)
@@ -184,23 +186,23 @@ final class UpdateController {
 
     // MARK: - Okna
 
-    private func offer(_ release: Release, current: ReleaseVersion, canSkip: Bool) -> NSApplication.ModalResponse {
+    private func offer(_ release: Release, current: ReleaseVersion, canSkip: Bool) async -> NSApplication.ModalResponse {
         var text = "Verze \(release.version), teď máš \(current). Stáhne se z GitHubu, \(AppInfo.name) se ukončí, vymění a znovu spustí."
         if !runningSessions.isEmpty { text += "\n\n\(sessionsNote)" }
-        return show(alert("Je dostupná nová verze", text, buttons: ["Nainstalovat a restartovat", "Později"] + (canSkip ? ["Přeskočit tuto verzi"] : [])))
+        return await show(alert("Je dostupná nová verze", text, buttons: ["Nainstalovat a restartovat", "Později"] + (canSkip ? ["Přeskočit tuto verzi"] : [])))
     }
 
-    private func confirmEndingSessions() -> Bool {
-        show(alert("Nová verze je připravená", sessionsNote, buttons: ["Ukončit a aktualizovat", "Zrušit"])) == .alertFirstButtonReturn
+    private func confirmEndingSessions() async -> Bool {
+        await show(alert("Nová verze je připravená", sessionsNote, buttons: ["Ukončit a aktualizovat", "Zrušit"])) == .alertFirstButtonReturn
     }
 
     private var sessionsNote: String {
         runningSessions.count == 1 ? "Máš otevřené připojení, aktualizace ho ukončí." : "Máš otevřená připojení (\(runningSessions.count)), aktualizace je ukončí."
     }
 
-    private func askToFinish() { inform("Máš rozepsané okno", "Ulož ho nebo zavři a aktualizaci spusť znovu.") }
+    private func askToFinish() async { await inform("Máš rozepsané okno", "Ulož ho nebo zavři a aktualizaci spusť znovu.") }
 
-    private func inform(_ title: String, _ text: String, style: NSAlert.Style = .informational) { _ = show(alert(title, text, style: style)) }
+    private func inform(_ title: String, _ text: String, style: NSAlert.Style = .informational) async { _ = await show(alert(title, text, style: style)) }
 
     func alert(_ title: String, _ text: String, buttons: [String] = ["OK"], style: NSAlert.Style = .informational) -> NSAlert {
         let alert = NSAlert()
@@ -211,12 +213,17 @@ final class UpdateController {
         return alert
     }
 
-    private func show(_ alert: NSAlert) -> NSApplication.ModalResponse {
+    private func show(_ alert: NSAlert) async -> NSApplication.ModalResponse {
         #if DEBUG
         if UpdateSelfTest.folder != nil { return UpdateSelfTest.answer(alert) }
         #endif
-        NSApp.activate()
-        return alert.runModal()
+        while true {
+            await app.lock.untilUnlocked()
+            NSApp.activate()
+            let response = alert.runModal()
+            // Hlášení zavřel zámek, uživatel ještě neodpověděl.
+            if response != .abort { return response }
+        }
     }
 
     private func showProgress(_ text: String) {

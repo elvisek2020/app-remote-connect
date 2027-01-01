@@ -9,6 +9,8 @@
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
@@ -19,12 +21,18 @@
                     Content="&#xE712;" FontFamily="{StaticResource Icons}">
                 <Button.ContextMenu>
                     <ContextMenu Placement="Bottom">
+                        <MenuItem Header="_Rychlé připojení…" InputGestureText="Ctrl+Shift+K" Click="OnQuickConnect" />
+                        <Separator />
                         <MenuItem Header="_Nová složka…" Click="OnNewFolder" />
                         <Separator />
                         <MenuItem Header="_Přístupové údaje…" Click="OnLogins" />
                         <Separator />
                         <MenuItem Header="_Importovat…" Click="OnImport" />
                         <MenuItem x:Name="ExportItem" Header="_Exportovat…" Click="OnExport" />
+                        <Separator />
+                        <MenuItem Header="Nas_tavení…" InputGestureText="Ctrl+," Click="OnSettings" />
+                        <MenuItem Header="Zkontrolovat _aktualizace…" Click="OnCheckUpdates" />
+                        <MenuItem x:Name="LockItem" Header="_Zamknout teď" InputGestureText="Ctrl+Alt+L" Click="OnLock" ToolTip="Zámek se zapíná v Nastavení." ToolTipService.ShowOnDisabled="True" />
                     </ContextMenu>
                 </Button.ContextMenu>
             </Button>
@@ -39,6 +47,9 @@
                         </MenuItem>
                         <MenuItem Header="_Terminal / SSH" Click="OnAddSsh">
                             <MenuItem.Icon><TextBlock Text="&#xE756;" FontFamily="{StaticResource Icons}" FontSize="16" /></MenuItem.Icon>
+                        </MenuItem>
+                        <MenuItem Header="_Web" Click="OnAddWeb">
+                            <MenuItem.Icon><TextBlock Text="&#xE774;" FontFamily="{StaticResource Icons}" FontSize="16" /></MenuItem.Icon>
                         </MenuItem>
                     </ContextMenu>
                 </Button.ContextMenu>
@@ -55,9 +66,25 @@
                           Content="&#xE734;" FontFamily="{StaticResource Icons}" />
         </DockPanel>
 
-        <views:HeroBanner x:Name="Banner" Grid.Row="1" Height="100" Margin="0,12,0,0" />
+        <Border x:Name="UpdateBar" Grid.Row="1" Margin="0,12,0,0" Padding="12,4,4,4" CornerRadius="6" Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
+                BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}" BorderThickness="1" Visibility="Collapsed">
+            <DockPanel>
+                <Button x:Name="UpdateLater" DockPanel.Dock="Right" Click="OnUpdateLater" Margin="8,0,0,0" VerticalAlignment="Center" />
+                <Button x:Name="UpdateDownload" DockPanel.Dock="Right" Content="_Stáhnout" Click="OnUpdateDownload" Margin="12,0,0,0" VerticalAlignment="Center" Style="{DynamicResource AccentButtonStyle}" />
+                <TextBlock x:Name="UpdateText" TextWrapping="Wrap" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite" />
+            </DockPanel>
+        </Border>
 
-        <Border x:Name="FilterBar" Grid.Row="2" Margin="0,12,0,0" Padding="12,4,4,4" CornerRadius="6" Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
+        <!-- Nad obrázkem, aby pole neposkočilo, když se obrázek při hledání schová. -->
+        <Grid x:Name="SearchField" Grid.Row="2" Margin="0,12,0,0">
+            <TextBox x:Name="Search" TextChanged="OnSearchChanged" PreviewKeyDown="OnSearchKeyDown" ToolTip="Název, adresa nebo složka (Ctrl+F)" AutomationProperties.Name="Hledat připojení" />
+            <TextBlock x:Name="SearchHint" Text="Hledat název, adresu nebo složku" IsHitTestVisible="False" VerticalAlignment="Center" Margin="12,0" TextTrimming="CharacterEllipsis"
+                       Foreground="{DynamicResource TextFillColorTertiaryBrush}" />
+        </Grid>
+
+        <views:HeroBanner x:Name="Banner" Grid.Row="3" Height="100" Margin="0,12,0,0" />
+
+        <Border x:Name="FilterBar" Grid.Row="4" Margin="0,12,0,0" Padding="12,4,4,4" CornerRadius="6" Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
                 BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}" BorderThickness="1" Visibility="Collapsed">
             <DockPanel>
                 <Button DockPanel.Dock="Right" Content="Zobrazit _všechna" Click="OnShowAll" />
@@ -66,7 +93,7 @@
         </Border>
 
         <!-- Prázdná stránka: místo, které zbude, dostane obrázek. -->
-        <DockPanel x:Name="Empty" Grid.Row="3" Margin="0,16,0,0">
+        <DockPanel x:Name="Empty" Grid.Row="5" Margin="0,16,0,0">
             <Button DockPanel.Dock="Bottom" Content="_Importovat ze souboru…" Click="OnImport" HorizontalAlignment="Center" Margin="0,8,0,0"
                     Background="Transparent" BorderBrush="Transparent" Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}" />
             <UniformGrid DockPanel.Dock="Bottom" Rows="1" Margin="-4,12,-4,0">
@@ -102,18 +129,29 @@
                         <TextBlock Text="Terminal / SSH" Style="{StaticResource TileText}" />
                     </StackPanel>
                 </Button>
+                <Button Click="OnAddWeb" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Margin="4,0" Padding="4" AutomationProperties.Name="Přidat webový odkaz">
+                    <StackPanel>
+                        <TextBlock Text="&#xE774;" Style="{StaticResource TileIcon}" />
+                        <TextBlock Text="Web" Style="{StaticResource TileText}" />
+                    </StackPanel>
+                </Button>
             </UniformGrid>
             <TextBlock DockPanel.Dock="Bottom" Text="Přidej první připojení" FontSize="16" FontWeight="SemiBold" TextAlignment="Center" Margin="0,16,0,0" />
             <views:HeroPicture HorizontalAlignment="Center" VerticalAlignment="Center" />
         </DockPanel>
 
-        <StackPanel x:Name="NoFavorites" Grid.Row="3" VerticalAlignment="Center" MaxWidth="360" Visibility="Collapsed">
+        <StackPanel x:Name="NoFavorites" Grid.Row="5" VerticalAlignment="Center" MaxWidth="360" Visibility="Collapsed">
             <TextBlock Text="Zatím žádné oblíbené připojení" FontSize="16" FontWeight="SemiBold" TextAlignment="Center" />
             <TextBlock Text="Zobraz všechna, klepni na připojení pravým tlačítkem a zvol Přidat do&#xA0;oblíbených." TextWrapping="Wrap" TextAlignment="Center" Margin="0,4,0,0"
                        Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
         </StackPanel>
 
-        <ListBox x:Name="List" Grid.Row="3" Margin="0,12,0,0" HorizontalContentAlignment="Stretch" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+        <StackPanel x:Name="NoResults" Grid.Row="5" VerticalAlignment="Center" MaxWidth="360" Visibility="Collapsed">
+            <TextBlock x:Name="NoResultsTitle" Text="Nic se nenašlo" FontSize="16" FontWeight="SemiBold" TextAlignment="Center" AutomationProperties.LiveSetting="Polite" />
+            <Button x:Name="ConnectToSearched" Click="OnConnectToSearched" HorizontalAlignment="Center" Margin="0,12,0,0" />
+        </StackPanel>
+
+        <ListBox x:Name="List" Grid.Row="5" Margin="0,12,0,0" HorizontalContentAlignment="Stretch" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                  AutomationProperties.Name="Uložená připojení" SelectionChanged="OnSelectionChanged" MouseDoubleClick="OnDoubleClick" PreviewKeyDown="OnListPreviewKeyDown" KeyDown="OnListKeyDown"
                  ContextMenuOpening="OnListMenuOpening" PreviewMouseLeftButtonDown="OnListPressed" PreviewMouseMove="OnListMouseMove">
             <ListBox.ContextMenu>
@@ -128,6 +166,7 @@
             <ListBox.Resources>
                 <DataTemplate DataType="{x:Type views:HeaderRow}">
                     <DockPanel Margin="{Binding Indent}">
+                        <views:DragGrip Visibility="{Binding GripVisibility}" />
                         <Border DockPanel.Dock="Left" Width="28" Height="28" Background="Transparent" MouseLeftButtonDown="OnChevron">
                             <TextBlock Text="{Binding Chevron}" FontFamily="{StaticResource Icons}" FontSize="12" HorizontalAlignment="Center" VerticalAlignment="Center"
                                        Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
@@ -141,8 +180,9 @@
                 </DataTemplate>
                 <DataTemplate DataType="{x:Type views:ProfileRow}">
                     <DockPanel Margin="{Binding Indent}">
-                        <TextBlock Text="{Binding Glyph}" FontFamily="{StaticResource Icons}" FontSize="22" Width="38" VerticalAlignment="Center"
-                                   Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}" />
+                        <views:DragGrip Visibility="{Binding GripVisibility}" />
+                        <views:ProfileGlyph Profile="{Binding Profile}" FontSize="22" Width="38"
+                                            IsPlain="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" />
                         <TextBlock DockPanel.Dock="Right" Text="&#xE735;" Visibility="{Binding StarVisibility}" FontFamily="{StaticResource Icons}" FontSize="14" VerticalAlignment="Center"
                                    Margin="12,0,0,0" ToolTip="Oblíbené" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                         <TextBlock DockPanel.Dock="Right" Text="{Binding Status}" FontSize="12" VerticalAlignment="Center" Margin="12,0,0,0"
@@ -159,7 +199,7 @@
         </ListBox>
 
         <!-- Kam spadne přetahovaná položka: čára mezi řádky, nebo rámeček kolem složky. -->
-        <Canvas x:Name="DropLayer" Grid.Row="3" Margin="0,12,0,0" ClipToBounds="True" IsHitTestVisible="False" Visibility="Collapsed">
+        <Canvas x:Name="DropLayer" Grid.Row="5" Margin="0,12,0,0" ClipToBounds="True" IsHitTestVisible="False" Visibility="Collapsed">
             <Border x:Name="DropFrame" BorderThickness="2" CornerRadius="6" BorderBrush="{DynamicResource AccentTextFillColorPrimaryBrush}" />
             <Border x:Name="DropLine" Height="4" CornerRadius="2" Background="{DynamicResource AccentTextFillColorPrimaryBrush}" />
             <Border x:Name="DragLabel" Padding="10,6" CornerRadius="6" MaxWidth="320" Background="{DynamicResource SolidBackgroundFillColorBaseBrush}"
@@ -171,7 +211,7 @@
             </Border>
         </Canvas>
 
-        <DockPanel Grid.Row="4" Margin="0,12,0,0">
+        <DockPanel Grid.Row="6" Margin="0,12,0,0">
             <Button x:Name="ConnectButton" DockPanel.Dock="Right" Content="_Připojit" Click="OnConnect" MinWidth="100" VerticalAlignment="Top" />
             <Button DockPanel.Dock="Left" Content="_O aplikaci" Click="OnAbout" MinWidth="100" Margin="0,0,12,0" VerticalAlignment="Top" />
             <TextBlock x:Name="Unreadable" FontSize="12" TextWrapping="Wrap" Margin="0,0,12,0" VerticalAlignment="Center"

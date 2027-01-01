@@ -35,8 +35,16 @@ internal static class TextRules
     /// <summary>Text s půlkou znaku mimo základní rovinu převést nejde a zůstane, jak je.</summary>
     public static string Canonical(string text) { try { return text.Normalize(); } catch (ArgumentException) { return text; } }
 
+    /// <summary>Text pro hledání: bez diakritiky a velkých písmen.</summary>
+    public static string Searchable(string text)
+    {
+        string split;
+        try { split = text.Normalize(NormalizationForm.FormD); } catch (ArgumentException) { split = text; }
+        return string.Concat(split.Where(unit => CharUnicodeInfo.GetUnicodeCategory(unit) != UnicodeCategory.NonSpacingMark)).ToLowerInvariant();
+    }
+
     /// <summary>Řídicí znaky, konce řádků a přepínání směru písma, které by ukázalo jinou adresu nebo účet.</summary>
-    private static bool IsInvisible(Rune rune) =>
+    public static bool IsInvisible(Rune rune) =>
         Rune.GetUnicodeCategory(rune) is UnicodeCategory.Control or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator
         || rune.Value is >= 0x202A and <= 0x202E or >= 0x2066 and <= 0x2069 or 0x200E or 0x200F;
 }

@@ -39,6 +39,8 @@ enum ScreenSelfTest {
             let demo = try await Demo(app)
             checkPlans(demo, app)
             await checkDragging(demo, app)
+            await checkSelection(demo, app)
+            await checkLock(demo, app)
             try await screens(demo, app)
         } catch { check("příprava: \(error)", false) }
     }
@@ -123,16 +125,16 @@ enum ScreenSelfTest {
     private static func checkDragging(_ demo: Demo, _ app: AppModel) async {
         print("Tažení v okně:")
         // Skutečné okno aplikace, tak vysoké, aby v něm byly vidět všechny řádky.
-        guard let window = NSApp.windows.first(where: { $0.contentView != nil && $0.isVisible }) else { return check("okno aplikace", false) }
+        guard let window = NSApp.windows.first(where: { $0.contentView != nil && $0.isVisible && $0.level == .normal }) else { return check("okno aplikace", false) }
         window.setFrame(NSRect(origin: corner, size: NSSize(width: 560, height: 1000)), display: true)
         try? await Task.sleep(for: .seconds(1))
         /// Obdélník řádku v souřadnicích okna, tedy odspodu.
         func frame(_ row: ListRow) -> NSRect? {
-            guard let frame = TestSupport.rowFrame(row), let content = window.contentView else { return nil }
+            guard let frame = TestSupport.rowFrame(row, in: window), let content = window.contentView else { return nil }
             return NSRect(x: frame.minX, y: content.bounds.height - frame.maxY, width: frame.width, height: frame.height)
         }
-        func pull(_ row: NSRect) async {
-            let start = NSPoint(x: row.minX + 80, y: row.midY)
+        func pull(_ row: NSRect, at x: CGFloat = 80) async {
+            let start = NSPoint(x: row.minX + x, y: row.midY)
             mouse(.leftMouseDown, start, window)
             for step in 1...12 {
                 try? await Task.sleep(for: .milliseconds(30))
@@ -163,7 +165,8 @@ enum ScreenSelfTest {
         check("připojení je ve složce na svém místě", app.tree.profiles(in: demo.servers.id).map(\.name) == ["Raspberry", "Databáze", "Web"])
         // Složku do prázdného místa pod seznamem. Bez složky teď nic není, takže se nadpis ukáže až během tažení.
         guard let home = frame(.folder(demo.home.id)) else { return check("složka v okně", false) }
-        await pull(home)
+        // Za úchyt na začátku řádku.
+        await pull(home, at: 18)
         check("tažení složky začalo", TestSupport.draggedRow() == demo.home.id)
         info.point = NSPoint(x: target.midX, y: 30)
         _ = view.draggingEntered(info)
@@ -179,10 +182,147 @@ enum ScreenSelfTest {
         app.move(app.profiles[demo.loose.id] ?? demo.loose, to: nil)
     }
 
-    private static func mouse(_ type: NSEvent.EventType, _ point: NSPoint, _ window: NSWindow) {
+    // MARK: - Výběr a klávesnice
+
+    /// Jeden klik vybere, dvojklik a Enter otevřou. Šipky chodí po všech řádcích, při hledání po výsledcích.
+    private static func checkSelection(_ demo: Demo, _ app: AppModel) async {
+        print("Výběr a klávesnice:")
+        var opened: [UUID] = []
+        TestSupport.open = { opened.append($0.id) }
+        defer { TestSupport.open = nil }
+        func pause() async { try? await Task.sleep(for: .milliseconds(400)) }
+        func click(_ row: ListRow, _ count: Int, in window: NSWindow) async {
+            guard let frame = TestSupport.rowFrame(row, in: window), let content = window.contentView else { return check("řádek \(row) v okně", false) }
+            let point = NSPoint(x: frame.midX, y: content.bounds.height - frame.midY)
+            for number in 1...count {
+                mouse(.leftMouseDown, point, window, clicks: number)
+                try? await Task.sleep(for: .milliseconds(40))
+                mouse(.leftMouseUp, point, window, clicks: number)
+                try? await Task.sleep(for: .milliseconds(60))
+            }
+            await pause()
+        }
+        func press(_ key: UInt16, _ text: String, in window: NSWindow) async {
+            for type in [NSEvent.EventType.keyDown, .keyUp] {
+                guard let event = NSEvent.keyEvent(
+                    with: type, location: .zero, modifierFlags: key > 120 ? [.function, .numericPad] : [], timestamp: ProcessInfo.processInfo.systemUptime,
+                    windowNumber: window.windowNumber, context: nil, characters: text, charactersIgnoringModifiers: text, isARepeat: false, keyCode: key
+                ) else { continue }
+                window.sendEvent(event)
+            }
+            await pause()
+        }
+        let up = (UInt16(126), "\u{F700}"), down = (UInt16(125), "\u{F701}"), left = (UInt16(123), "\u{F702}"), right = (UInt16(124), "\u{F703}"), enter = (UInt16(36), "\r")
+
+        let window = host(LibraryView(), app, size: NSSize(width: 560, height: 1000))
+        await pause()
+        let notebook = ListRow.profile(demo.notebook.id)
+        await click(notebook, 1, in: window)
+        check("jeden klik jen vybere", TestSupport.selectedRow == notebook && opened.isEmpty)
+        save("vybrany", window)
+        await click(notebook, 2, in: window)
+        check("dvojklik otevře, a jen jednou", opened == [demo.notebook.id])
+        await press(enter.0, enter.1, in: window)
+        check("Enter otevře vybraný", opened == [demo.notebook.id, demo.notebook.id])
+        await press(down.0, down.1, in: window)
+        check("šipka dolů jde na další řádek", TestSupport.selectedRow == .profile(demo.loose.id))
+        await press(up.0, up.1, in: window)
+        await press(left.0, left.1, in: window)
+        check("šipka vlevo jde na složku", TestSupport.selectedRow == .folder(demo.company.id))
+        await press(left.0, left.1, in: window)
+        check("podruhé ji sbalí", TestSupport.rowFrame(notebook, in: window) == nil)
+        await press(right.0, right.1, in: window)
+        check("šipka vpravo ji rozbalí", TestSupport.rowFrame(notebook, in: window) != nil)
+        await click(.folder(demo.home.id), 1, in: window)
+        check("složku sbalí jeden klik", TestSupport.rowFrame(.profile(demo.mac.id), in: window) == nil && opened.count == 2)
+        await click(.folder(demo.home.id), 1, in: window)
+        window.close()
+
+        // Výsledky jsou podle názvu: Databáze, Web.
+        let search = host(LibraryView(query: "servery"), app, size: NSSize(width: 560, height: 500))
+        await pause()
+        await press(enter.0, enter.1, in: search)
+        check("Enter otevře první výsledek", opened.last == demo.database.id && opened.count == 3)
+        await press(down.0, down.1, in: search)
+        await press(enter.0, enter.1, in: search)
+        check("šipka vybere další výsledek", opened.last == demo.web.id && opened.count == 4)
+        search.close()
+    }
+
+    // MARK: - Zámek
+
+    /// Zamčená aplikace nesmí nic ukázat ani přijmout, ani v okně, které se otevře až potom.
+    private static func checkLock(_ demo: Demo, _ app: AppModel) async {
+        print("Zámek:")
+        var answer = OwnerCheck.notSetUp
+        TestSupport.owner = { answer }
+        func pause() async { try? await Task.sleep(for: .milliseconds(500)) }
+        let lock: @MainActor () -> Void = {
+            app.lock.lock()
+            // Zamčené okno jinak patří na obrazovku.
+            for window in NSApp.windows where window is LockPanel { window.setFrameOrigin(corner) }
+        }
+        check("bez hesla k účtu zapnout nejde", await app.changeLock(LockOptions(isOn: true)) == .notSetUp && !app.lock.options.isOn)
+        answer = .verified
+        check("po ověření ano a pamatuje si to", await app.changeLock(LockOptions(isOn: true, afterLeaving: 5)) == .verified && LockOptions(AppDefaults.store) == app.lock.options)
+
+        let window = host(LibraryView(), app, size: NSSize(width: 560, height: 500))
+        let session = app.session(for: demo.database.id)
+        await pause()
+        lock()
+        await pause()
+        func others() -> [NSWindow] { NSApp.windows.filter { $0.level == .normal && !($0 is LockPanel) } }
+        check("okna nejsou vidět", window.isVisible && others().allSatisfy { $0.alphaValue == 0 && $0.ignoresMouseEvents && $0.isExcludedFromWindowsMenu })
+        check("zamčené okno je jedno", NSApp.windows.filter { $0 is LockPanel && $0.isVisible }.count == 1)
+        check("relace nedostane vstup", session?.isInputBlocked == true)
+        if let panel = NSApp.windows.first(where: { $0 is LockPanel }) { save("zamek", panel) }
+
+        // Okno a dialog, které se otevřely až pod zámkem.
+        let late = host(LibraryView(), app, size: NSSize(width: 560, height: 500)), sheet = NSPanel(contentRect: .init(x: 0, y: 0, width: 200, height: 100), styleMask: .titled, backing: .buffered, defer: false)
+        late.beginSheet(sheet) { _ in }
+        await pause()
+        check("nové okno ani dialog nejsou vidět", late.alphaValue == 0 && sheet.alphaValue == 0)
+        check("nová relace nedostane vstup", app.session(for: demo.web.id)?.isInputBlocked == true)
+        var opened = false
+        TestSupport.open = { _ in opened = true }
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp, .leftMouseDown, .leftMouseUp] { mouse(type, NSPoint(x: 280, y: 100), late, clicks: 2) }
+        await pause()
+        check("klik do schovaného okna propadne", !opened)
+        TestSupport.open = nil
+        app.errorMessage = "Zkouška"
+        await pause()
+        check("hláška počká", app.errorMessage != nil)
+        app.errorMessage = nil
+        check("nastavení zámku pod zámkem nejde změnit", await app.changeLock(LockOptions()) == .canceled)
+
+        answer = .canceled
+        await app.lock.unlock()
+        await pause()
+        check("bez ověření zůstane zamčeno", app.lock.isLocked && window.alphaValue == 0)
+        answer = .verified
+        await app.lock.unlock()
+        await pause()
+        check("po odemčení je všechno zpátky", others().filter(\.isVisible).allSatisfy { $0.alphaValue == 1 && !$0.ignoresMouseEvents } && !NSApp.windows.contains { $0 is LockPanel && $0.isVisible })
+        check("relace zase dostane vstup", session?.isInputBlocked == false)
+
+        // Modální hlášení otevřené z úlohy drží hlavní frontu, zámek ho musí zavřít.
+        let alert = NSAlert()
+        alert.messageText = "Zkouška"
+        RunLoop.main.add(Timer(timeInterval: 0.5, repeats: false) { _ in MainActor.assumeIsolated { lock() } }, forMode: .common)
+        alert.window.setFrameOrigin(corner)
+        check("zámek zavře modální hlášení", alert.runModal() == .abort)
+        await app.lock.unlock()
+        late.endSheet(sheet)
+        for window in [late, window] { window.close() }
+        for id in [demo.database.id, demo.web.id] { app.closeSession(id) }
+        check("zámek jde vypnout", await app.changeLock(LockOptions()) == .verified && !app.lock.options.isOn)
+        TestSupport.owner = nil
+    }
+
+    private static func mouse(_ type: NSEvent.EventType, _ point: NSPoint, _ window: NSWindow, clicks: Int = 1) {
         guard let event = NSEvent.mouseEvent(
             with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
-            eventNumber: 0, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1
+            eventNumber: 0, clickCount: clicks, pressure: type == .leftMouseUp ? 0 : 1
         ) else { return }
         NSApp.postEvent(event, atStart: false)
     }
@@ -207,9 +347,38 @@ enum ScreenSelfTest {
         AppDefaults.store.set(true, forKey: "onlyFavorites")
         await snapshot("jen-oblibene", LibraryView(), app, size: NSSize(width: 560, height: 400))
         AppDefaults.store.removeObject(forKey: "onlyFavorites")
+        // Vlastní vzhled, odkaz na web, tmux a neověřovaný server. Dřív by zkouškám tažení přidaly řádky.
+        var link = ConnectionProfile(kind: .web, name: "Disk v síti", folder: demo.home.id, url: "https://nas.example:5001"), terminal = demo.database, desktop = demo.notebook
+        (link.knownIcon, link.knownColor) = (.storage, .orange)
+        (terminal.tmux, terminal.skipsServerCheck, terminal.knownColor) = ("prace", true, .purple)
+        (desktop.skipsServerCheck, desktop.knownIcon) = (true, .laptop)
+        for profile in [link, terminal, desktop] { try app.save(profile) }
+        await snapshot("seznam-se-vzhledem", LibraryView(), app, size: list)
+        await snapshot("hledani", LibraryView(query: "example firma"), app, size: NSSize(width: 560, height: 420))
+        await snapshot("hledani-adresa", LibraryView(query: "jana@novy.example"), app, size: NSSize(width: 420, height: 320))
+        await snapshot("hledani-nic", LibraryView(query: "tohle tu není"), app, size: NSSize(width: 420, height: 320))
+        for (name, profile) in [("web", link), ("tmux", terminal), ("bez-overeni", desktop)] {
+            await snapshot("editor-\(name)", ProfileEditor(profile: profile, purpose: .edit), app, fits: true)
+        }
+        var wrong = terminal
+        (wrong.tmux, wrong.skipsServerCheck) = ("špatný název", false)
+        await snapshot("editor-tmux-chyba", ProfileEditor(profile: wrong, purpose: .edit), app, fits: true)
+        await snapshot("vzhled", ProfileStyleEditor(profile: .constant(link)), app, fits: true)
+        await snapshot("rychle-pripojeni", QuickConnectView { _ in }, app, fits: true)
+        await snapshot("rychle-pripojeni-ssh", QuickConnectView(address: "server.example:22") { _ in }, app, fits: true)
+        await snapshot("rychle-pripojeni-chyba", QuickConnectView(address: "jana:heslo@server.example") { _ in }, app, fits: true)
+        await snapshot("udaje-slozky", FolderLoginView(folder: demo.company), app)
+        check("odkaz na web relaci nemá", app.session(for: link.id) == nil)
+        try await files(demo, app)
+        try await sshConfig(app)
         for (name, profile) in [("remote-desktop", demo.notebook), ("vnc", demo.mac), ("ssh", demo.database), ("ssh-udaje", demo.web)] {
             await snapshot("editor-\(name)", ProfileEditor(profile: profile, purpose: .edit), app, fits: true)
         }
+        let shared = try SharedFolder(URL.temporaryDirectory)
+        app.sharedFolders.set(shared, for: demo.notebook)
+        await snapshot("editor-sdilena-slozka", ProfileEditor(profile: demo.notebook, purpose: .edit), app, fits: true)
+        check("sdílená složka patří jen svému serveru", app.sharedFolders.folder(of: demo.notebook) == shared && app.sharedFolders.folder(of: app.copy(of: demo.notebook)) == nil)
+        app.sharedFolders.set(nil, for: demo.notebook)
         for kind in ConnectionProfile.Kind.listed { await snapshot("novy-\(kind.rawValue)", ProfileEditor(profile: ConnectionProfile(kind: kind), purpose: .new), app, fits: true) }
         var withKey = ConnectionProfile(kind: .ssh, name: "S klíčem", host: "server.example", username: "admin")
         withKey.sshLoginMethod = app.sshKeys.first.map { .importedKey($0.id) } ?? .deviceKey
@@ -221,6 +390,16 @@ enum ScreenSelfTest {
         await snapshot("tunely", TunnelsView(), app)
         await snapshot("tunel", TunnelEditor(tunnel: demo.tunnel, isNew: false), app, fits: true)
         await snapshot("synchronizace", SyncView(), app, fits: true)
+        let updates = UpdateController(app: app), settings = SettingsView(updates: updates, available: 2000)
+        await snapshot("nastaveni", settings, app, fits: true)
+        let low = host(SettingsView(updates: updates, available: 400), app)
+        try? await Task.sleep(for: .milliseconds(500))
+        check("nastavení se na nízké obrazovce posouvá", (low.contentView?.fittingSize.height ?? 0) <= 400 && scrollViews(low.contentView).contains { ($0.documentView?.frame.height ?? 0) > $0.contentView.bounds.height + 1 })
+        low.close()
+        TestSupport.owner = { .verified }
+        _ = await app.changeLock(LockOptions(isOn: true, whenIdle: 5))
+        await snapshot("nastaveni-zamek", settings, app, fits: true)
+        _ = await app.changeLock(LockOptions())
         await snapshot("export", ExportView(), app, fits: true)
         await snapshot("import-klice", ImportKeyView { _ in }, app, fits: true)
         if let session = app.session(for: demo.web.id) {
@@ -232,6 +411,54 @@ enum ScreenSelfTest {
             await snapshot("otisk", PromptSheet(session: session, prompt: .hostKey(challenge)), app)
             app.closeSession(demo.web.id)
         }
+    }
+
+    /// Okno Soubory se smyšleným serverem a totéž pro Mac, ke kterému se nepřipojuje.
+    private static func files(_ demo: Demo, _ app: AppModel) async throws {
+        TestSupport.usesExampleFiles = true
+        defer { TestSupport.usesExampleFiles = false }
+        let size = NSSize(width: 620, height: 560), local = FileManager.default.temporaryDirectory.appending(path: "zpráva.txt")
+        try Data("Nová zpráva".utf8).write(to: local)
+        defer { try? FileManager.default.removeItem(at: local) }
+        guard let files = app.files(for: demo.database.id) else { return check("okno Soubory", false) }
+        files.connect()
+        try? await Task.sleep(for: .seconds(1))
+        check("soubory jsou seřazené", files.files.first { !$0.isHidden }?.kind == .folder && files.folder == "/home/jana")
+        await snapshot("soubory", FilesView(files: files), app, size: size)
+        files.upload([local])
+        try? await Task.sleep(for: .milliseconds(500))
+        check("stejné jméno se zeptá", files.transfers.conflict?.canReplace == true)
+        files.transfers.answer(.keepBoth)
+        try? await Task.sleep(for: .seconds(1))
+        check("nechat obojí přidá číslo", files.files.contains { $0.name == "zpráva 2.txt" })
+        await snapshot("soubory-prenosy", FilesView(files: files), app, size: size)
+        app.closeFiles(demo.database.id)
+        if let mac = app.session(for: demo.mac.id) as? SessionModel {
+            await snapshot("soubory-mac", MacFilesView(session: mac), app, size: size)
+            app.closeSession(demo.mac.id)
+        }
+    }
+
+    /// Smyšlené nastavení `ssh`. Skutečné zkouška nečte.
+    private static func sshConfig(_ app: AppModel) async throws {
+        let file = FileManager.default.temporaryDirectory.appending(path: "remoteapps-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: file) }
+        try Data("""
+        Host novy
+            HostName novy.example
+            User jana
+            IdentityFile ~/.ssh/remoteapps-zkouska-neexistuje
+        Host databaze
+            HostName db.example
+            User admin
+        Host uvnitr
+            HostName uvnitr.example
+            ProxyJump novy
+        Host *
+            Compression yes
+        """.utf8).write(to: file)
+        await snapshot("import-ssh", SSHConfigView(file: file), app)
+        await snapshot("import-ssh-chybi", SSHConfigView(file: file.appendingPathExtension("neni")), app)
     }
 
     private static func host(_ view: some View, _ app: AppModel, size: NSSize? = nil, isDark: Bool = false) -> NSWindow {

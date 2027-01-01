@@ -17,6 +17,7 @@ public sealed class ProfileStore(string directory, ISecretStore secrets, LoginSt
     /// <exception cref="NewerProfileException">Soubor mezitím přepsala novější verze aplikace.</exception>
     public void Save(ConnectionProfile profile)
     {
+        profile = profile.Normalized();
         // Kdyby údaje jednou zmizely, připojení musí vědět, ke kterému účtu se hlásilo.
         if (logins?.Of(profile) is { } login) profile = profile with { Username = login.Username };
         Write(profile, () =>

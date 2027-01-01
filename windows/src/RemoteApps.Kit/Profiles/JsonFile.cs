@@ -5,8 +5,17 @@ using System.Text.Json.Nodes;
 namespace RemoteApps.Kit;
 
 /// <summary>Soubor zapsala novější verze aplikace.</summary>
-/// <param name="what">Co je v souboru, ve čtvrtém pádě s velkým písmenem.</param>
-public sealed class NewerProfileException(int schema, string what = "Připojení") : Exception($"{what} uložila novější verze aplikace (formát {schema}).");
+public sealed class NewerProfileException : Exception
+{
+    /// <param name="what">Co je v souboru, ve čtvrtém pádě s velkým písmenem.</param>
+    public NewerProfileException(int schema, string what = "Připojení") : base($"{what} uložila novější verze aplikace (formát {schema}).") { }
+
+    /// <summary>Připojení v pořádku, jen má druh, který tahle verze nezná.</summary>
+    internal NewerProfileException(Guid id) : base("Připojení uložila novější verze aplikace, tahle jeho druh nezná.") => Id = id;
+
+    /// <summary>Číslo položky, pokud ho šlo přečíst.</summary>
+    internal Guid? Id { get; }
+}
 
 /// <summary>Co mají společné soubory všech položek a obsah exportu.</summary>
 internal static class JsonFile

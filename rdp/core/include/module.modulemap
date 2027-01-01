@@ -1,4 +1,8 @@
 module RemoteRDP {
     header "remote_rdp.h"
+    // Dekodér H.264 je v systému, knihovna ho jen volá.
+    link framework "CoreMedia"
+    link framework "CoreVideo"
+    link framework "VideoToolbox"
     export *
 }

@@ -4,6 +4,7 @@ import RemoteSurface
 import SwiftUI
 
 struct SessionScreen: View {
+    @Environment(AppModel.self) private var app
     let session: SessionModel
     let connect: () -> Void
     let close: () -> Void
@@ -11,6 +12,8 @@ struct SessionScreen: View {
     @State private var isKeyboardShown = false
     @State private var showsControls = true
     @State private var visibleArea = CGRect.zero
+    @State private var asksForCurtain = false
+    @State private var showsFiles = false
     @Environment(\.verticalSizeClass) private var verticalSizeClass
 
     var body: some View {
@@ -23,6 +26,7 @@ struct SessionScreen: View {
                 if session.phase == .connected, !(isKeyboardShown && verticalSizeClass == .compact) { controls }
                 // Prázdné místo mezi lištami: to, co z obrazu není zakryté ani klávesnicí.
                 Color.clear
+                    .overlay(alignment: .bottomLeading) { PictureMeterLabel(session: session).id(ObjectIdentifier(session)) }
                     .contentShape(.rect).allowsHitTesting(false)
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { visibleArea = $0 }
                 if session.phase == .connected, isKeyboardShown {
@@ -35,7 +39,9 @@ struct SessionScreen: View {
         .statusBarHidden()
         .persistentSystemOverlays(.hidden)
         .noticeAlert(session)
-        .sheet(item: .constant(session.pendingPrompt)) { PromptSheet(session: session, prompt: $0.prompt) }
+        .prompts(of: session)
+        .curtainAlert(session, isPresented: $asksForCurtain)
+        .sheet(isPresented: $showsFiles) { MacFilesScreen(session: session) }
         .onAppear {
             session.touchMode = SessionModel.TouchMode(rawValue: storedTouchMode)
                 ?? (UIDevice.current.userInterfaceIdiom == .phone ? .trackpad : .direct)
@@ -45,8 +51,7 @@ struct SessionScreen: View {
     }
 
     private var controls: some View {
-        HStack {
-            Spacer()
+        VStack(alignment: .trailing, spacing: 6) {
             HStack(spacing: 4) {
                 if showsControls {
                     Button("Odpojit", systemImage: "xmark", action: close)
@@ -58,6 +63,10 @@ struct SessionScreen: View {
                         }
                         Button("Přizpůsobit obrazovce", systemImage: "arrow.down.right.and.arrow.up.left") { session.setZoom(.fit) }
                         Button("Skutečná velikost", systemImage: "1.magnifyingglass") { session.setZoom(.actualSize) }
+                        if session.profile.kind == .macScreenSharing {
+                            Divider()
+                            MacMenuItems(session: session, openFiles: { showsFiles = true }) { asksForCurtain = true }
+                        }
                     }
                     if session.layout.displays.count > 1 { DisplayMenu(session: session) }
                     ShortcutMenu(session: session)
@@ -75,7 +84,19 @@ struct SessionScreen: View {
             .labelStyle(ControlLabel())
             .padding(4)
             .background(.regularMaterial, in: .capsule)
+            if showsControls, session.skipsServerCheck || session.curtain == .raised || app.canAddToList(session) {
+                // Vedle ostatních tlačítek by se to na iPhone nevešlo.
+                HStack(spacing: 8) {
+                    if session.skipsServerCheck { Text(ServerCheckText.state).foregroundStyle(.orange) }
+                    if session.curtain == .raised { Text("Obrazovka Macu je zakrytá") }
+                    AddToListButton(session: session)
+                }
+                .font(.footnote)
+                .padding(.horizontal, 12).padding(.vertical, 6)
+                .background(.regularMaterial, in: .capsule)
+            }
         }
+        .frame(maxWidth: .infinity, alignment: .trailing)
         .padding(.horizontal, 12)
         .padding(.top, 6)
     }

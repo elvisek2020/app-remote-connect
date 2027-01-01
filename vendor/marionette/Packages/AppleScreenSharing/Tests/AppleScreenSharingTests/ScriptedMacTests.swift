@@ -1029,6 +1029,29 @@ private func expected(width: Int, height: Int, generation: (Int, Int) -> Int = {
         await session.disconnect()
     }
 
+    /// RemoteApps: a smaller picture, from the start or later. The Mac still wants the pointer in pixels of its full size.
+    @Test func aSmallerPictureKeepsThePointerInPlace() async throws {
+        let transport = ScriptedMacTransport()
+        var backend = AppleScreenSharingBackend()
+        backend.sessionTiming.inputSettlingTime = .zero
+        backend.pictureScale = 0.5
+        let session = try await backend.connect(request(transport))
+        let mac = transport.latest
+        let scaling = try #require(session as? any PictureScaling)
+        #expect(scaling.canScalePicture)
+        await until("the smaller picture") { session.layout.displays.first?.pixelSize == PixelSize(width: 32, height: 24) }
+        let display = try #require(session.layout.displays.first?.id)
+        session.input.send(.pointer(PointerEvent(display: display, position: PixelPoint(x: 10, y: 8), layoutGeneration: session.layout.generation)))
+        await until("the move") { mac.record.withLock { $0.messages.contains(.pointer(mask: 0, x: 20, y: 16)) } }
+
+        await scaling.setPictureScale(1)
+        await until("the full picture") { session.layout.displays.first?.pixelSize == PixelSize(width: 64, height: 48) }
+        session.input.send(.pointer(PointerEvent(display: display, position: PixelPoint(x: 10, y: 8), layoutGeneration: session.layout.generation)))
+        await until("the same place again") { mac.record.withLock { $0.messages.contains(.pointer(mask: 0, x: 10, y: 8)) } }
+        #expect(mac.record.withLock { $0.messages.compactMap { if case .scaling(let factor) = $0 { factor } else { nil } } } == [0.5, 1])
+        await session.disconnect()
+    }
+
     /// Without Remote Management a Mac's layout never offers curtain mode, and says why.
     @Test func curtainModeNeedsRemoteManagement() async throws {
         let transport = ScriptedMacTransport()

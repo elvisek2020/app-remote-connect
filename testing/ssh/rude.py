@@ -5,6 +5,8 @@ refuse   odmítne terminál
 drop     zavře spojení místo odpovědi na žádost o terminál
 keydrop  zavře spojení místo odpovědi na klíč
 flaky    po otevření terminálu spojení vždycky přeruší bez rozloučení
+noexec   odmítne spustit příkaz, třeba tmux, ale obyčejný terminál funguje: vypíše „obycejny terminal“ a vrací, co dostane, dokud nepřijde „exit“ a Enter
+Spustit příkaz odmítnou i ostatní, po něm ale u nich terminál nevydrží.
 Klíče RSA nepřijímá od nikoho.
 """
 import socket
@@ -39,6 +41,9 @@ class Server(paramiko.ServerInterface):
             self.transport.sock.shutdown(socket.SHUT_RDWR)
         return self.user != "refuse"
 
+    def check_channel_exec_request(self, channel, command):
+        return False
+
     def check_channel_shell_request(self, channel):
         threading.Timer(0.1, self.serve, [channel]).start()
         return True
@@ -53,6 +58,13 @@ class Server(paramiko.ServerInterface):
             self.transport.close()
         elif self.user == "flaky":
             self.transport.sock.shutdown(socket.SHUT_RDWR)
+        elif self.user == "noexec":
+            channel.send(b"obycejny terminal\r\n")
+            typed = b""
+            while b"exit\r" not in typed and (data := channel.recv(1024)):
+                channel.sendall(data)
+                typed += data.replace(b"\n", b"\r")
+            channel.close()
 
 
 def handle(client):

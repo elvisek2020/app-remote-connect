@@ -98,6 +98,8 @@ struct SessionTiming: Sendable {
     var encryptsInput = true
     /// Standard mode says it shows every display, as Screen Sharing.app does. Off only for experiments.
     var saysEveryDisplay = true
+    /// RemoteApps: see ``PictureScaling``.
+    var pictureScale = 1.0
     /// How long after the last move, release or scroll the resting pointer is nudged, each time, so
     /// that the Mac sends the cursor shape that input led to (see
     /// ``ARDSessionCore/schedulePointerNudge(_:)``); empty never nudges. The first is for a shape
@@ -1409,6 +1411,9 @@ final class ARDSessionCore: Sendable, InputSink {
         guard shared.isOnConsole else { return .unavailable(.notSupportedByServer) }
         return .available(TouchInput(maximumContacts: DigitizerReport.maximumContacts))
     }
+
+    /// RemoteApps: virtual displays are made to size instead.
+    var canScalePicture: Bool { info.mode == .standard && serverInit.acceptedMessages?.contains(ClientMessageType.setServerScaling) == true }
 
     /// Curtain mode, offered where the Mac offers it. A Mac does so only for a session on its own
     /// screen, never for High Performance's virtual displays: forcing it there stops the picture,

@@ -58,6 +58,7 @@ rustls-no-provider = [
     "rustls-verifier",
     "dep:x509-cert",
     "tokio/io-util",
+    "tokio/net",
 ]
 rustls-ring = [
     "rustls-no-provider",

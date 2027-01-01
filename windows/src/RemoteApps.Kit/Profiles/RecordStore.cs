@@ -35,6 +35,9 @@ public abstract class RecordStore<T> where T : class
     /// <summary>Názvy souborů, které se nepodařilo přečíst.</summary>
     public IReadOnlyList<string> UnreadableFiles { get; private set; } = [];
 
+    /// <summary>Ty z nich, které uložila novější verze aplikace. Ostatní jsou poškozené.</summary>
+    internal IReadOnlyList<string> NewerFiles { get; private set; } = [];
+
     public event Action? Changed;
 
     public T? Find(Guid id) => Items.FirstOrDefault(item => IdOf(item) == id);
@@ -45,7 +48,7 @@ public abstract class RecordStore<T> where T : class
     public void Reload()
     {
         List<T> loaded = [];
-        List<string> unreadable = [];
+        List<string> unreadable = [], newer = [];
         var files = Directory.Exists(_directory) ? Directory.GetFiles(_directory) : [];
         foreach (var file in files.Where(file => Path.GetExtension(file) == ".json"))
         {
@@ -56,13 +59,19 @@ public abstract class RecordStore<T> where T : class
                 // Jméno souboru je klíč: kopie pod jiným jménem by přepisovala originál.
                 if (name == JsonFile.Name(IdOf(item))) loaded.Add(item); else unreadable.Add(name);
             }
-            catch (Exception error) when (error is InvalidDataException or NewerProfileException or IOException or UnauthorizedAccessException)
+            catch (NewerProfileException error)
+            {
+                unreadable.Add(name);
+                // Kopie pod jiným jménem žádná položka není.
+                if (Guid.TryParseExact(Path.GetFileNameWithoutExtension(name), "D", out var id) && (error.Id ?? id) == id) newer.Add(name);
+            }
+            catch (Exception error) when (error is InvalidDataException or IOException or UnauthorizedAccessException)
             {
                 unreadable.Add(name);
             }
         }
         unreadable.Sort(StringComparer.Ordinal);
-        UnreadableFiles = unreadable;
+        (UnreadableFiles, NewerFiles) = (unreadable, newer);
         Publish(loaded);
     }
 

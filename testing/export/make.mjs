@@ -1,6 +1,9 @@
-// Vyrobí zkušební soubor podle docs/FORMAT.md nezávisle na obou aplikacích. Testy obou aplikací ho musí přečíst.
-// Vedlejší sample.remoteapps je z doby před přístupovými údaji a tunely. Už se nemění, aby bylo jisté, že starší exporty jdou otevřít.
-//   node testing/export/make.mjs            přepíše sample-2.remoteapps
+// Vyrobí zkušební soubory podle docs/FORMAT.md nezávisle na obou aplikacích. Testy obou aplikací je musí přečíst.
+// Hotové soubory se nemění, aby bylo jisté, že starší exporty jdou otevřít. Nové věci patří do dalšího čísla.
+//   sample.remoteapps     z doby před přístupovými údaji a tunely
+//   sample-2.remoteapps   přístupové údaje, tunely, vnořené složky, pořadí a oblíbené
+//   sample-3.remoteapps   webové odkazy, tmux, pole a druhy, které starší aplikace neznají, a volby, které import nesmí převzít
+//   node testing/export/make.mjs 3          přepíše sample-3.remoteapps
 //   node testing/export/make.mjs read <soubor> <heslo>   rozšifruje soubor a vypíše ho bez tajných částí
 import { createCipheriv, createDecipheriv, pbkdf2Sync, randomBytes } from "node:crypto";
 import { execFileSync } from "node:child_process";
@@ -25,7 +28,14 @@ if (process.argv[2] === "read") {
   // Podle jména pole, ne podle místa: tajemství se nesmí ukázat, ani kdyby se ocitlo jinde, než má být.
   const hide = { password: (value) => `(${value.length} znaků)`, file: (value) => `(${value.length} znaků)`, passphrase: () => "(uložené)" };
   console.log(JSON.stringify(content, (name, value) => typeof value === "string" && value !== "" && Object.hasOwn(hide, name) ? hide[name](value) : value, 2));
-} else {
+}
+
+const id = (number) => `00000000-0000-4000-8000-${String(number).padStart(12, "0")}`;
+// Odkazům z verze 2 by starší aplikace nerozuměla a připojila by se bez tunelu.
+const linked = (number, fields) => ({ ...profile(number, fields), schema: 2 });
+const profile = (number, fields) => ({ schema: 1, id: id(number), name: "", username: "", pictureMode: "standard", sharesClipboard: true, ...fields });
+
+const sample2 = () => {
   const work = mkdtempSync(join(tmpdir(), "remoteapps-export-"));
   const makeKey = (name, passphrase) => {
     const path = join(work, name);
@@ -34,11 +44,7 @@ if (process.argv[2] === "read") {
   };
   const open = makeKey("open", ""), locked = makeKey("locked", "heslo ke klíči");
   rmSync(work, { recursive: true });
-  const id = (number) => `00000000-0000-4000-8000-${String(number).padStart(12, "0")}`;
-  // Odkazům z verze 2 by starší aplikace nerozuměla a připojila by se bez tunelu.
-  const linked = (number, fields) => ({ ...profile(number, fields), schema: 2 });
-  const profile = (number, fields) => ({ schema: 1, id: id(number), name: "", username: "", pictureMode: "standard", sharesClipboard: true, ...fields });
-  const content = {
+  return {
     schema: 1,
     folders: [
       { schema: 1, id: id(101), name: "Domácí síť", icon: "home", color: "green" },
@@ -106,14 +112,54 @@ if (process.argv[2] === "read") {
     ],
     "pole z budoucna": true,
   };
+};
+
+const sample3 = () => ({
+  schema: 1,
+  folders: [{ schema: 1, id: id(121), name: "Domácí síť", icon: "home", color: "green", poleZBudoucna: "složka" }],
+  profiles: [
+    profile(21, { kind: "web", name: "NAS", host: "nas.example.com", port: 5001, sharesClipboard: false, url: "https://nas.example.com:5001/web?a=b#c", folder: id(121), order: 1024, favorite: true }),
+    // Platí jen url. Server, účet, údaje, tunel i klíč odkazu se nepoužijí a v připojení nezůstanou.
+    linked(22, { kind: "web", host: "jinam.example.com", port: 22, username: "jana", pictureMode: "highPerformance", url: "http://192.0.2.50/", login: id(321), sshTunnel: id(421), usesDeviceKey: true }),
+    // Neplatné odkazy: přeskočí se, zbytek souboru se načte.
+    profile(23, { kind: "web", name: "Jiné schéma", host: "nas.example.com", port: 21, url: "ftp://nas.example.com/" }),
+    profile(24, { kind: "web", name: "Heslo v adrese", host: "nas.example.com", port: 443, url: "https://jana:heslo@nas.example.com/" }),
+    profile(25, { kind: "ssh", name: "S tmux", host: "server.example.com", port: 22, username: "tester", tmux: "prace_2-b", folder: id(121), poleZBudoucna: { seznam: [1, null, "ž"], ano: true } }),
+    // Název, který do příkazu nesmí: zbude obyčejný terminál.
+    profile(26, { kind: "ssh", name: "Podvržený tmux", host: "server.example.com", port: 2222, username: "tester", tmux: "a'; touch ~/zle; '" }),
+    // tmux patří jen k SSH a url jen k webu.
+    profile(27, { kind: "windows", name: "Cizí pole", host: "192.0.2.51", port: 3389, username: "petr", tmux: "prace", url: "https://jinam.example.com/" }),
+    profile(28, { kind: "budouci", name: "Neznámý druh", host: "192.0.2.52", port: 1 }),
+    { schema: 3, id: id(29), kind: "ssh", jinak: true },
+    linked(30, { kind: "macScreenSharing", name: "Mac za bránou", host: "mac.example.com", port: 5900, username: "eva", sshTunnel: id(421), icon: "laptop", color: "purple" }),
+    // Volbu neověřovat server nesmí import zapnout nikdy.
+    linked(31, { kind: "ssh", name: "Bez ověření", host: "server2.example.com", port: 22, username: "tester", login: id(321), skipsServerCheck: true, icon: "server", color: "teal" }),
+    profile(32, { kind: "windows", name: "Bez ověření ve Windows", host: "192.0.2.53", port: 3389, username: "petr", skipsServerCheck: true, icon: "ikona-z-budoucna", color: "barva-z-budoucna" }),
+  ],
+  credentials: [
+    // Odkaz heslo nemá: import ho nesmí uložit.
+    { profile: id(21), kind: "screenSharing", username: "jana", password: "heslo k odkazu", server: "nas.example.com:5001" },
+    { profile: id(25), kind: "ssh", username: "tester", password: "heslo k serveru", server: "server.example.com:22" },
+    { profile: id(27), kind: "budouci", username: "petr", password: "heslo neznámého druhu", server: "192.0.2.51:3389" },
+    { profile: id(321), kind: "login", username: "tester", password: "společné heslo", server: "" },
+  ],
+  logins: [{ schema: 1, id: id(321), name: "Servery", username: "tester", poleZBudoucna: 1.5 }],
+  tunnels: [{ schema: 1, id: id(421), name: "Brána", host: "brana.example.com", port: 22, username: "tester", login: id(321), poleZBudoucna: [] }],
+  keys: [],
+});
+
+const write = (name, content) => {
   const iterations = 600_000, salt = randomBytes(16), nonce = randomBytes(12);
   const cipher = createCipheriv("aes-256-gcm", derive(password, salt, iterations), nonce);
   cipher.setAAD(aad(iterations));
   const data = Buffer.concat([cipher.update(JSON.stringify(content), "utf8"), cipher.final(), cipher.getAuthTag()]);
-  writeFileSync(join(here, "sample-2.remoteapps"), JSON.stringify({
+  writeFileSync(join(here, name), JSON.stringify({
     format: "remoteapps-export", version: 1,
     kdf: { name: "pbkdf2-hmac-sha256", iterations, salt: salt.toString("base64") },
     cipher: { name: "aes-256-gcm", nonce: nonce.toString("base64") },
     data: data.toString("base64"),
   }, null, 2) + "\n");
-}
+};
+
+if (process.argv[2] === "2" || process.argv[2] === "3") write(`sample-${process.argv[2]}.remoteapps`, process.argv[2] === "2" ? sample2() : sample3());
+else if (process.argv[2] !== "read") console.error("Napiš číslo souboru, který se má přepsat, nebo read <soubor> <heslo>.");

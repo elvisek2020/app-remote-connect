@@ -168,6 +168,91 @@ public sealed class TransferTests : IDisposable
     }
 
     [Fact]
+    public async Task ReadsTheSharedFixtureWithLinksAndLooks()
+    {
+        var plan = await _here.Open(ExportFile.ReadFile(Fixture.Sample3), Fixture.Password);
+        var preview = plan.Preview(overwrite: false);
+        Assert.Equal((8, 1, 1, 1, 0, 2, 2), (plan.New.Count, preview.Folders, preview.Logins, preview.Tunnels, preview.Keys, preview.Passwords, preview.Checked));
+        // Dva neplatné odkazy, neznámý druh připojení a hesla, novější připojení a heslo k odkazu.
+        Assert.Equal(new Dictionary<ImportSkip, int> { [ImportSkip.Invalid] = 2, [ImportSkip.UnknownKind] = 2, [ImportSkip.NewerVersion] = 1, [ImportSkip.ForeignPassword] = 1 }, preview.Skipped);
+        var result = plan.Apply(overwrite: false);
+        Assert.Empty(result.Failures);
+        Assert.Equal((8, 1, 1, 1, 2, 2), (result.Added, result.Folders, result.Logins, result.Tunnels, result.Passwords, result.Checked));
+
+        ConnectionProfile Imported(int number) => _here.Profiles.Find(Id(number))!;
+        Assert.Equal(("https://nas.example.com:5001/web?a=b#c", "http://192.0.2.50/"), (Imported(21).Url, Imported(22).Url));
+        Assert.Equal((Id(121), true, 1024L), (Imported(21).Folder, Imported(21).IsFavorite, Imported(21).Order));
+        // Z odkazu platí jen adresa.
+        Assert.Equal(new ConnectionProfile { Id = Id(22), Kind = ProfileKind.Web, Url = "http://192.0.2.50/", Host = "192.0.2.50", Port = 80, SharesClipboard = false }, Imported(22));
+        Assert.Equal(("prace_2-b", null, null), (Imported(25).Tmux, Imported(26).Tmux, Imported(27).Tmux));
+        Assert.Equal((ProfileKind.Windows, null), (Imported(27).Kind, Imported(27).Url));
+        Assert.Equal((Id(421), Id(321)), (Imported(30).SshTunnel, Imported(31).Login));
+        Assert.Equal(("heslo k serveru", null), (_here.Secrets.Load(Id(25))!.Password, _here.Secrets.Load(Id(21))));
+        Assert.Equal("společné heslo", _here.Secrets.Load(Id(321), SecretKind.Login)!.Password);
+        Assert.Equal(("laptop", "purple"), (Imported(30).KnownIcon!.Name, Imported(30).KnownColor!.Name));
+        Assert.Equal(("server", "teal", false), (Imported(31).Icon, Imported(31).Color, Imported(31).SkipsServerCheck));
+        // Jméno z budoucna zůstane, ale ukáže se vzhled podle druhu.
+        Assert.Equal(("ikona-z-budoucna", null, "barva-z-budoucna", null, false),
+            (Imported(32).Icon, Imported(32).KnownIcon, Imported(32).Color, Imported(32).KnownColor, Imported(32).SkipsServerCheck));
+
+        // Pole, která tahle verze nezná, se ze souboru nepřebírají.
+        var files = Directory.GetFiles(_here.Directory, "*.json", SearchOption.AllDirectories);
+        Assert.Equal(11, files.Length);
+        Assert.All(files, file => Assert.DoesNotMatch("poleZBudoucna|skipsServerCheck", File.ReadAllText(file)));
+
+        // Tam a zpátky se nic neztratí.
+        var (data, missing) = await ExportContent.ExportAsync(_here.Library, includesSecrets: true, Password);
+        Assert.Empty(missing);
+        var again = await _there.Open(ExportFile.Parse(data), Password);
+        Assert.Empty(again.Preview(overwrite: false).Skipped);
+        Assert.Empty(again.Apply(overwrite: false).Failures);
+        Assert.Equal(_here.Profiles.Profiles, _there.Profiles.Profiles);
+    }
+
+    /// <summary>Volba neověřovat server se ze souboru nikdy nezapne. Zůstane, jen když ji zdejší připojení má a vede pořád tamtéž.</summary>
+    [Theory]
+    [InlineData(null, "pc", 3389, true, false, 1)]
+    [InlineData(false, "pc", 3389, true, false, 1)]
+    [InlineData(true, "PC", 3389, true, true, 0)]
+    [InlineData(true, "pc", 3389, false, true, 0)]
+    [InlineData(true, "jiny", 3389, true, false, 1)]
+    [InlineData(true, "pc", 3390, false, false, 1)]
+    [InlineData(null, "pc", 3389, false, false, 0)]
+    public void AFileNeverTurnsOffTheServerCheck(bool? here, string host, int port, bool inFile, bool expected, int lost)
+    {
+        if (here is { } skips) _here.Profiles.Save(new() { Id = Id(1), Kind = ProfileKind.Windows, Name = "Zdejší", Host = "pc", Port = 3389, SkipsServerCheck = skips });
+        var item = Profile(1, host: host, port: port);
+        if (inFile) item["skipsServerCheck"] = true;
+        var plan = _here.Open(Content(item));
+        Assert.Equal(lost, plan.Preview(overwrite: true).Checked);
+        Assert.Equal(lost, plan.Apply(overwrite: true).Checked);
+        Assert.Equal(expected, _here.Profiles.Find(Id(1))!.SkipsServerCheck);
+    }
+
+    [Fact]
+    public void AnotherKindOnTheSameServerIsCheckedAgain()
+    {
+        _here.Profiles.Save(new() { Id = Id(1), Kind = ProfileKind.Ssh, Host = "pc", Port = 3389, Username = "jana", SkipsServerCheck = true });
+        Assert.Equal(1, _here.Open(Content(Profile(1))).Apply(overwrite: true).Checked);
+        Assert.False(_here.Profiles.Find(Id(1))!.SkipsServerCheck);
+    }
+
+    [Fact]
+    public void TheLookIsExportedAndHasLimits()
+    {
+        _there.Profiles.Save(new() { Id = Id(1), Kind = ProfileKind.Windows, Host = "pc", Icon = "raketa", Color = "red", SkipsServerCheck = true });
+        var content = JsonNode.Parse(_there.Write().Content)!.AsObject();
+        Assert.True((bool)content["profiles"]![0]!["skipsServerCheck"]!);
+        content["profiles"]!.AsArray().Add(With(Profile(2), "icon", new string('a', 65)));
+        content["profiles"]!.AsArray().Add(With(Profile(3), "color", "a\nb"));
+        var plan = _here.Open(content);
+        Assert.Equal(2, plan.Preview(overwrite: false).Skipped[ImportSkip.Invalid]);
+        plan.Apply(overwrite: false);
+        var saved = Assert.Single(_here.Profiles.Profiles);
+        Assert.Equal(("raketa", "red", false), (saved.Icon, saved.Color, saved.SkipsServerCheck));
+    }
+
+    [Fact]
     public async Task ThePasswordIsNormalized()
     {
         var file = ExportFile.ReadFile(Fixture.Sample);
@@ -212,6 +297,74 @@ public sealed class TransferTests : IDisposable
         var first = JsonNode.Parse(data)!;
         Assert.NotEqual((string)first["kdf"]!["salt"]!, (string)again["kdf"]!["salt"]!);
         Assert.NotEqual((string)first["cipher"]!["nonce"]!, (string)again["cipher"]!["nonce"]!);
+    }
+
+    private static string FileOf(Computer computer, string folder, int number) => Path.Combine(computer.Directory, folder, $"{Id(number)}.json");
+
+    /// <summary>Pravidla 2 a 3 z docs/FORMAT.md pro všechny druhy položek: úprava a export neznámé pole zachovají, z cizího souboru se
+    /// nepřevezme a stávající položce import její vlastní nechá.</summary>
+    [Fact]
+    public void UnknownFieldsSurviveEverythingButAnImport()
+    {
+        (string Folder, int Number)[] items = [("Profiles", 1), ("Profiles", 2), ("Folders", 3), ("Logins", 4), ("Tunnels", 5)];
+        void Add(Computer computer, string name)
+        {
+            foreach (var (folder, number) in items)
+            {
+                var item = JsonNode.Parse(File.ReadAllText(FileOf(computer, folder, number)))!.AsObject();
+                item[name] = new JsonObject { ["b"] = new JsonArray(1, null) };
+                File.WriteAllText(FileOf(computer, folder, number), item.ToJsonString());
+            }
+        }
+        string[] With(Computer computer, string name) => [.. items.Where(item => File.ReadAllText(FileOf(computer, item.Folder, item.Number)).Contains($"\"{name}\"")).Select(item => $"{item.Folder} {item.Number}")];
+        string[] all = [.. items.Select(item => $"{item.Folder} {item.Number}")];
+
+        _there.Folders.Save(new() { Id = Id(3), Name = "Složka" });
+        _there.Logins.Save(new() { Id = Id(4), Name = "Údaje", Username = "jana" }, "společné");
+        _there.Tunnels.Save(new() { Id = Id(5), Name = "Tunel", Host = "brana", Username = "skok" });
+        _there.Profiles.Save(new() { Id = Id(1), Host = "mac", Username = "jana", Folder = Id(3), Login = Id(4), SshTunnel = Id(5) });
+        _there.Profiles.Save(new() { Id = Id(2), Kind = ProfileKind.Web, Url = "https://nas.local/" });
+        Add(_there, "budouci");
+        _there.Folders.Save(_there.Folders.Find(Id(3))! with { Name = "Složka 2" });
+        _there.Logins.Save(_there.Logins.Find(Id(4))! with { Name = "Údaje 2" }, null);
+        _there.Tunnels.Save(_there.Tunnels.Find(Id(5))! with { Name = "Tunel 2" });
+        foreach (var profile in _there.Profiles.Profiles.ToList()) _there.Profiles.Save(profile with { Name = "Připojení 2" });
+        Assert.Equal(all, With(_there, "budouci"));
+        var content = JsonNode.Parse(_there.Write().Content)!.AsObject();
+        Assert.Equal(items.Length, content.ToJsonString().Split("\"budouci\"").Length - 1);
+
+        Assert.Empty(_here.Open(content.DeepClone().AsObject()).Apply(overwrite: false).Failures);
+        Assert.Empty(With(_here, "budouci"));
+        Add(_here, "zdejsi");
+        Assert.Equal(2, _here.Open(content).Apply(overwrite: true).Overwritten);
+        Assert.Empty(With(_here, "budouci"));
+        Assert.Equal(all, With(_here, "zdejsi"));
+    }
+
+    [Fact]
+    public void LinksAndTmuxTravel()
+    {
+        JsonObject Link(int number, JsonNode? url, string host = "jinam") => With(Profile(number, "web", host, "jana", 22), "url", url);
+        var content = Content(
+            Link(1, "https://nas.local:5001/"), Link(2, " https://nas.local/ "), Link(3, "nas.local"), Link(4, "https://jana:heslo@nas.local/"), Link(5, "file:///c:/windows"),
+            With(Profile(6, "ssh", username: "jana", port: 22), "tmux", "prace"), With(Profile(7, "ssh", username: "jana", port: 22), "tmux", "a; rm -rf ~"),
+            With(Profile(8, "ssh", username: "jana", port: 22), "tmux", 5), With(Profile(9), "tmux", "prace"), Linked(Link(10, "https://router.local/"), 50));
+        content["logins"] = new JsonArray(LoginItem(50));
+        content["credentials"] = new JsonArray(Login(1, "nas.local:5001"), Login(50, "", kind: "login"));
+        var plan = _here.Open(content);
+        Assert.Equal(new Dictionary<ImportSkip, int> { [ImportSkip.Invalid] = 3, [ImportSkip.ForeignPassword] = 1 }, plan.Preview(false).Skipped);
+        Assert.Equal((7, 1), plan.Apply(false) is var result ? (result.Added, result.Passwords) : default);
+        ConnectionProfile Imported(int number) => _here.Profiles.Find(Id(number))!;
+        Assert.Equal(("nas.local", 5001, "", false), (Imported(1).Host, Imported(1).Port, Imported(1).Username, Imported(1).SharesClipboard));
+        Assert.Equal(("https://nas.local/", 443), (Imported(2).Url, Imported(2).Port));
+        Assert.Null(Imported(10).Login);
+        Assert.Null(_here.Secrets.Load(Id(1)));
+        Assert.Equal(["prace", null, null, null], new[] { 6, 7, 8, 9 }.Select(number => Imported(number).Tmux));
+        Assert.DoesNotContain("tmux", File.ReadAllText(FileOf(_here, "Profiles", 9)));
+
+        // Vlastní export přečte totéž zpátky.
+        _there.Open(JsonNode.Parse(_here.Write().Content)!.AsObject()).Apply(false);
+        Assert.Equal(_here.Profiles.Profiles, _there.Profiles.Profiles);
     }
 
     /// <summary>Záloha bez klíče, o kterém se uživatel nedozví, by vypadala jako úplná.</summary>

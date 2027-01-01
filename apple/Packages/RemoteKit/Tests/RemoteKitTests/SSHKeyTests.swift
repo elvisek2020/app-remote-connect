@@ -140,6 +140,28 @@ struct SSHKeyFileTests {
         await #expect(throws: SSHKeyImportError.damaged) { _ = try await file.unlocked(name: "", passphrase: "heslo", savesPassphrase: true) }
     }
 
+    /// Poškozený soubor se buď odmítne, nebo se poškození klíče netýká, třeba poznámky. Nikdy z něj nevznikne jiný klíč.
+    @Test(arguments: [0, 4, 6, 8, 10, 12, 14]) func damageNeverMakesAnotherKey(_ index: Int) async throws {
+        let (data, _, fingerprint) = try KeyFactory.make(KeyFactory.samples[index])
+        let lines = String(decoding: data, as: UTF8.self).split(separator: "\n")
+        let body = try #require(Data(base64Encoded: lines.dropFirst().dropLast().joined()))
+        func file(_ body: Data) -> Data { Data("\(lines[0])\n\(body.base64EncodedString())\n\(lines[lines.count - 1])\n".utf8) }
+        #expect(try await SSHKeyFile(file(body)).unlocked(name: "", passphrase: nil, savesPassphrase: false).info.fingerprint == fingerprint)
+        var refused = 0
+        for offset in stride(from: 0, to: body.count, by: max(1, body.count / 120)) {
+            var damaged = body
+            damaged[offset] ^= 0x04
+            do {
+                let key = try await SSHKeyFile(file(damaged)).unlocked(name: "", passphrase: nil, savesPassphrase: false)
+                #expect(key.info.fingerprint == fingerprint, "bajt \(offset)")
+            } catch { refused += 1 }
+        }
+        #expect(refused > 0)
+        for length in [body.count / 4, body.count / 2, body.count - 20] {
+            await #expect(throws: SSHKeyImportError.self) { _ = try await SSHKeyFile(file(body.prefix(length))).unlocked(name: "", passphrase: nil, savesPassphrase: false) }
+        }
+    }
+
     /// Co se s textem stane při kopírování, posílání a ukládání na Windows.
     @Test(arguments: [KeyFactory.samples[0], KeyFactory.samples[7]]) func survivesCopying(_ sample: KeyFactory.Sample) async throws {
         let (data, _, fingerprint) = try KeyFactory.make(sample)

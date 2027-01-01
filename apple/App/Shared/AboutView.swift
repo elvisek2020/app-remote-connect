@@ -1,3 +1,4 @@
+import RemoteKit
 import SwiftUI
 
 /// Údaje o aplikaci, stejné v okně na Macu i na obrazovce iPhonu a iPadu.
@@ -13,6 +14,14 @@ enum AppInfo {
 
     /// Čas sestavení RRRRMMDD.HHMM, dosazují ho skripty install.sh a publish.sh. Sestavení z Xcode má 0.
     static var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0" }
+
+    /// Do kdy platí podpis. Nil v simulátoru a u sestavení bez podpisu.
+    static let signature: AppSignature? = {
+        #if DEBUG
+        if let signature = TestSupport.signature { return signature }
+        #endif
+        return .current()
+    }()
 }
 
 #if os(iOS)
@@ -25,14 +34,10 @@ struct AboutView: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 4) {
-                    if let icon = Self.icon {
-                        Image(uiImage: icon).resizable().frame(width: iconSize, height: iconSize)
-                            .clipShape(.rect(cornerRadius: iconSize * 0.225, style: .continuous))
-                            .accessibilityHidden(true)
-                            .padding(.bottom, 12)
-                    }
+                    AppIcon(size: iconSize).padding(.bottom, 12)
                     Text(AppInfo.name).font(.title2.bold()).accessibilityAddTraits(.isHeader)
                     Text("Verze \(AppInfo.version)").textSelection(.enabled)
+                    if let signature = AppInfo.signature { Text(signature.text).foregroundStyle(signature.isEnding() ? .orange : .secondary) }
                     VStack(spacing: 4) {
                         Text(AppInfo.author)
                         Link(AppInfo.projectTitle, destination: AppInfo.project)
@@ -55,13 +60,6 @@ struct AboutView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Hotovo") { dismiss() } } }
         }
-    }
-
-    /// Ikona, jakou má aplikace na ploše. V katalogu obrázků pod svým jménem není.
-    private static var icon: UIImage? {
-        let icons = Bundle.main.infoDictionary?["CFBundleIcons"] as? [String: Any]
-        let primary = icons?["CFBundlePrimaryIcon"] as? [String: Any]
-        return (primary?["CFBundleIconFiles"] as? [String])?.last.flatMap(UIImage.init(named:))
     }
 }
 #endif

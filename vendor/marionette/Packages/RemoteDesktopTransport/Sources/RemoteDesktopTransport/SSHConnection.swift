@@ -380,10 +380,11 @@ public final class SSHConnection: Sendable {
         }
     }
 
-    /// RemoteApps: starts an interactive login shell on this connection.
-    public func openShell(term: String = "xterm-256color", columns: Int, rows: Int) async throws -> SSHShell {
+    /// RemoteApps: starts an interactive login shell on this connection, or `command` instead of it. A refused command throws
+    /// ``TransportError/tunnel(detail:)``.
+    public func openShell(term: String = "xterm-256color", command: String? = nil, columns: Int, rows: Int) async throws -> SSHShell {
         do {
-            return try await session.openShell(term: term, columns: columns, rows: rows)
+            return try await session.openShell(term: term, command: command, columns: columns, rows: rows)
         } catch SSHError.timedOut {
             throw TransportError.timedOut
         } catch SSHError.transportClosed, SSHError.transportFailed, SSHError.disconnected {
@@ -401,6 +402,9 @@ public final class SSHConnection: Sendable {
     func openSFTP() async throws -> SFTPClient {
         try await session.openSFTP()
     }
+
+    /// RemoteApps: whether another connection could log in the same way without asking the user again.
+    public var canRepeatLogin: Bool { replay != nil }
 
     /// Whether streams of a remote-desktop session ride on this connection.
     var carriesStreams: Bool { state.withLock { $0.carriesStreams } }
@@ -535,6 +539,7 @@ extension SSHError {
         case .transportFailed(let detail), .handshakeFailed(let detail), .unusableKey(let detail), .channelRefused(let detail): detail
         case .authenticationFailed: String(localized: "The SSH server did not accept the login.", bundle: #bundle)
         case .sftp: String(localized: "The SSH server refused the file request.", bundle: #bundle)
+        case .incompleteDownload: String(localized: "The SSH server did not send the whole file.", bundle: #bundle)
         case .library(let code, let message): message.isEmpty ? String(localized: "libssh2 error \(code)", bundle: #bundle) : message
         case .timedOut: String(localized: "The SSH server didn’t answer in time.", bundle: #bundle)
         }

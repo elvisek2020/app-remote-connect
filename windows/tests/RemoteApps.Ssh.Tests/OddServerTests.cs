@@ -60,6 +60,19 @@ public sealed class OddServerTests
         Assert.StartsWith("Server nechce otevřít terminál.", refused.Detail);
     }
 
+    /// <summary>Server, který cizí příkaz nespustí, dá aspoň obyčejný shell.</summary>
+    [LiveFact]
+    public async Task ARefusedTmuxOpensAnOrdinaryTerminal()
+    {
+        await using var shell = new Shell(await _machine.OpenAsync(Rude("noexec") with { Tmux = TmuxSession.StandardName }));
+        Assert.Equal(("Server nedovolil spustit tmux, otevřel se běžný terminál.", false), (shell.Session.Notice, shell.Session.IsInTmux));
+        await shell.ThroughAsync("obycejny terminal");
+        shell.Type("funguje\r");
+        await shell.ThroughAsync("funguje");
+        shell.Type("exit\r");
+        Assert.Null((await shell.ToEndAsync()).Loss);
+    }
+
     // Otázky místo hesla
 
     [LiveFact]

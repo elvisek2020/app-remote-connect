@@ -10,14 +10,16 @@ namespace RemoteApps.Rdp;
 
 /// <summary>Co odchází do knihovny při startu, kromě hesla.</summary>
 /// <param name="TrustedCertificate">SHA-256 certifikátu, kterému se smí věřit, i když ho systém nezná.</param>
+/// <param name="AcceptsAnyCertificate">Uživatel u připojení zapnul „Neověřovat server“. NLA a šifrování platí dál.</param>
 internal sealed record RdpLogin(
-    Endpoint Server, string? Domain, string Username, DisplayRequest Display, uint KeyboardLayout, bool SharesClipboard, byte[]? TrustedCertificate);
+    Endpoint Server, string? Domain, string Username, DisplayRequest Display, uint KeyboardLayout, bool SharesClipboard, byte[]? TrustedCertificate,
+    bool AcceptsAnyCertificate, RdpPreferences Preferences);
 
 /// <summary>
 /// Relace s Windows. Volání z knihovny přicházejí z jejího vlákna a nikdy dvě najednou; dokud neoznámí konec, drží si
 /// relaci přes <see cref="GCHandle{T}"/>. Handle knihovny se používá jen pod <see cref="_gate"/>.
 /// </summary>
-internal sealed class RdpSession : IDesktopSession, IResizableDesktop, ILockKeys
+internal sealed class RdpSession : IDesktopSession, IResizableDesktop, ILockKeys, IFolderSharing
 {
     private static readonly TimeSpan ClipboardLimit = TimeSpan.FromSeconds(5);
     /// <summary>Knihovna se loučí nejvýš 1,5 s. Déle ji může zdržet jen ověřování certifikátu ve Windows.</summary>
@@ -44,6 +46,7 @@ internal sealed class RdpSession : IDesktopSession, IResizableDesktop, ILockKeys
     private int _clipboardChange;
     private bool _hasRemoteText;
     private double _scale;
+    private RdpStatistics _statistics;
 
     private volatile DesktopLayout _layout = DesktopLayout.Empty;
     private volatile CursorState _cursor = new(null, true);
@@ -58,11 +61,20 @@ internal sealed class RdpSession : IDesktopSession, IResizableDesktop, ILockKeys
     }
 
     public SessionInfo Info => new(_login.Server.Host, _login.Server, IsEncrypted: true,
-        // Certifikát ověřil systém, nebo uživatel, a NLA je na něj navázané.
+        // Certifikát ověřil systém, nebo uživatel, případně se uživatel ověření vzdal, a NLA je na něj navázané.
         IsServerAuthenticated: true, _usesKerberos ? "TLS, Kerberos" : "TLS, NTLM");
     public DesktopLayout Layout => _layout;
     public CursorState Cursor => _cursor;
     public Task<SessionEnd> Completion => _completion.Task;
+    public PictureStatistics Statistics
+    {
+        get
+        {
+            var now = Measure();
+            return new((long)now.ReceivedBytes, (long)now.Frames, now.Encoding switch { 1 => "běžný obraz", 2 => "grafický kanál", 3 => "H.264", _ => null });
+        }
+    }
+    public FolderSharing SharedFolder => Measure().Folder switch { 1 => FolderSharing.Shared, 2 => FolderSharing.Failed, _ => FolderSharing.None };
 
     /// <summary>Null, když relace ukázala první obraz, jinak proč skončila dřív.</summary>
     internal Task<(RdpEnd Reason, string Detail)?> Started => _started.Task;
@@ -83,8 +95,9 @@ internal sealed class RdpSession : IDesktopSession, IResizableDesktop, ILockKeys
     public unsafe void Start(string password)
     {
         var context = new GCHandle<RdpSession>(this);
+        var folder = _login.Preferences.SharedFolder ?? "";
         // Připnutá paměť se nepřesouvá, takže po sobě kopii hesla opravdu smaže.
-        var length = new[] { _login.Server.Host, _login.Username, _login.Domain ?? "", password }.Sum(Encoding.UTF8.GetByteCount) + 4;
+        var length = new[] { _login.Server.Host, _login.Username, _login.Domain ?? "", password, folder }.Sum(Encoding.UTF8.GetByteCount) + 5;
         var text = GC.AllocateArray<byte>(length, pinned: true);
         try
         {
@@ -101,6 +114,8 @@ internal sealed class RdpSession : IDesktopSession, IResizableDesktop, ILockKeys
                 ScalePercent = (uint)_login.Display.ScalePercent,
                 KeyboardLayout = _login.KeyboardLayout,
                 Clipboard = _login.SharesClipboard ? (byte)1 : (byte)0,
+                Graphics = (uint)_login.Preferences.Graphics,
+                SharedFolder = Append(folder, ref end),
             };
             // Vlákno knihovny může skončit dřív, než se handle uloží. Zámek ho zdrží.
             lock (_gate)
@@ -142,6 +157,7 @@ internal sealed class RdpSession : IDesktopSession, IResizableDesktop, ILockKeys
             _isEnded = true;
             // Puštění kláves odejde ještě před rozloučením.
             Send(_translator.ReleaseAll());
+            Measure();
             (handle, _handle) = (_handle, null);
             requests = [.. _clipboardRequests];
             _clipboardRequests.Clear();
@@ -165,12 +181,33 @@ internal sealed class RdpSession : IDesktopSession, IResizableDesktop, ILockKeys
         RdpEnd.ClosedLocally => EndKind.UserInitiated,
         RdpEnd.ClosedByServer => EndKind.RemoteClosed,
         RdpEnd.ConnectionLost or RdpEnd.Unreachable or RdpEnd.TimedOut => EndKind.ConnectionLost,
+        _ when RedirectionTarget(reason, detail) is not null => EndKind.Redirected,
         _ => EndKind.ProtocolViolation,
-    }, detail.Length == 0 ? null : detail);
+    }, RedirectionTarget(reason, detail) ?? (detail.Length == 0 ? null : detail));
+
+    /// <summary>Kam server klienta posílá, nebo null, když jde o něco jiného. Vlastní číslo pro to knihovna nemá; text je
+    /// v rdp/core/src/outcome.rs a že sedí, hlídá test.</summary>
+    internal static string? RedirectionTarget(RdpEnd reason, string detail)
+    {
+        const string start = "Server připojení předává jinému počítači (";
+        if (reason != RdpEnd.Failed || !detail.StartsWith(start, StringComparison.Ordinal)) return null;
+        var end = detail.IndexOf("). ", StringComparison.Ordinal);
+        return end < 0 ? detail : $"Cíl: {detail[start.Length..end]}";
+    }
 
     // Obraz
 
     public void ReadPicture(PictureReader reader) => _canvas.Read(reader);
+
+    /// <summary>Po konci relace vrací, co platilo naposledy.</summary>
+    private RdpStatistics Measure()
+    {
+        lock (_gate)
+        {
+            if (_handle is { IsInvalid: false } handle) Native.Statistics(handle, out _statistics);
+            return _statistics;
+        }
+    }
 
     /// <summary>Plocha Windows je jeden displej, i když jich vzdálený počítač má víc.</summary>
     public void SelectDisplay(uint? display) { }
@@ -373,7 +410,7 @@ internal sealed class RdpSession : IDesktopSession, IResizableDesktop, ILockKeys
         {
             var digest = SHA256.HashData(new ReadOnlySpan<byte>(der, checked((int)length)));
             session.PresentedCertificate = digest;
-            return session._login.TrustedCertificate is { } trusted && trusted.AsSpan().SequenceEqual(digest) ? (byte)1 : (byte)0;
+            return session._login.AcceptsAnyCertificate || session._login.TrustedCertificate is { } trusted && trusted.AsSpan().SequenceEqual(digest) ? (byte)1 : (byte)0;
         }
         catch (Exception error)
         {

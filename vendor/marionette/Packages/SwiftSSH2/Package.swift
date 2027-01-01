@@ -28,8 +28,6 @@ let package = Package(
                 "libssh2/src/cipher-chachapoly.c",
                 "libssh2/src/comp.c",
                 "libssh2/src/crypt.c",
-                // crypto.c includes the back end chosen in the configuration (openssl.c).
-                "libssh2/src/crypto.c",
                 "libssh2/src/global.c",
                 "libssh2/src/hostkey.c",
                 "libssh2/src/keepalive.c",
@@ -37,6 +35,7 @@ let package = Package(
                 "libssh2/src/knownhost.c",
                 "libssh2/src/mac.c",
                 "libssh2/src/misc.c",
+                "libssh2/src/openssl.c",
                 "libssh2/src/packet.c",
                 "libssh2/src/pem.c",
                 "libssh2/src/poly1305.c",
@@ -59,7 +58,19 @@ let package = Package(
         ),
         .target(name: "SwiftSSH2", dependencies: ["CLibSSH2"]),
         .target(name: "SwiftSSH2TestSupport", dependencies: ["SwiftSSH2"]),
-        .testTarget(name: "SwiftSSH2Tests", dependencies: ["SwiftSSH2", "SwiftSSH2TestSupport"]),
+        // RemoteApps: reaches into libssh2, for what no real server sends.
+        .target(
+            name: "LibraryProbe",
+            dependencies: ["CLibSSH2", .product(name: "COpenSSL", package: "COpenSSL")],
+            path: "Tests/LibraryProbe",
+            cSettings: [
+                .define("HAVE_CONFIG_H"),
+                .headerSearchPath("../../Sources/CLibSSH2/config"),
+                .headerSearchPath("../../Sources/CLibSSH2/libssh2/include"),
+                .headerSearchPath("../../Sources/CLibSSH2/libssh2/src"),
+            ]
+        ),
+        .testTarget(name: "SwiftSSH2Tests", dependencies: ["SwiftSSH2", "SwiftSSH2TestSupport", "LibraryProbe"]),
     ],
     swiftLanguageModes: [.v6]
 )

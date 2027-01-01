@@ -1,0 +1,78 @@
+<views:Dialog x:Class="RemoteApps.Win.Views.SettingsWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:views="clr-namespace:RemoteApps.Win.Views"
+        Title="Nastavení" Width="520">
+    <views:Dialog.Resources>
+        <Style x:Key="Heading" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="16" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="AutomationProperties.HeadingLevel" Value="Level1" />
+        </Style>
+        <Style x:Key="Explanation" TargetType="TextBlock">
+            <Setter Property="TextWrapping" Value="Wrap" />
+            <Setter Property="Margin" Value="0,8,0,0" />
+            <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}" />
+        </Style>
+        <Style x:Key="Problem" TargetType="TextBlock">
+            <Setter Property="TextWrapping" Value="Wrap" />
+            <Setter Property="Margin" Value="0,8,0,0" />
+            <Setter Property="Visibility" Value="Collapsed" />
+            <Setter Property="AutomationProperties.LiveSetting" Value="Assertive" />
+            <Setter Property="Foreground" Value="{DynamicResource SystemFillColorCriticalBrush}" />
+        </Style>
+    </views:Dialog.Resources>
+    <DockPanel Margin="16,8,20,16">
+        <Button DockPanel.Dock="Bottom" Content="Zavřít" IsCancel="True" MinWidth="96" HorizontalAlignment="Right" Margin="0,12,0,0" />
+        <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False">
+            <!-- Vpravo místo na posuvník, jinde na rámeček kolem prvku s fokusem. -->
+            <StackPanel Margin="4,4,12,4">
+                <TextBlock Text="Zámek" Style="{StaticResource Heading}" />
+                <StackPanel x:Name="LockSection">
+                    <CheckBox x:Name="Locks" Content="_Zamykat aplikaci" Click="OnLocks" Margin="0,8,0,0" />
+                    <Grid x:Name="LockTimes" Margin="28,4,0,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+                        <Label Content="Po _odchodu z aplikace" Target="{Binding ElementName=Leaving}" Padding="0,0,16,0" VerticalAlignment="Center" />
+                        <views:ChoiceBox x:Name="Leaving" Grid.Column="1" HorizontalAlignment="Stretch" SelectionChanged="OnTimeChanged" />
+                        <Label Grid.Row="1" Content="Při _nečinnosti" Target="{Binding ElementName=Idle}" Padding="0,0,16,0" Margin="0,8,0,0" VerticalAlignment="Center" />
+                        <views:ChoiceBox x:Name="Idle" Grid.Row="1" Grid.Column="1" HorizontalAlignment="Stretch" Margin="0,8,0,0" SelectionChanged="OnTimeChanged" />
+                    </Grid>
+                </StackPanel>
+                <TextBlock x:Name="LockProblem" Style="{StaticResource Problem}" />
+                <TextBlock Style="{StaticResource Explanation}"
+                           Text="Zamčená aplikace schová všechna okna a pustí tě zpátky přes Windows Hello. Připojení běží dál. Zamčená je vždy po spuštění, hned ji zamkneš Ctrl+Alt+L. Je to zámek obrazovky, ne šifrování: data nechrání před programy, které běží pod tvým účtem." />
+
+                <TextBlock Text="Obraz" Style="{StaticResource Heading}" Margin="0,24,0,0" />
+                <DockPanel Margin="0,8,0,0">
+                    <Label Content="O_braz vzdálené plochy" Target="{Binding ElementName=Graphics}" Padding="0,0,16,0" VerticalAlignment="Center" />
+                    <views:ChoiceBox x:Name="Graphics" HorizontalAlignment="Stretch" SelectionChanged="OnGraphicsChanged" />
+                </DockPanel>
+                <TextBlock Style="{StaticResource Explanation}"
+                           Text="Platí od příštího připojení k Windows. Plynulejší obraz se přenáší novějším způsobem, H.264 se hodí hlavně na video. Kdyby se obraz kazil, vrať se k běžnému." />
+                <TextBlock x:Name="GraphicsNote" Style="{StaticResource Explanation}" Visibility="Collapsed" AutomationProperties.LiveSetting="Polite"
+                           Text="Tenhle počítač H.264 neumí, takže se použije Plynulejší bez něj." />
+                <CheckBox x:Name="Measurement" Content="Ukazovat _měření obrazu" Click="OnMeasurement" Margin="0,8,0,0" />
+                <TextBlock Style="{StaticResource Explanation}" Text="V rohu relace s Windows i s Macem uvidíš snímky a přijatá data za sekundu, způsob přenosu a rozměr obrazu." />
+
+                <TextBlock Text="Aktualizace" Style="{StaticResource Heading}" Margin="0,24,0,0" />
+                <CheckBox x:Name="Updates" Content="_Hledat novou verzi jednou denně" Click="OnUpdates" Margin="0,8,0,0" />
+                <TextBlock Style="{StaticResource Explanation}" Text="Aplikace se zeptá GitHubu a pošle mu jen svůj název a verzi. Když je nová, napíše to nad seznamem. Sama nic nestahuje." />
+
+                <TextBlock Text="Soubory .remoteapps" Style="{StaticResource Heading}" Margin="0,24,0,0" />
+                <TextBlock x:Name="FilesExplanation" Style="{StaticResource Explanation}" AutomationProperties.LiveSetting="Polite" />
+                <TextBlock x:Name="FilesProblem" Style="{StaticResource Problem}" />
+                <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                    <Button x:Name="RegisterButton" Content="Otevírat _dvojklikem" Click="OnRegister" Margin="0,0,8,0" />
+                    <Button x:Name="RemoveButton" Content="Z_rušit otevírání" Click="OnRemove" />
+                </StackPanel>
+            </StackPanel>
+        </ScrollViewer>
+    </DockPanel>
+</views:Dialog>

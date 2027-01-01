@@ -12,6 +12,8 @@ public protocol StoredItem: Codable, Sendable, Hashable, Identifiable where ID =
 public enum ProfileStoreError: Error, LocalizedError, Equatable {
     /// Soubor zapsala novější verze aplikace.
     case newerSchema(Int)
+    /// Totéž, jen má známou verzi a neznámý druh připojení. Zbytek položky je v pořádku.
+    case newerKind(UUID)
     /// Na místě souboru je jiný, který nejde přečíst.
     case unreadable
     /// Název složky je prázdný nebo moc dlouhý.
@@ -22,18 +24,32 @@ public enum ProfileStoreError: Error, LocalizedError, Equatable {
     case username
     /// Tunelu chybí server nebo účet.
     case tunnel
+    /// Odkaz nemá platnou adresu.
+    case link
     /// Složka by vyšla na čtvrtou úroveň, nebo sama do sebe.
     case folderDepth
 
     public var errorDescription: String? {
         switch self {
-        case .newerSchema: "Soubor uložila novější verze aplikace. Tahle ho nepřepíše, nejdřív ji aktualizuj."
+        case .newerSchema, .newerKind: "Soubor uložila novější verze aplikace. Tahle ho nepřepíše, nejdřív ji aktualizuj."
         case .unreadable: "Uložený soubor je poškozený, takže ho aplikace nepřepíše."
         case .folderName: "Název složky musí mít 1 až \(ConnectionFolder.longestName) znaků."
         case .name: "Název musí mít 1 až \(ConnectionFolder.longestName) znaků."
         case .username: "Vyplň uživatele, nejvýš 256 znaků."
         case .tunnel: "Vyplň adresu, port a uživatele SSH serveru, nebo vyber přístupové údaje."
+        case .link: "Vyplň adresu webu, třeba https://nas.local. Jméno a heslo do ní nepatří."
         case .folderDepth: "Sem složka nejde přesunout. Složky můžou mít nejvýš \(ConnectionTree.deepest) úrovně."
+        }
+    }
+}
+
+extension ProfileStoreError {
+    /// Položku `id` zapsala novější verze aplikace. O poškozené to neplatí.
+    func isNewer(_ id: UUID) -> Bool {
+        switch self {
+        case .newerSchema: true
+        case .newerKind(let found): found == id
+        default: false
         }
     }
 }
@@ -61,20 +77,24 @@ struct ItemFiles<Item: StoredItem> {
     let directory: URL
 
     /// - Parameter inspect: Dostane i původní obsah souboru, ve kterém může být něco ze starší verze.
-    func load(inspect: (Item, Data) -> Void = { _, _ in }) -> (items: [Item], unreadable: [String]) {
+    func load(inspect: (Item, Data) -> Void = { _, _ in }) -> (items: [Item], unreadable: [String], newer: Set<UUID>) {
         var loaded: [Item] = []
         var unreadable: [String] = []
+        var newer: Set<UUID> = []
         let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
         for file in files where file.pathExtension == "json" {
             // Jméno souboru je klíč: kopie pod jiným jménem by přepisovala originál.
-            if let data = try? Data(contentsOf: file), let item = try? Self.decode(data), file.deletingPathExtension().lastPathComponent == item.id.uuidString {
+            do {
+                let data = try Data(contentsOf: file), item = try Self.decode(data)
+                guard file.deletingPathExtension().lastPathComponent == item.id.uuidString else { throw ProfileStoreError.unreadable }
                 loaded.append(item)
                 inspect(item, data)
-            } else {
+            } catch {
                 unreadable.append(file.lastPathComponent)
+                if let id = Self.ids(of: [file.lastPathComponent]).first, (error as? ProfileStoreError)?.isNewer(id) == true { newer.insert(id) }
             }
         }
-        return (Self.sorted(loaded), unreadable.sorted())
+        return (Self.sorted(loaded), unreadable.sorted(), newer)
     }
 
     /// - Parameter modified: Kdy položka vznikla na jiném zařízení, nebo `imported`.
@@ -140,6 +160,9 @@ extension Unicode.Scalar {
 
 extension String {
     var trimmed: String { trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    /// Adresa počítače bez mezer a neviditelných znaků.
+    var isHost: Bool { isPlain(upTo: 255) && !unicodeScalars.contains { $0.properties.isWhitespace || $0.properties.generalCategory == .format } }
 
     /// Bez znaků, které něco předstírají, a ne delší. Jeden viditelný znak může mít libovolně mnoho bajtů, proto se hlídá
     /// obojí.

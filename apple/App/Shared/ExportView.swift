@@ -91,7 +91,11 @@ struct ExportView: View {
             defer { work = nil }
             do {
                 // Hesla se z Klíčenky čtou až po ověření.
-                if includesSecrets { guard try await OwnerCheck.confirm() else { return } }
+                if includesSecrets {
+                    let owner = await app.lock.confirm(.export)
+                    // Bez kódu zařízení není čím ověřovat a pokračuje se.
+                    guard [.verified, .notSetUp].contains(owner) else { return problem = owner.advice }
+                }
                 let content = try app.makeExport(includesSecrets: includesSecrets)
                 let data = try await content.encrypted(password: password)
                 guard !Task.isCancelled else { return }

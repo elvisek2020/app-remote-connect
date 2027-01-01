@@ -194,6 +194,45 @@ struct ImportTests {
         for item in stores.tunnels.tunnels { #expect(copy.secrets.credentials(for: item.id, kind: .ssh) == stores.secrets.credentials(for: item.id, kind: .ssh)) }
     }
 
+    /// Soubor s webovými odkazy, `tmux` a s tím, čemu tahle verze nerozumí nebo co převzít nesmí.
+    @Test func readsTheThirdSharedFixture() async throws {
+        let archive = try await ConnectionImport.open(Fixture.file("sample-3.remoteapps"), password: Fixture.password), id = Fixture.id
+        let preview = try archive.preview(overwriting: false, into: stores.target)
+        // Dva neplatné odkazy, neznámý druh připojení a hesla, novější připojení a heslo k odkazu.
+        #expect(preview.skipped == [.invalid: 2, .unknownKind: 2, .newerVersion: 1, .foreignPassword: 1])
+        #expect(preview.newProfiles.count == 8 && preview.passwordCount == 2 && preview.withoutLoginCount == 0)
+        let result = archive.apply(overwriting: false, into: stores.target)
+        #expect(preview.checkedAgainCount == 2 && result == ImportResult(added: 8, folders: 1, logins: 1, tunnels: 1, passwords: 2, checkedAgain: 2))
+
+        let nas = try #require(stores.profiles[id(21)]), bare = try #require(stores.profiles[id(22)])
+        #expect(nas.kind == .web && nas.url == "https://nas.example.com:5001/web?a=b#c" && nas.folder == id(121) && nas.isFavorite && nas.order == 1024)
+        #expect(bare == ConnectionProfile(id: id(22), kind: .web, url: "http://192.0.2.50/") && bare.host == "192.0.2.50" && bare.port == 80 && bare.login == nil && bare.sshTunnel == nil)
+        #expect(stores.secrets.credentials(for: id(21), kind: .screenSharing) == nil)
+        #expect(stores.profiles[id(25)]?.tmux == "prace_2-b" && stores.profiles[id(26)]?.tmux == nil && stores.profiles[id(26)]?.isComplete == true)
+        #expect(stores.profiles[id(27)]?.kind == .windows && stores.profiles[id(27)]?.tmux == nil && stores.profiles[id(27)]?.url == nil)
+        #expect(stores.profiles[id(30)]?.sshTunnel == id(421) && stores.profiles[id(31)]?.login == id(321))
+        #expect(stores.secrets.credentials(for: id(25), kind: .ssh)?.password == "heslo k serveru")
+        // Vzhled ze souboru platí, vypnutá kontrola serveru ne.
+        #expect(stores.profiles[id(30)]?.knownIcon == .laptop && stores.profiles[id(30)]?.knownColor == .purple && stores.profiles[id(31)]?.knownIcon == .server)
+        #expect(stores.profiles[id(32)]?.icon == "ikona-z-budoucna" && stores.profiles[id(32)]?.color == "barva-z-budoucna" && stores.profiles[id(32)]?.knownIcon == nil)
+        #expect(stores.profiles.profiles.allSatisfy { !$0.skipsServerCheck })
+        // Ze souboru se neznámá pole nepřebírají, v zařízení po nich nezůstane ani stopa.
+        #expect(stores.profiles.profiles.allSatisfy { $0.unknownFields == UnknownFields() } && stores.folders[id(121)]?.unknownFields == UnknownFields())
+        #expect(stores.logins[id(321)]?.unknownFields == UnknownFields() && stores.tunnels[id(421)]?.unknownFields == UnknownFields())
+        for (directory, files) in [("Profiles", stores.profiles.profiles.map(\.id)), ("Folders", [id(121)]), ("Logins", [id(321)]), ("Tunnels", [id(421)])] {
+            for file in files {
+                let text = try String(contentsOf: stores.directory.appending(path: "\(directory)/\(file.uuidString).json"), encoding: .utf8)
+                #expect(!text.contains("poleZBudoucna") && !text.contains("skipsServerCheck"))
+            }
+        }
+
+        // Tam a zpátky se nic neztratí.
+        let copy = Stores()
+        let again = try await ConnectionImport.open(stores.export().encrypted(password: "jiné dlouhé heslo"), password: "jiné dlouhé heslo")
+        #expect(try again.preview(overwriting: false, into: copy.target).skipped.isEmpty)
+        #expect(again.apply(overwriting: false, into: copy.target).failures.isEmpty && copy.profiles.profiles == stores.profiles.profiles)
+    }
+
     @Test func exportsWhatItImported() async throws {
         let archive = try await ConnectionImport.open(Fixture.file(), password: Fixture.password)
         _ = archive.apply(overwriting: false, into: stores.target)
@@ -277,6 +316,8 @@ struct ImportTests {
             await refuses("složka s verzí \(schema)") { try await open(folders: [folder(id).merging(["schema": schema]) { $1 }]) }
             await refuses("údaje s verzí \(schema)") { try await open(["logins": [login(id, ["schema": schema])]]) }
         }
+        await refuses("odkaz bez adresy") { try await open(profiles: [profile(id, ["kind": "web"])]) }
+        await refuses("odkaz s číslem") { try await open(profiles: [profile(id, ["kind": "web", "url": 5])]) }
         await refuses("novější bez id") { try await open(profiles: [["schema": 3]]) }
         await refuses("stejné údaje") { try await open(["logins": [login(id), login(id)]]) }
         await refuses("stejné tunely") { try await open(["tunnels": [tunnel(id), tunnel(id)]]) }
@@ -309,6 +350,7 @@ struct ImportTests {
             ["username": "eva\u{0}"], ["username": ""], ["username": String(repeating: "a", count: 257)], ["name": String(repeating: "a", count: 501)], ["port": 0],
             ["kind": "macScreenSharing", "tunnel": ["host": "x\ty", "port": 22, "username": "a"]], ["kind": "macScreenSharing", "tunnel": ["host": "", "port": 22, "username": ""]],
             ["kind": "macScreenSharing", "tunnel": ["host": "x", "port": 0, "username": "a"]],
+            ["kind": "web", "url": "nas.local"], ["kind": "web", "url": "file:///etc/passwd"], ["kind": "web", "url": "https://jana@nas.local/"],
         ]
         let invalid = bad.count
         bad += [["schema": 7, "port": "jinak"], ["kind": "vnc"], ["schema": 3, "sshTunnel": "jinak"]]
@@ -572,9 +614,9 @@ struct ImportTests {
             func save(_ credentials: Credentials, for id: UUID, kind: SecretKind) throws { throw KeychainError(status: errSecInteractionNotAllowed) }
             func delete(for id: UUID, kind: SecretKind) throws { throw KeychainError(status: errSecInteractionNotAllowed) }
         }
-        let other = UUID(), target = stores.target
+        let other = UUID(), otherLogin = UUID(), target = stores.target
         let locked = ConnectionLibrary(profiles: target.profiles, folders: target.folders, logins: target.logins, tunnels: target.tunnels, secrets: Locked(), keys: target.keys)
-        let result = try await open(profiles: [profile(other, ["schema": 2, "login": other.uuidString.replacing("0", with: "1")])], ["logins": [login(UUID(uuidString: other.uuidString.replacing("0", with: "1"))!)]])
+        let result = try await open(profiles: [profile(other, ["schema": 2, "login": otherLogin.uuidString])], ["logins": [login(otherLogin)]])
             .apply(overwriting: false, into: locked)
         #expect(result.logins == 0 && result.failures.count == 1 && result.withoutLogin == 1 && stores.profiles[other]?.login == nil)
     }

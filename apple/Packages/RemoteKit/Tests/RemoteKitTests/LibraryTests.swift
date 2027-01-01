@@ -463,4 +463,86 @@ struct LibraryTests {
         try library.store(device.sync.losingKey(key.info.id))
         #expect(library.users(ofKey: key.info.id).isEmpty && device.logins[login.id]?.sshLoginMethod == .password && device.tunnels[tunnel.id]?.sshLoginMethod == .password)
     }
+
+    // MARK: Údaje celé složky
+
+    @Test func aNewConnectionTakesOverWhatTheFolderAgreesOn() throws {
+        let folder = ConnectionFolder(name: "Servery"), login = AccessLogin(name: "Správce", username: "admin"), other = AccessLogin(name: "Jiný", username: "jiny")
+        try library.save(folder)
+        try library.save(login)
+        try library.save(other)
+        func add(_ kind: ConnectionProfile.Kind, _ login: UUID?) throws -> ConnectionProfile {
+            let profile = ConnectionProfile(kind: kind, host: "server", username: "eva", login: login, folder: folder.id)
+            try library.save(profile)
+            return profile
+        }
+        // Prázdná složka jen předvyplní sama sebe.
+        #expect(library.newProfile(.ssh, in: folder.id).folder == folder.id && library.newProfile(.ssh, in: folder.id).login == nil)
+        let first = try add(.ssh, login.id)
+        _ = try add(.windows, other.id)
+        #expect(library.newProfile(.ssh, in: folder.id).login == login.id && library.newProfile(.windows, in: folder.id).login == other.id)
+        #expect(library.newProfile(.macScreenSharing, in: folder.id).login == nil && library.newProfile(.web, in: folder.id).login == nil)
+        #expect(library.newProfile(.ssh, in: nil).login == nil && library.newProfile(.ssh, in: UUID()).folder == nil)
+        // Jediné s jinými nebo vlastními údaji stačí, aby se nic nepředvyplnilo.
+        let second = try add(.ssh, nil)
+        #expect(library.newProfile(.ssh, in: folder.id).login == nil)
+        try library.delete(profile: second.id)
+        #expect(library.newProfile(.ssh, in: folder.id).login == login.id)
+        // Údaje, které tu nejsou, se nenabízejí.
+        try device.logins.delete(login.id)
+        #expect(device.profiles[first.id]?.login == login.id && library.newProfile(.ssh, in: folder.id).login == nil)
+    }
+
+    @Test func assignsLoginsToTheChosenConnections() throws {
+        let login = AccessLogin(name: "Správce", username: "admin")
+        try library.save(login, password: .set("společné"))
+        let server = ConnectionProfile(kind: .ssh, name: "Server", host: "server", username: "eva"), desktop = ConnectionProfile(kind: .windows, name: "PC", host: "pc")
+        let link = ConnectionProfile(kind: .web, name: "NAS", url: "https://nas.local"), left = ConnectionProfile(kind: .ssh, name: "Nechat", host: "jiny", username: "eva")
+        for profile in [server, desktop, link, left] { try library.save(profile) }
+        try device.passwords.save(credentials("vlastní", server: "server:22", username: "eva"), for: server.id, kind: .ssh)
+
+        #expect(library.assign(login: login.id, to: [server, desktop, link]).isEmpty)
+        #expect(device.profiles[server.id]?.login == login.id && device.profiles[server.id]?.username == "admin" && device.profiles[desktop.id]?.login == login.id)
+        #expect(device.profiles[link.id] == link && device.profiles[left.id] == left)
+        // Vlastní heslo patřilo jinému účtu.
+        #expect(try saved(server.id, .ssh) == nil && saved(login.id, .login)?.password == "společné")
+
+        // Odebrání nechá jméno a žádné staré heslo nezačne znovu platit.
+        try device.passwords.save(credentials("zapomenuté", server: "server:22", username: "admin"), for: server.id, kind: .ssh)
+        #expect(library.assign(login: nil, to: [try #require(device.profiles[server.id])]).isEmpty)
+        #expect(device.profiles[server.id]?.login == nil && device.profiles[server.id]?.username == "admin")
+        #expect(try saved(server.id, .ssh) == nil && saved(login.id, .login)?.password == "společné")
+    }
+
+    /// Mezi náhledem a potvrzením mohla přijít změna z jiného zařízení. Heslo nesmí dostat server, který uživatel neviděl.
+    @Test func assigningChecksWhatTheUserSaw() throws {
+        let login = AccessLogin(name: "Správce", username: "admin")
+        try library.save(login, password: .set("společné"))
+        let seen = ConnectionProfile(kind: .ssh, name: "Server", host: "server", username: "eva"), gone = ConnectionProfile(kind: .ssh, host: "pryč", username: "eva")
+        for change in [{ $0.host = "podvrzeny" }, { $0.port = 23 }] as [(inout ConnectionProfile) -> Void] {
+            var moved = seen
+            change(&moved)
+            try library.save(moved)
+            let failures = library.assign(login: login.id, to: [seen, gone])
+            #expect(failures.count == 1 && failures[0].hasPrefix("Server: ") && device.profiles[seen.id] == moved && device.profiles[gone.id] == nil)
+        }
+        // Přejmenování nevadí.
+        var renamed = seen
+        renamed.name = "Nový název"
+        try library.save(renamed)
+        #expect(library.assign(login: login.id, to: [seen]).isEmpty && device.profiles[seen.id]?.name == "Nový název" && device.profiles[seen.id]?.login == login.id)
+        #expect(library.assign(login: UUID(), to: [seen]).count == 1 && device.profiles[seen.id]?.login == login.id)
+    }
+
+    /// Přetažení do složky, kde ostatní údaje mají, je samo nepřiřadí.
+    @Test func movingNeverChangesTheLogin() throws {
+        let folder = ConnectionFolder(name: "Servery"), login = AccessLogin(name: "Správce", username: "admin")
+        try library.save(folder)
+        try library.save(login)
+        try library.save(ConnectionProfile(kind: .ssh, host: "a", login: login.id, folder: folder.id))
+        let profile = ConnectionProfile(kind: .ssh, host: "b", username: "eva")
+        try library.save(profile)
+        try library.store(library.tree.moving(profile: profile.id, to: folder.id))
+        #expect(device.profiles[profile.id]?.folder == folder.id && device.profiles[profile.id]?.login == nil && device.profiles[profile.id]?.username == "eva")
+    }
 }

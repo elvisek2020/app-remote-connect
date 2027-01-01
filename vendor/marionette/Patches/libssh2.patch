@@ -1,0 +1,62 @@
+diff --git a/src/transport.c b/src/transport.c
+index a7c96af8..886fd7d1 100644
+--- a/src/transport.c
++++ b/src/transport.c
+@@ -352,6 +352,10 @@ static int transport_fullpacket(LIBSSH2_SESSION *session,
+     }
+ 
+     if(session->fullpacket_state == ssh2_NB_state_created) {
++        /* RemoteApps: a key exchange started by this packet may already have
++         * read the beginning of another one into p->payload. */
++        const unsigned char *added = p->payload;
++
+         rc = ssh2_packet_add(session, p->payload,
+                              session->fullpacket_payload_len,
+                              session->fullpacket_macstate, seq);
+@@ -361,13 +365,15 @@ static int transport_fullpacket(LIBSSH2_SESSION *session,
+              * during that work, packAdd_state is reset to idle and the data is
+              * already owned by the packet queue. Clear p->payload to prevent
+              * double-free in session cleanup. */
+-            if(session->packAdd_state == ssh2_NB_state_idle)
++            if(session->packAdd_state == ssh2_NB_state_idle &&
++               p->payload == added)
+                 p->payload = NULL;
+             return rc;
+         }
+         /* ssh2_packet_add() takes ownership of the payload on all non-EAGAIN
+          * paths, so clear the pointer */
+-        p->payload = NULL;
++        if(p->payload == added)
++            p->payload = NULL;
+         if(rc) {
+             session->fullpacket_state = ssh2_NB_state_idle;
+             return rc;
+@@ -685,6 +691,18 @@ int ssh2_transport_read(LIBSSH2_SESSION *session)
+                 p->padding_length = 0;
+             }
+ 
++            /* RemoteApps: what is encrypted is a whole number of blocks. Anyone
++             * on the way can change the length, and the decryption below would
++             * stop the whole application with an assertion. */
++            if(encrypted &&
++               !CRYPT_FLAG_R(session, SSH2_CRYPT_FLAG_REQUIRES_FULL_PACKET)) {
++                uint32_t hidden = etm ||
++                    CRYPT_FLAG_R(session, SSH2_CRYPT_FLAG_PKTLEN_AAD) ? 0 : 4;
++
++                if((p->packet_length + hidden) % (uint32_t)blocksize)
++                    return LIBSSH2_ERROR_DECRYPT;
++            }
++
+             /* RFC4253 section 6.1 Maximum Packet Length says:
+              *
+              * "All implementations MUST be able to process
+@@ -910,7 +928,8 @@ ssh2_transport_read_point1:
+                 return rc;
+             }
+ 
+-            p->total_num = 0; /* no packet buffer available */
++            if(!p->payload)
++                p->total_num = 0; /* no packet buffer available */
+ 
+             return rc;
+         }

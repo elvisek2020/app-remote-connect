@@ -2,6 +2,14 @@
 
 Závazný popis pro aplikaci pro Apple i pro Windows. Co se tu změní, musí se změnit na obou stranách a ve zkušebním souboru (`testing/export`).
 
+## Pravidla pro změny
+
+1. Pole, jehož neznalost by změnila, kam, kudy nebo s čím se připojení přihlásí, zvyšuje `schema` položky. Starší aplikace takovou položku neotevře ani nepřepíše.
+2. Ostatní nová pole `schema` nemění. Aplikace pole, které nezná, při uložení **zachová**, a to i v záznamu pro synchronizaci a v exportu. Platí to pro všechny druhy položek. Hodnotu neznámého pole neposuzuje.
+3. **Z importovaného souboru se neznámá pole nepřebírají.** Po aktualizaci by začala platit bez kontroly. Přepsání stávající položky importem neznámá pole stávající položky nechá.
+4. Nový druh připojení (`kind`) `schema` nemění: starší aplikace ho nepřečte, ale ani nepoškodí.
+5. `schema` obsahu exportu se kvůli přidaným polím ani druhům nezvyšuje, starší aplikace by odmítla celý soubor.
+
 ## Složka
 
 Jeden soubor JSON na složku, `Folders/<UUID velkými písmeny>.json` vedle složky `Profiles`. Pro neznámý, poškozený a novější soubor platí stejná pravidla jako u připojení.
@@ -40,6 +48,29 @@ Připojení má nepovinné pole `folder` (UUID). Složka, která neexistuje, zna
 ## Oblíbené
 
 Připojení má nepovinné pole `favorite`; jen hodnota `true` znamená oblíbené, jinak se pole neukládá. Oblíbené není složka: připojení zůstává ve své složce a navíc se ukáže v oddílu Oblíbené, kde se řadí vždy podle názvu. Jestli jsou vidět jen oblíbené, si pamatuje každé zařízení zvlášť a nepřenáší se to.
+
+## Ikona a barva připojení
+
+Připojení má nepovinná pole `icon` a `color` se stejnými jmény jako složka. Chybějící pole nebo hodnota, která není text, znamená ikonu nebo barvu podle druhu připojení. Neznámé jméno se ukáže stejně, jako by pole chybělo, a při uložení se zachová.
+
+## Neověřovat server
+
+Připojení druhu `ssh` a `windows` má nepovinné pole `skipsServerCheck`; jen hodnota `true` znamená, že aplikace přijme jakýkoli klíč serveru nebo certifikát, jinak se pole neukládá. U ostatních druhů se nepoužije. Tunelů se netýká. `schema` nemění: starší aplikace pole zachová a server dál ověřuje.
+
+- **Import volbu nikdy nezapne,** ani z vlastního exportu. Připojení se uloží bez ní a souhrn to řekne. U stávajícího připojení ji přepsání nechá jen tehdy, když se nezměnil druh, adresa ani port.
+- Když se při ukládání rozepsané úpravy potká cesta z jednoho zařízení (druh, adresa, port) s touhle volbou z druhého a tuhle dvojici neměla ani jedna strana, volba se odebere.
+
+## Pokračování v tmux
+
+Připojení druhu `ssh` má nepovinné pole `tmux`: název relace `tmux`, 1 až 32 znaků z `A–Z a–z 0–9 - _`. Chybějící pole znamená obyčejný terminál. Jiná hodnota, také z importu, je totéž, jako by pole chybělo, a připojení nezneplatní. U jiných druhů se pole nepoužije.
+
+Název se dostane do příkazu na serveru, proto ho aplikace kontroluje ještě jednou těsně před odesláním.
+
+## Webový odkaz
+
+Připojení druhu `web` nemá relaci, otevře se v prohlížeči. Má povinné pole `url`: celá adresa `http` nebo `https`, nejvýš 2048 znaků, bez řídicích znaků, bez jména a hesla v adrese a s neprázdným serverem. S jinou adresou se připojení při importu přeskočí jako neplatné. Když `url` chybí nebo není text, je to nečitelná položka.
+
+`host` a `port` se při uložení odvodí z `url` (bez portu 443 nebo 80), ostatní povinná pole mají obvyklé hodnoty: `username` prázdné, `pictureMode` `standard`, `sharesClipboard` `false`. Platí vždy `url`, neshodné `host` a `port` se jen ignorují. Odkaz nemá heslo, `login`, tunel ani klíč; když je v souboru má, nepoužijí se.
 
 ## Přístupové údaje
 

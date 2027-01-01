@@ -1,5 +1,7 @@
+import AppleScreenSharing
 import Foundation
 import Observation
+import RdpBackend
 import RemoteDesktopCore
 import RemoteDesktopInteraction
 import RemoteDesktopRender
@@ -16,6 +18,12 @@ public final class SessionModel: RemoteConnection, Identifiable {
         case reconnecting(attempt: Int)
         case failed(ConnectionFailure)
         case ended(DisconnectReason)
+    }
+
+    public enum Curtain: Hashable, Sendable {
+        /// Důvod pro uživatele.
+        case unavailable(String)
+        case lowered, raised
     }
 
     public enum TouchMode: String, Sendable, CaseIterable {
@@ -38,6 +46,11 @@ public final class SessionModel: RemoteConnection, Identifiable {
     public private(set) var zoomMode: ViewportModel.ZoomMode = .fit
     public private(set) var latch = ModifierLatch()
     public private(set) var isRemoteScreenLocked = false
+    /// Zakrytí obrazovky Macu, jak ho naposledy ohlásil on sám.
+    public private(set) var curtain = Curtain.unavailable(UnavailableReason.sessionText)
+    /// Uživatel chce z Macu menší obraz. Jestli ho Mac posílá, je vidět jen na rozměrech plochy.
+    public private(set) var usesSmallerPicture: Bool
+    public let macFiles = MacFiles()
     /// Sdělení, které spojení nepřerušuje.
     public var notice: String?
     public var touchMode: TouchMode = .trackpad {
@@ -78,9 +91,19 @@ public final class SessionModel: RemoteConnection, Identifiable {
     @ObservationIgnored private var sentButtons: PointerButtons = []
     /// Plocha, o kterou jsme Windows naposledy požádali.
     @ObservationIgnored private var requestedDisplay: VirtualDisplayRequest?
+    /// Obrazovku Macu zakryla tahle relace a neví se, že by už zakrytá nebyla.
+    @ObservationIgnored private var hasRaisedCurtain = false
     @ObservationIgnored private var resizing: Task<Void, Never>?
+    /// Přijatá data od připojení uživatelem. U Windows je knihovna počítá sama a sem se přičtou až po konci spojení.
+    @ObservationIgnored private var received = ByteCounter()
+    @ObservationIgnored private var usedPicture = WindowsPicture.classic
+    /// Jak dopadla sdílená složka. Uživatel se o nezdaru dozví jednou, ne po každém obnovení spojení.
+    @ObservationIgnored private var folder = FolderState.none
+    private enum FolderState { case none, offered, missing, reported }
     @ObservationIgnored private var isActive = false
     @ObservationIgnored private var isInBackground = false
+    public private(set) var isInputBlocked = false
+    private var acceptsInput: Bool { phase == .connected && !isInputBlocked }
 
     public init(profile: ConnectionProfile, services: SessionServices, pasteboard: (any LocalPasteboard)? = nil) {
         id = profile.id
@@ -90,9 +113,12 @@ public final class SessionModel: RemoteConnection, Identifiable {
         self.access = access
         login = LoginBroker(profile: profile, secrets: services.secrets, access: access)
         self.pasteboard = pasteboard
+        usesSmallerPicture = profile.kind == .macScreenSharing && services.wantsSmallerPicture(profile.id)
         // Windows přepínají aplikace přímo přes Alt+Tab.
         keyboard.optionTabIsCommandTab = profile.kind != .windows
     }
+
+    public var isTemporary: Bool { services.isTemporary }
 
     public var selectedDisplayInfo: RemoteDisplay? { selectedDisplay.flatMap { layout[$0] } }
 
@@ -103,6 +129,8 @@ public final class SessionModel: RemoteConnection, Identifiable {
         generation += 1
         let generation = generation
         notice = nil
+        received = ByteCounter()
+        folder = .none
         phase = .connecting(nil)
         attempt = Task { [weak self] in
             guard let self else { return }
@@ -112,6 +140,8 @@ public final class SessionModel: RemoteConnection, Identifiable {
             } catch {
                 guard self.generation == generation else { return }
                 self.phase = error == .cancelled ? .idle : .failed(error)
+                if case .protocolViolation = error, error.redirection == nil { self.adviseAboutPicture() }
+                self.forgetIfTemporary()
             }
         }
     }
@@ -123,10 +153,21 @@ public final class SessionModel: RemoteConnection, Identifiable {
         attempt = nil
         login.reset()
         key.reset()
+        let releaseCurtain = curtainRelease
+        hasRaisedCurtain = false
         let (session, ssh) = detachSession()
         phase = .idle
+        await macFiles.close()
+        await releaseCurtain?()
         await session?.disconnect()
         await ssh?.close()
+    }
+
+    /// Heslo rychlého připojení nepřežije relaci, ani když její okno zůstane otevřené.
+    private func forgetIfTemporary() {
+        guard isTemporary else { return }
+        login.reset()
+        key.reset()
     }
 
     public func forgetImportedKey() {
@@ -142,7 +183,8 @@ public final class SessionModel: RemoteConnection, Identifiable {
     private func open(automatic: Bool, generation: Int) async throws(ConnectionFailure) -> Opened {
         access = services.access(profile)
         keyFailure = nil
-        let prompts = login.handler(automatic: automatic, access: access) { [weak self] in self?.generation == generation }
+        let checked = services.checked(profile)
+        let prompts = login.handler(automatic: automatic, profile: checked, access: access) { [weak self] in self?.generation == generation }
         var tunnel: SSHConnection?
         let transport: any TransportProvider
         switch access.route {
@@ -172,12 +214,19 @@ public final class SessionModel: RemoteConnection, Identifiable {
             for _ in 0..<25 where context.viewport.viewSize.isEmpty { try? await Task.sleep(for: .milliseconds(20)) }
             requestedDisplay = desiredDisplay
         }
-        let request = ConnectionRequest(options: profile.sessionOptions(display: requestedDisplay), transport: transport, prompts: prompts) { [weak self] phase in
+        let metered = MeteredTransport(base: transport, received: received)
+        let request = ConnectionRequest(options: profile.sessionOptions(display: requestedDisplay), transport: metered, prompts: prompts) { [weak self] phase in
             Task { @MainActor in self?.report(phase, generation: generation) }
         }
         let session: any RemoteSession
         do {
-            session = try await services.makeBackend(profile).connect(request)
+            var backend = services.makeBackend(checked)
+            if usesSmallerPicture, var mac = backend as? AppleScreenSharingBackend {
+                mac.pictureScale = Self.smallerPicture
+                backend = mac
+            }
+            if let windows = backend as? RdpBackend { backend = await configured(windows) }
+            session = try await backend.connect(request)
         } catch {
             await tunnel?.close()
             throw error
@@ -195,6 +244,25 @@ public final class SessionModel: RemoteConnection, Identifiable {
             throw .cancelled
         }
         return Opened(session: session, ssh: tunnel)
+    }
+
+    /// Volby, které platí jen v zařízení.
+    func configured(_ backend: RdpBackend) async -> RdpBackend {
+        var backend = backend
+        usedPicture = services.windowsPicture()
+        backend.graphics = usedPicture.graphics
+        guard let shared = services.sharedFolder(profile) else { return backend }
+        let opened = await shared.open()
+        // Než pomalý disk odpověděl, mohl uživatel sdílení vypnout nebo vybrat jinou složku.
+        guard services.sharedFolder(profile) == shared else { return await configured(backend) }
+        if let opened {
+            backend.sharedFolder = opened.folder
+            if let renewed = opened.renewed { services.renewSharedFolder(profile, renewed) }
+            if folder != .reported { folder = .offered }
+        } else if folder != .reported {
+            folder = .missing
+        }
+        return backend
     }
 
     private func report(_ step: ConnectionPhase, generation: Int) {
@@ -216,10 +284,13 @@ public final class SessionModel: RemoteConnection, Identifiable {
         isRemoteScreenLocked = false
         phase = .connected
         apply(session.layout, from: session)
+        apply(session.capabilities)
+        // Zakrytí z doby před výpadkem platí, jen když ho Mac ohlásí znovu.
+        hasRaisedCurtain = curtain == .raised
         fitRemoteDisplay()
         if profile.sharesClipboard, let pasteboard, let sync = session.capabilities.clipboard.value {
             clipboard = ClipboardBridge(pasteboard: pasteboard, sync: sync)
-            clipboard?.setActive(isActive)
+            updateClipboard()
         }
         sessionTasks = [
             Task { [weak self] in
@@ -235,7 +306,27 @@ public final class SessionModel: RemoteConnection, Identifiable {
                 }
             },
         ]
+        if folder == .missing { reportFolder() }
+        if folder == .offered, let session = session as? any RdpMeasuring {
+            sessionTasks.append(Task { [weak self] in
+                // Windows o složce rozhodnou až po přihlášení.
+                while !Task.isCancelled, session.measurement.folder == .undecided { try? await Task.sleep(for: .seconds(1)) }
+                if !Task.isCancelled, session.measurement.folder == .failed { self?.reportFolder() }
+            })
+        }
         if isInBackground { enterBackground() }
+    }
+
+    private func reportFolder() {
+        folder = .reported
+        let text = "Sdílená složka se nepřipojila: buď v tomhle zařízení není, nebo ji vzdálený počítač odmítl. Relace běží bez ní."
+        notice = [notice, text].compactMap(\.self).joined(separator: "\n\n")
+    }
+
+    /// Novější přenos obrazu nemusí s každými Windows fungovat.
+    private func adviseAboutPicture() {
+        guard profile.kind == .windows, usedPicture != .classic else { return }
+        notice = "Zkus v Nastavení vrátit Obraz vzdálené plochy na Běžný."
     }
 
     private func handle(_ event: SessionEvent, from source: any RemoteSession) {
@@ -244,7 +335,8 @@ public final class SessionModel: RemoteConnection, Identifiable {
         case .layoutChanged(let layout): apply(layout, from: source)
         case .notice(.remoteScreenLocked(let locked)): isRemoteScreenLocked = locked
         case .notice(.message(let text)): notice = text
-        case .notice, .capabilitiesChanged, .stateChanged: break
+        case .capabilitiesChanged(let capabilities): apply(capabilities)
+        case .notice, .stateChanged: break
         }
     }
 
@@ -255,6 +347,9 @@ public final class SessionModel: RemoteConnection, Identifiable {
             reconnect(after: reason)
         } else {
             phase = .ended(reason)
+            if case .protocolViolation = reason, reason.redirection == nil { adviseAboutPicture() }
+            forgetIfTemporary()
+            warnAboutCurtain()
         }
         await ssh?.close()
     }
@@ -285,6 +380,9 @@ public final class SessionModel: RemoteConnection, Identifiable {
             guard let self, self.generation == generation else { return }
             self.attempt = nil
             self.phase = .failed(last)
+            self.warnAboutCurtain()
+            // Když jde jen o síť, zkusí se to znovu po návratu do aplikace.
+            if !Self.isWorthRetrying(last) { self.forgetIfTemporary() }
         }
     }
 
@@ -308,13 +406,108 @@ public final class SessionModel: RemoteConnection, Identifiable {
         renderer.stop()
         renderer.setCursorHidden(true)
         context.target = nil
+        if let measurement = (session as? any RdpMeasuring)?.measurement { received.add(measurement.receivedBytes) }
         defer {
             session = nil
             ssh = nil
             layout = .empty
             info = nil
+            curtain = .unavailable(UnavailableReason.sessionText)
+            macFiles.update(nil)
         }
         return (session, ssh)
+    }
+
+    // MARK: - Zakrytí a soubory Macu
+
+    /// Soubory se přenášejí, nebo po obnovení spojení samy budou.
+    public var isTransferring: Bool {
+        switch phase {
+        case .connected, .reconnecting: macFiles.transfers.isActive
+        case .idle, .connecting, .failed, .ended: false
+        }
+    }
+
+    private func apply(_ capabilities: SessionCapabilities) {
+        guard profile.kind == .macScreenSharing else { return }
+        let wasRaised = curtain == .raised
+        switch capabilities.curtain {
+        case .available(let control): curtain = control.isCurtained ? .raised : .lowered
+        case .unavailable(let reason): curtain = .unavailable(reason.text)
+        }
+        // Mac po zrušení zůstane zamčený a další zakrytí zatím nenabízí.
+        if case .unavailable = curtain { hasRaisedCurtain = false }
+        if wasRaised, curtain != .raised { hasRaisedCurtain = false }
+        macFiles.update(capabilities.fileTransfer)
+    }
+
+    /// Zakryje obrazovku Macu, nebo zakrytí zruší. Mac neodpovídá, jestli to udělal, ukáže to až `curtain`.
+    public func setCurtained(_ isCurtained: Bool) {
+        guard let session, let control = session.capabilities.curtain.value else { return }
+        if isCurtained { hasRaisedCurtain = true }
+        Task {
+            try? await control.setCurtained(isCurtained, note: "Tenhle Mac se právě používá na dálku.")
+            try? await Task.sleep(for: Self.answerTime)
+            guard self.session === session, (curtain == .raised) != isCurtained else { return }
+            if isCurtained { hasRaisedCurtain = false }
+            notice = isCurtained ? "Mac obrazovku nezakryl." : "Mac zakrytí nezrušil. Zkus to znovu, nebo se na něm přihlas heslem."
+        }
+    }
+
+    /// Zruší zakrytí před koncem relace. Nil, když Mac zakrytý není. Nepotřebuje hlavní vlákno, takže stihne i konec aplikace.
+    public var curtainRelease: (@Sendable () async -> Void)? {
+        guard hasRaisedCurtain || curtain == .raised, let session, let control = session.capabilities.curtain.value else { return nil }
+        hasRaisedCurtain = false
+        return {
+            try? await control.setCurtained(false, note: "")
+            // Spojení se zavře, až když zpráva odejde.
+            await session.disconnect()
+        }
+    }
+
+    /// Spojení skončilo dřív, než se zakrytí dalo zrušit.
+    private func warnAboutCurtain() {
+        guard let text = curtainWarning else { return }
+        hasRaisedCurtain = false
+        notice = text
+    }
+
+    /// Co říct, když uživatel relaci zavře při výpadku, kdy už zakrytí zrušit nejde. Nil, když Mac zakrytý zůstat nemohl.
+    public var curtainWarning: String? {
+        guard hasRaisedCurtain, session == nil else { return nil }
+        return "Obrazovka Macu \(profile.displayName) mohla zůstat zakrytá. Připoj se znovu a zakrytí zruš, nebo se na Macu přihlas heslem."
+    }
+
+    /// Jak dlouho se čeká, než Mac ukáže, že žádost provedl.
+    static let answerTime = Duration.seconds(5)
+
+    // MARK: - Menší obraz
+
+    /// Polovina bodů na šířku i výšku, tedy čtvrtina dat. Na displeji Retina je to pořád jeden bod na jeden bod rozvržení.
+    static let smallerPicture = 0.5
+
+    /// Mac umí poslat menší obraz. V režimu s vlastní plochou to nejde.
+    public var canUseSmallerPicture: Bool { phase == .connected && (session as? any PictureScaling)?.canScalePicture == true }
+
+    public func setSmallerPicture(_ isSmaller: Bool) {
+        guard isSmaller != usesSmallerPicture, let scaling = session as? any PictureScaling else { return }
+        usesSmallerPicture = isSmaller
+        services.keepSmallerPicture(profile.id, isSmaller)
+        Task { await scaling.setPictureScale(isSmaller ? Self.smallerPicture : 1) }
+    }
+
+    // MARK: - Měření obrazu
+
+    /// Nil, dokud není co měřit. Čte se, jen když se na měření někdo dívá.
+    public func pictureCounters() async -> PictureCounters? {
+        guard phase == .connected, let session, let display = selectedDisplay else { return nil }
+        // Nový odběratel dostane hned poslední snímek a ten nese svoje pořadí.
+        guard let frame = await session.frames(for: display).next(), self.session === session else { return nil }
+        let windows = (session as? any RdpMeasuring)?.measurement
+        return PictureCounters(
+            source: .init(connection: generation, display: display), frames: frame.sequence, receivedBytes: received.value + (windows?.receivedBytes ?? 0),
+            encoding: windows?.encoding?.text ?? (session.info.mode == .highPerformance ? "video" : nil), size: frame.pixelSize
+        )
     }
 
     // MARK: - Displeje a zobrazení
@@ -418,7 +611,7 @@ public final class SessionModel: RemoteConnection, Identifiable {
     // MARK: - Myš, trackpad a dotyk
 
     public func movePointer(to location: ViewPoint) {
-        guard phase == .connected else { return }
+        guard acceptsInput else { return }
         hoverLocation = location
         perform(pointer.move(to: location, context: &context))
         startAutoPan()
@@ -447,7 +640,7 @@ public final class SessionModel: RemoteConnection, Identifiable {
     }
 
     public func setPointerButtons(_ buttons: PointerButtons, at location: ViewPoint) {
-        guard phase == .connected else { return }
+        guard acceptsInput else { return }
         perform(pointer.setButtons(buttons, at: location, context: &context))
     }
 
@@ -455,11 +648,12 @@ public final class SessionModel: RemoteConnection, Identifiable {
         by delta: ViewVector, at location: ViewPoint, phase scrollPhase: ScrollEvent.Phase, isPrecise: Bool,
         velocity: ViewVector = .zero, time: Double = 0
     ) {
-        guard phase == .connected else { return }
+        guard acceptsInput else { return }
         perform(pointer.scroll(by: delta, at: location, phase: scrollPhase, isPrecise: isPrecise, velocity: velocity, time: time, context: &context))
     }
 
     public func magnify(by factor: Double, at location: ViewPoint, isFinished: Bool) {
+        guard !isInputBlocked else { return }
         perform(pointer.magnify(by: factor, at: location, context: &context))
         if isFinished {
             context.viewport.settle()
@@ -468,7 +662,7 @@ public final class SessionModel: RemoteConnection, Identifiable {
     }
 
     public func handleTouches(_ samples: [TouchSample]) {
-        guard phase == .connected else { return }
+        guard acceptsInput else { return }
         perform(pointer.stopScrolling(context: &context))
         perform(touchMode == .trackpad ? trackpad.handle(samples, context: &context) : touch.handle(samples, context: &context))
     }
@@ -507,7 +701,9 @@ public final class SessionModel: RemoteConnection, Identifiable {
         }
     }
 
-    private func send(_ event: InputEvent) { session?.input.send(event) }
+    private func send(_ event: InputEvent) {
+        if !isInputBlocked { session?.input.send(event) }
+    }
 
     // MARK: - Klávesnice
 
@@ -515,7 +711,7 @@ public final class SessionModel: RemoteConnection, Identifiable {
         _ key: KeyCode, characters: String? = nil, charactersIgnoringModifiers: String? = nil,
         isRepeat: Bool = false, source: KeyboardState.Source = .hardware
     ) {
-        guard phase == .connected else { return }
+        guard acceptsInput else { return }
         if isRepeat {
             sendKeys(keyboard.repeatedKeyDown(key, source: source))
             return
@@ -540,7 +736,7 @@ public final class SessionModel: RemoteConnection, Identifiable {
     /// Doplní modifikátory, které uživatel drží, ale jejich stisk šel jinam: třeba do jiného okna,
     /// ze kterého se sem přepnul. Bez toho by z Cmd+C bylo na druhé straně písmeno c.
     public func pressMissingModifiers(_ flags: KeyModifiers) {
-        guard phase == .connected else { return }
+        guard acceptsInput else { return }
         let held = keyboard.hardwareModifiers
         let kinds: [(KeyModifiers, KeyCode)] = [(.control, .leftControl), (.option, .leftOption), (.shift, .leftShift), (.command, .leftCommand)]
         for (kind, key) in kinds where !flags.isDisjoint(with: kind) && held.isDisjoint(with: kind) {
@@ -551,7 +747,7 @@ public final class SessionModel: RemoteConnection, Identifiable {
     }
 
     public func insertText(_ text: String) {
-        guard phase == .connected else { return }
+        guard acceptsInput else { return }
         var text = text
         let active = latch.activeModifiers
         // Druhá strana bere znak tak, jak přišel, takže Shift z lišty se musí projevit už tady.
@@ -561,7 +757,7 @@ public final class SessionModel: RemoteConnection, Identifiable {
     }
 
     public func deleteBackward() {
-        guard phase == .connected else { return }
+        guard acceptsInput else { return }
         for event in KeyTranslator().eventsForDeleteBackward(modifiers: keyboard.modifiers) { send(event) }
         consumeOneShots()
     }
@@ -571,24 +767,24 @@ public final class SessionModel: RemoteConnection, Identifiable {
     /// - Parameter isRepeat: Klávesa je pořád držená, takže modifikátor pro další klávesu platí dál, dokud ji uživatel
     ///   nepustí (`releaseHeldKey`).
     public func tapKey(_ key: KeyCode, isRepeat: Bool = false) {
-        guard phase == .connected else { return }
+        guard acceptsInput else { return }
         for event in KeyTranslator().stroke(key, modifiers: keyboard.modifiers) { send(event) }
         if !isRepeat { consumeOneShots() }
     }
 
     public func releaseHeldKey() {
-        if phase == .connected { consumeOneShots() }
+        if acceptsInput { consumeOneShots() }
     }
 
     public func tapModifier(_ modifier: ModifierLatch.Modifier) {
-        guard phase == .connected else { return }
+        guard acceptsInput else { return }
         updateLatch { $0.tap(modifier) }
     }
 
     /// Zkratka, kterou by si jinak nechal tento systém. Mezi stiskem a uvolněním je krátká prodleva,
     /// jinak ji některé aplikace přehlédnou.
     public func send(_ shortcut: Shortcut) {
-        guard phase == .connected, let session else { return }
+        guard acceptsInput, let session else { return }
         if profile.kind == .windows { send(.releaseAll) }
         sendKeys(keyboard.releaseAll())
         updateLatch { $0.releaseAll() }
@@ -655,12 +851,25 @@ public final class SessionModel: RemoteConnection, Identifiable {
         guard isActive != active else { return }
         isActive = active
         if !active { releaseInput() }
-        clipboard?.setActive(active)
+        updateClipboard()
     }
+
+    public func setInputBlocked(_ isBlocked: Bool) {
+        guard isInputBlocked != isBlocked else { return }
+        // Uvolnění kláves ještě musí odejít.
+        if isBlocked {
+            releaseInput()
+            hoverLocation = nil
+        }
+        isInputBlocked = isBlocked
+        updateClipboard()
+    }
+
+    private func updateClipboard() { clipboard?.setActive(isActive && !isInputBlocked, isBlocked: isInputBlocked) }
 
     /// Text, který uživatel výslovně vložil (iOS čte schránku jen na jeho pokyn).
     public func sendClipboard(_ text: String) {
-        guard let sync = session?.capabilities.clipboard.value else { return }
+        guard !isInputBlocked, let sync = session?.capabilities.clipboard.value else { return }
         Task { try? await sync.sendToRemote([ClipboardItem(text: text)]) }
     }
 

@@ -50,6 +50,8 @@ public final class SyncModel {
 
     public private(set) var isEnabled: Bool
     public private(set) var state = State.off
+    /// Položky, které na iCloud uložila novější verze aplikace. Tahle je neukáže ani nepřepíše.
+    private var newerInCloud: Set<UUID> = []
     /// Zavolá se po uložení změn z iCloudu.
     @ObservationIgnored public var onRemoteChange: ((Changes) -> Void)?
 
@@ -117,6 +119,8 @@ public final class SyncModel {
         var writes: [String: Data] = [:]
         var changes = Changes()
         var problem: String?
+        /// Záznamy z novější verze aplikace.
+        var newer: Set<UUID> = []
         /// Přibylo něco, co se odešle až příště.
         var needsAnother = false
 
@@ -166,6 +170,12 @@ public final class SyncModel {
         updatePolling()
     }
 
+    /// Kolik položek na iCloudu a v zařízení je z novější verze aplikace. Heslo a jeho připojení jsou jedna položka a poškozené
+    /// se nepočítají.
+    public var newerItemCount: Int {
+        [profiles.newerItems, folders.newerItems, logins.newerItems, tunnels.newerItems].reduce(newerInCloud) { $0.union($1) }.count
+    }
+
     /// Přestane slučovat. Zapnutá synchronizace zůstane zapnutá pro příští spuštění.
     public func stop() {
         scheduled?.cancel()
@@ -177,6 +187,7 @@ public final class SyncModel {
         passwords.changes.observe(nil)
         keys.changes.observe(nil)
         show(.off)
+        newerInCloud = []
         polling?.cancel()
         polling = nil
     }
@@ -377,6 +388,7 @@ public final class SyncModel {
         // Nejdřív paměť: po pádu se zápis na iCloud zopakuje, kdežto bez ní by se vlastní zápis bral jako cizí.
         if let problem = saveMemory() { pass.problem = pass.problem ?? problem }
         upload(&pass)
+        if newerInCloud != pass.newer { newerInCloud = pass.newer }
         show(pass.problem.map { .failed($0) } ?? .on)
         if pass.changes != Changes() { onRemoteChange?(pass.changes) }
     }
@@ -392,7 +404,7 @@ public final class SyncModel {
         func exists<Item>(_ cloud: SyncEngine.Cloud<Item>?) -> Bool {
             switch cloud {
             case .record(let record): record.item != nil
-            case .unreadable: true
+            case .unreadable, .newer: true
             case nil: false
             }
         }
@@ -463,6 +475,8 @@ public final class SyncModel {
         local: [Item], locked: Set<UUID>, files: ItemFiles<Item>, _ pass: inout Pass,
         write: (Item, Date) throws -> Void, delete: (UUID) throws -> Void
     ) -> (changed: Set<UUID>, deleted: Set<UUID>) {
+        let cloud: [UUID: SyncEngine.Cloud<Item>] = cloudRecords(prefix, pass)
+        pass.newer.formUnion(Self.newer(cloud))
         let known = Dictionary(memory[keyPath: records].compactMap { key, record in UUID(uuidString: key).map { ($0, record) } }) { $1 }
         var outcome = SyncEngine.merge(
             local: Dictionary(uniqueKeysWithValues: local.map {
@@ -470,7 +484,7 @@ public final class SyncModel {
             }),
             // Co by ostatní zařízení odmítla, to se neposílá.
             locked: locked.union(local.filter { !$0.isWellFormed }.map(\.id)),
-            known: known, cloud: cloudRecords(prefix, pass), now: pass.time, device: memory.device
+            known: known, cloud: cloud, now: pass.time, device: memory.device
         )
         let (changed, deleted, failed) = apply(&outcome, prefix, &pass, write: { try write($1, Date(timeIntervalSince1970: Double($0.modified) / 1000)) }, delete: delete)
         for id in failed { outcome.known[id] = known[id] }
@@ -485,6 +499,7 @@ public final class SyncModel {
         dropOrphans(table, &saved, &pass)
 
         var cloud: [UUID: SyncEngine.Cloud<Item>] = cloudRecords(table.prefix, pass)
+        pass.newer.formUnion(Self.newer(cloud))
         var local: [UUID: SyncEngine.Local<Item>] = [:]
         var known: [UUID: SyncRecord<Item>] = [:]
         /// Na těchhle položkách sloučení nic nezmění.
@@ -620,10 +635,18 @@ public final class SyncModel {
         for (key, data) in pass.entries where key.hasPrefix(prefix) {
             // Klíč v jiném tvaru nikdo z nás nezapsal.
             guard let id = UUID(uuidString: String(key.dropFirst(prefix.count))), key == prefix + id.uuidString else { continue }
-            let record = try? JSONDecoder().decode(SyncRecord<Item>.self, from: data)
-            cloud[id] = record.flatMap { $0.item == nil || $0.item?.id == id ? .record($0) : nil } ?? .unreadable
+            do {
+                let record = try JSONDecoder().decode(SyncRecord<Item>.self, from: data)
+                cloud[id] = record.item == nil || record.item?.id == id ? .record(record) : .unreadable
+            } catch {
+                cloud[id] = (error as? ProfileStoreError)?.isNewer(id) == true ? .newer : .unreadable
+            }
         }
         return cloud
+    }
+
+    private static func newer<Item>(_ cloud: [UUID: SyncEngine.Cloud<Item>]) -> [UUID] {
+        cloud.compactMap { id, entry in if case .newer = entry { id } else { nil } }
     }
 
     /// Uloží výsledek do zařízení a připraví zápisy na iCloud. Co se nepodařilo uložit, si zařízení nesmí pamatovat jako

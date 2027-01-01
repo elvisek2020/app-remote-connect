@@ -39,6 +39,7 @@ public struct AccessLogin: StoredItem, SSHKeyOwner {
     public var usesDeviceKey: Bool?
     /// Použije ho jen SSH.
     public var importedKey: UUID?
+    var unknownFields = UnknownFields()
 
     public init(id: UUID = UUID(), name: String = "", username: String = "", method: SSHLoginMethod = .password) {
         self.id = id
@@ -71,6 +72,32 @@ public struct AccessLogin: StoredItem, SSHKeyOwner {
         if username != original.username { result.username = username }
         if sshLoginMethod != original.sshLoginMethod { result.sshLoginMethod = sshLoginMethod }
         return result
+    }
+}
+
+extension AccessLogin {
+    private enum CodingKeys: CodingKey, CaseIterable { case schema, id, name, username, usesDeviceKey, importedKey }
+
+    public init(from decoder: any Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        schema = try fields.decode(Int.self, forKey: .schema)
+        id = try fields.decode(UUID.self, forKey: .id)
+        name = try fields.decode(String.self, forKey: .name)
+        username = try fields.decode(String.self, forKey: .username)
+        usesDeviceKey = try fields.decodeIfPresent(Bool.self, forKey: .usesDeviceKey)
+        importedKey = try fields.decodeIfPresent(UUID.self, forKey: .importedKey)
+        unknownFields = try UnknownFields(from: decoder, known: CodingKeys.names)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        try unknownFields.encode(to: encoder, known: CodingKeys.names)
+        var fields = encoder.container(keyedBy: CodingKeys.self)
+        try fields.encode(schema, forKey: .schema)
+        try fields.encode(id, forKey: .id)
+        try fields.encode(name, forKey: .name)
+        try fields.encode(username, forKey: .username)
+        try fields.encodeIfPresent(usesDeviceKey, forKey: .usesDeviceKey)
+        try fields.encodeIfPresent(importedKey, forKey: .importedKey)
     }
 }
 

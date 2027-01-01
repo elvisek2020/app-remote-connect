@@ -7,21 +7,26 @@ namespace RemoteApps.Kit;
 /// <summary>Podoba profilu v JSON, shodná s výstupem `JSONEncoder` ve Swiftu.</summary>
 internal static class ProfileFile
 {
-    /// <exception cref="NewerProfileException">Soubor patří novější verzi.</exception>
+    /// <exception cref="NewerProfileException">Soubor patří novější verzi: má vyšší formát, nebo neznámý druh a zbytek v pořádku.</exception>
     /// <exception cref="InvalidDataException">Soubor není platný profil.</exception>
     public static ConnectionProfile Decode(ReadOnlyMemory<byte> data) => Read("Připojení", () =>
     {
         using var document = JsonDocument.Parse(data, Strict);
-        return Decode(document.RootElement);
+        var profile = Decode(document.RootElement);
+        return profile.Kind != ProfileKind.Web || profile.IsComplete ? profile : throw new InvalidDataException("Odkaz nemá platnou adresu.");
     });
 
+    /// <summary>Platnost adresy odkazu nechává na volajícím.</summary>
     internal static ConnectionProfile Decode(JsonElement root)
     {
         RequireKnownSchema(root, "Připojení", ConnectionProfile.CurrentSchema);
-        return new()
+        var kindName = String(root, "kind");
+        var known = Kind(kindName);
+        var kind = known ?? ProfileKind.MacScreenSharing;
+        var profile = new ConnectionProfile
         {
             Id = Required(root, "id").GetGuid(),
-            Kind = Kind(String(root, "kind")) ?? throw new InvalidDataException("Neznámý druh připojení."),
+            Kind = kind,
             Name = String(root, "name"),
             Host = String(root, "host"),
             Port = Required(root, "port").GetUInt16(),
@@ -41,13 +46,24 @@ internal static class ProfileFile
             Folder = Optional(root, "folder")?.GetGuid(),
             Order = Order(root),
             IsFavorite = Optional(root, "favorite") is { ValueKind: JsonValueKind.True },
+            Icon = Name(root, "icon"),
+            Color = Name(root, "color"),
+            SkipsServerCheck = kind is ProfileKind.Ssh or ProfileKind.Windows && Optional(root, "skipsServerCheck") is { ValueKind: JsonValueKind.True },
             // Neznámá hodnota nestojí za to, aby se připojení neotevřelo.
             Keyboard = Optional(root, "windowsKeyboard") is { ValueKind: JsonValueKind.String } keyboard && keyboard.GetString() == "swapped" ? KeyMapping.Swapped : KeyMapping.Shortcuts,
             UsesFullResolution = Optional(root, "usesFullResolution")?.GetBoolean(),
             UsesDeviceKey = Optional(root, "usesDeviceKey")?.GetBoolean(),
             ImportedKey = Optional(root, "importedKey")?.GetGuid(),
+            Tmux = kind == ProfileKind.Ssh && Optional(root, "tmux") is { ValueKind: JsonValueKind.String } tmux && TmuxSession.IsValid(tmux.GetString()) ? tmux.GetString() : null,
+            Url = kind == ProfileKind.Web ? String(root, "url") : null,
         };
+        if (known is not null) return profile.Normalized();
+        // Až nakonec: poškozená položka se za novější vydávat nesmí.
+        throw kindName.Length is > 0 and <= 64 && kindName.All(char.IsAsciiLetterOrDigit) ? new NewerProfileException(profile.Id) : new InvalidDataException("Neznámý druh připojení.");
     }
+
+    /// <summary>Jméno ikony nebo barvy; co není text, jako by chybělo.</summary>
+    private static string? Name(JsonElement root, string name) => Optional(root, name) is { ValueKind: JsonValueKind.String } value ? value.GetString() : null;
 
     /// <summary>Null znamená druh, který tahle verze nezná.</summary>
     public static ProfileKind? Kind(string name) => name switch
@@ -55,11 +71,12 @@ internal static class ProfileFile
         "macScreenSharing" => ProfileKind.MacScreenSharing,
         "windows" => ProfileKind.Windows,
         "ssh" => ProfileKind.Ssh,
+        "web" => ProfileKind.Web,
         _ => null,
     };
 
     /// <inheritdoc cref="JsonFile.Encode"/>
-    public static byte[] Encode(ConnectionProfile profile, ReadOnlyMemory<byte>? existing) => JsonFile.Encode(old => new()
+    public static byte[] Encode(ConnectionProfile profile, ReadOnlyMemory<byte>? existing) => JsonFile.Encode(old => With(profile, new()
     {
         ["schema"] = profile.Schema,
         ["id"] = Text(profile.Id),
@@ -68,6 +85,7 @@ internal static class ProfileFile
             ProfileKind.MacScreenSharing => "macScreenSharing",
             ProfileKind.Windows => "windows",
             ProfileKind.Ssh => "ssh",
+            ProfileKind.Web => "web",
             _ => throw new ArgumentOutOfRangeException(nameof(profile)),
         },
         ["name"] = profile.Name,
@@ -86,10 +104,21 @@ internal static class ProfileFile
         ["login"] = profile.Login is { } login ? Text(login) : null,
         ["order"] = profile.Order,
         ["favorite"] = profile.IsFavorite ? true : null,
+        ["icon"] = profile.Icon,
+        ["color"] = profile.Color,
         ["folder"] = profile.Folder is { } folder ? Text(folder) : null,
         ["windowsKeyboard"] = profile.Keyboard == KeyMapping.Swapped ? "swapped" : null,
         ["usesFullResolution"] = profile.UsesFullResolution,
         ["usesDeviceKey"] = profile.UsesDeviceKey,
         ["importedKey"] = profile.ImportedKey is { } key ? Text(key) : null,
-    }, existing, "Připojení", ConnectionProfile.CurrentSchema);
+    }), existing, "Připojení", ConnectionProfile.CurrentSchema);
+
+    /// <summary>Pole jednoho druhu. U ostatních s nimi zachází jako s neznámými: nechá je být.</summary>
+    private static Dictionary<string, JsonNode?> With(ConnectionProfile profile, Dictionary<string, JsonNode?> fields)
+    {
+        if (profile.Kind == ProfileKind.Ssh) fields["tmux"] = TmuxSession.IsValid(profile.Tmux) ? profile.Tmux : null;
+        if (profile.Kind == ProfileKind.Web) fields["url"] = profile.Url;
+        if (profile.Kind is ProfileKind.Ssh or ProfileKind.Windows) fields["skipsServerCheck"] = profile.SkipsServerCheck ? true : null;
+        return fields;
+    }
 }

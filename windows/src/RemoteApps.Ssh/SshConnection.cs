@@ -3,6 +3,7 @@
 // Převedeno do C# z Marionette v1.0.2 (RemoteDesktopTransport/SSHConnection.swift), upraveno pro RemoteApps.
 
 using Renci.SshNet;
+using Renci.SshNet.Common;
 using Renci.SshNet.Messages;
 using RemoteApps.Kit;
 using Rfb.Core.Desktop;
@@ -21,10 +22,10 @@ internal sealed class SshConnection : IAsyncDisposable
     /// <summary>Jak dlouho se při zavírání čeká, než se server rozloučí. Mrtvý server neodpoví nikdy.</summary>
     private static readonly TimeSpan CloseGrace = TimeSpan.FromSeconds(2);
 
-    private readonly SshClient _client;
+    private readonly BaseClient _client;
     private readonly Lazy<Task> _closing;
 
-    private SshConnection(SshClient client, Session session)
+    private SshConnection(BaseClient client, Session session)
     {
         _client = client;
         Session = session;
@@ -34,14 +35,22 @@ internal sealed class SshConnection : IAsyncDisposable
     /// <summary>Kvůli událostem. Chodí z vlákna, které čte ze sítě, a nesmí ho zdržet.</summary>
     public Session Session { get; }
 
+    /// <summary>Klient, který vyrobil `create` v <see cref="OpenAsync"/>.</summary>
+    public BaseClient Client => _client;
+
     /// <param name="trusted">Jediný klíč, který smí server ukázat. Null: zatím žádný.</param>
+    /// <param name="skipsCheck">Uživatel u připojení zapnul „Neověřovat server“: platí první klíč, který server v tomhle spojení
+    /// ukáže. Nikam se neukládá.</param>
+    /// <param name="create">Čím se bude se serverem mluvit; <see cref="SftpClient"/> si hned po přihlášení otevře přenos souborů.</param>
     /// <exception cref="UntrustedServerException"/>
     /// <exception cref="ConnectionFailedException"/>
     public static async Task<SshConnection> OpenAsync(
-        Endpoint server, string username, KnownServer? trusted, SshLogin login, SshTimeouts timeouts, IProgress<ConnectionPhase> progress, CancellationToken cancellation)
+        Endpoint server, string username, KnownServer? trusted, bool skipsCheck, SshLogin login, SshTimeouts timeouts,
+        Func<ConnectionInfo, BaseClient> create, IProgress<ConnectionPhase> progress, CancellationToken cancellation)
     {
         Session? session = null;
         KnownServer? presented = null;
+        byte[]? accepted = null;
         var methods = login.Methods(started =>
         {
             cancellation.ThrowIfCancellationRequested();
@@ -49,7 +58,7 @@ internal sealed class SshConnection : IAsyncDisposable
         });
         var info = new ConnectionInfo(server.Host, server.Port, username, methods) { Timeout = timeouts.Connect };
         SshAlgorithms.Restrict(info, trusted?.Algorithm);
-        var client = new SshClient(info);
+        var client = create(info);
         client.ServerIdentificationReceived += (_, _) =>
         {
             info.Timeout = timeouts.Answer;
@@ -59,8 +68,9 @@ internal sealed class SshConnection : IAsyncDisposable
         // svůj časový limit, a přihlášení nesmí začít dřív, než je rozhodnuto.
         client.HostKeyReceived += (_, received) =>
         {
-            received.CanTrust = trusted is not null && trusted.KeyData.AsSpan().SequenceEqual(received.HostKey);
-            if (!received.CanTrust) presented = new(KindOf(received.HostKeyName), received.HostKey, SshKeys.Fingerprint(received.HostKey));
+            var allowed = skipsCheck ? accepted ??= received.HostKey : trusted?.KeyData;
+            received.CanTrust = allowed is not null && allowed.AsSpan().SequenceEqual(received.HostKey);
+            if (!received.CanTrust && !skipsCheck) presented = new(KindOf(received.HostKeyName), received.HostKey, SshKeys.Fingerprint(received.HostKey));
         };
 
         var connecting = client.ConnectAsync(cancellation);
@@ -75,11 +85,14 @@ internal sealed class SshConnection : IAsyncDisposable
             Abort(session);
             _ = DisposeLaterAsync(connecting, client);
             if (presented is { } untrusted && !cancellation.IsCancellationRequested) throw new UntrustedServerException(untrusted);
+            // Přihlášení prošlo, jen server nespustil podsystém SFTP. Terminál si kanál otevírá až potom a sám.
+            if (client is SftpClient && !cancellation.IsCancellationRequested && (error.GetType() == typeof(SshException) || error is NotSupportedException))
+                throw new ConnectionFailedException(FailureKind.PermissionDenied, "Server nespustil přenos souborů (SFTP).", error);
             throw SshFailures.Translate(error, cancellation);
         }
     }
 
-    private static async Task DisposeLaterAsync(Task connecting, SshClient client)
+    private static async Task DisposeLaterAsync(Task connecting, BaseClient client)
     {
         await connecting.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
         client.Dispose();

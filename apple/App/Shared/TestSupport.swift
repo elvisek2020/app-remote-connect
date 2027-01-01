@@ -1,4 +1,7 @@
 #if DEBUG
+#if os(macOS)
+import AppKit
+#endif
 import Foundation
 import RemoteKit
 
@@ -18,13 +21,36 @@ enum TestSupport {
     /// `REMOTEAPPS_EXCHANGE`: název souboru, který v aplikaci zastoupí systémová okna pro uložení a výběr souboru.
     static let exchangeFile = ProcessInfo.processInfo.environment["REMOTEAPPS_EXCHANGE"].map { URL.temporaryDirectory.appending(path: $0) }
 
+    /// `REMOTEAPPS_FILES`: okno Soubory místo serveru ukáže smyšlené soubory v paměti.
+    static var usesExampleFiles = ProcessInfo.processInfo.environment["REMOTEAPPS_FILES"] != nil
+
     /// `REMOTEAPPS_REMOTE_HOST`: adresa, na kterou „jiné zařízení“ změní připojení, jakmile jeho relace skončí chybou nebo se připojí.
     static let remoteHost = ProcessInfo.processInfo.environment["REMOTEAPPS_REMOTE_HOST"]
 
-    /// Kde v okně je řádek seznamu, pro zkoušku tažení na Macu.
-    static var rowFrame: (ListRow) -> CGRect? = { _ in nil }
+    /// `REMOTEAPPS_SIGNATURE_DAYS`: za kolik dní má skončit podpis, který sestavení pro zkoušení nemá.
+    static let signature = ProcessInfo.processInfo.environment["REMOTEAPPS_SIGNATURE_DAYS"].flatMap(Double.init).map { AppSignature(expires: .now + $0 * 24 * 3600) }
+
+    /// Odpovídá místo dialogu, který ověřuje majitele. `REMOTEAPPS_OWNER`: odpovědi za sebou oddělené čárkou, poslední platí dál.
+    /// `ano`, `ne` (zrušil to), nebo `nic` (zařízení nemá kód).
+    static var owner: (() async -> OwnerCheck)? = ProcessInfo.processInfo.environment["REMOTEAPPS_OWNER"].map { text in
+        var answers = text.split(separator: ",")
+        return {
+            let answer = answers.count > 1 ? answers.removeFirst() : answers.first
+            return answer == "ano" ? .verified : answer == "nic" ? .notSetUp : .canceled
+        }
+    }
+
+    #if os(macOS)
+    /// Kde v okně je řádek seznamu, pro zkoušku tažení a klepání. Seznamů může být otevřených víc.
+    static func rowFrame(_ row: ListRow, in window: NSWindow) -> CGRect? { rowFrames.values.lazy.compactMap { $0(row, window) }.first }
+    static var rowFrames: [ObjectIdentifier: (ListRow, NSWindow) -> CGRect?] = [:]
+    #endif
     /// Co se v seznamu začalo táhnout.
     static var draggedRow: () -> UUID? = { nil }
+    /// Vybraný řádek na Macu.
+    static var selectedRow: ListRow?
+    /// Zastoupí otevření připojení, aby zkouška klepání nikam nevolala.
+    static var open: ((ConnectionProfile) -> Void)?
 
     static func changeRemotely(_ app: AppModel, _ cloud: CloudStore, host: String) {
         app.sync.setEnabled(true)

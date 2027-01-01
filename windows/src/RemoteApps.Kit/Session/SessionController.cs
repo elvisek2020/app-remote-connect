@@ -13,6 +13,8 @@ public sealed record SessionServices(SessionConnector Connector, ISecretStore Se
 
     /// <summary>Přístupové údaje. Bez nich se každé připojení přihlašuje vlastním účtem.</summary>
     public LoginStore? Logins { get; init; }
+    /// <inheritdoc cref="LoginBroker.IsTemporary"/>
+    public bool IsTemporary { get; init; }
     /// <summary>Null znamená, že se schránka nesdílí.</summary>
     public ILocalClipboard? Clipboard { get; init; }
     /// <summary>Co která klávesa píše. Bez něj fungují jen zkratky a klávesy, které nepíšou. Vzdálené Windows ho nepotřebují.</summary>
@@ -41,14 +43,17 @@ public sealed class SessionController : RemoteConnection<IDesktopSession>
     /// <summary>Plocha podle okna a plocha, o kterou jsme vzdálený systém naposledy požádali.</summary>
     private DisplayRequest? _display, _requestedDisplay;
     private int _displayChanges;
+    private long _connectedAt;
+    /// <summary>V tomhle spojení už se žádalo o jinou velikost plochy.</summary>
+    private bool _hasResized;
     /// <summary>Klávesy zkratky z nabídky, které se ještě nepustily.</summary>
     private ushort[] _shortcut = [];
 
-    /// <exception cref="ArgumentException">Terminál patří do <see cref="TerminalController"/>.</exception>
+    /// <exception cref="ArgumentException">Terminál patří do <see cref="TerminalController"/>, odkaz do prohlížeče.</exception>
     public SessionController(ConnectionProfile profile, SessionServices services)
-        : base(profile, new(profile, services.Secrets, services.Ui, logins: services.Logins), services.Ui, services.Time, services.ReconnectDelays)
+        : base(profile, new(profile, services.Secrets, services.Ui, logins: services.Logins, isTemporary: services.IsTemporary), services.Ui, services.Time, services.ReconnectDelays)
     {
-        if (profile.Kind == ProfileKind.Ssh) throw new ArgumentException("Terminál nemá plochu.", nameof(profile));
+        if (profile.Kind is not (ProfileKind.MacScreenSharing or ProfileKind.Windows)) throw new ArgumentException("Tohle připojení nemá plochu.", nameof(profile));
         _services = services;
         Keyboard = new(services.KeyText) { IsRemoteWindows = profile.Kind == ProfileKind.Windows };
     }
@@ -95,7 +100,7 @@ public sealed class SessionController : RemoteConnection<IDesktopSession>
     {
         // Odběr začne dřív, než se čte současný stav, aby mezi tím nic neuteklo.
         var attached = _attached = new(this, session);
-        ForgetReconnects();
+        (_connectedAt, _hasResized) = (Time.GetTimestamp(), false);
         Layout = session.Layout;
         Cursor = session.Cursor;
         IsRemoteScreenLocked = false;
@@ -130,6 +135,9 @@ public sealed class SessionController : RemoteConnection<IDesktopSession>
         if (_attached != attached) return;
         DetachSession();
         _ = DisposeQuietlyAsync(attached.Session);
+        // Relace, která se vždycky hned rozbije, se nesmí obnovovat donekonečna. Server, který velikost plochy neumí změnit za běhu,
+        // ale kvůli ní spojení končí bez udání důvodu a to není porucha.
+        if (Time.GetElapsedTime(_connectedAt) > TerminalController.StableAfter || _hasResized && string.IsNullOrEmpty(end.Detail)) ForgetReconnects();
         if (end.Kind == EndKind.ConnectionLost && CanReconnect) Reconnect();
         else SetState(new SessionState.Ended(end));
     }
@@ -188,6 +196,7 @@ public sealed class SessionController : RemoteConnection<IDesktopSession>
         {
             if (_attached != attached || change != _displayChanges || _display is not { } display) return;
             _requestedDisplay = display;
+            _hasResized = true;
             ((IResizableDesktop)attached.Session).Resize(display);
         }, null);
     }

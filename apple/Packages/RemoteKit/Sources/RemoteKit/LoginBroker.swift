@@ -18,6 +18,8 @@ public final class LoginBroker {
     private enum Role: CaseIterable { case target, tunnel }
 
     @ObservationIgnored private let kind: ConnectionProfile.Kind
+    /// Uživatel u připojení zvolil, že se server neověřuje. Platí pro poslední pokus.
+    private(set) var skipsServerCheck: Bool
     @ObservationIgnored private let secrets: any SecretStore
     /// Účty a hesla, které platí pro tenhle pokus.
     @ObservationIgnored private var access: ConnectionAccess
@@ -37,12 +39,17 @@ public final class LoginBroker {
     @ObservationIgnored private var verifiedPassphrase: String?
     /// Uživatel zrušil otázku na heslo ke klíči, takže se místo něj nemá ptát na heslo k účtu.
     @ObservationIgnored private(set) var isCancelled = false
+    /// Účet, který cílový počítač naposledy přijal.
+    @ObservationIgnored private(set) var confirmedUsername: String?
 
     init(profile: ConnectionProfile, secrets: any SecretStore, access: ConnectionAccess? = nil) {
         kind = profile.kind
+        skipsServerCheck = Self.skipsServerCheck(profile)
         self.secrets = secrets
         self.access = access ?? ConnectionAccess(profile)
     }
+
+    private static func skipsServerCheck(_ profile: ConnectionProfile) -> Bool { profile.skipsServerCheck && profile.kind.hasServerCheck }
 
     private func role(_ context: PromptContext) -> Role { context.isSSH && kind != .ssh ? .tunnel : .target }
 
@@ -53,9 +60,13 @@ public final class LoginBroker {
     /// Pro jeden pokus o připojení. Automatický pokus se uživatele nikdy neptá.
     ///
     /// - Parameters:
+    ///   - profile: Připojení s volbou Neověřovat server, jak platí teď.
     ///   - access: Účty a tunel, jak jsou uložené teď.
     ///   - isCurrent: Jestli pokus ještě platí; na otázky starších se neodpovídá.
-    func handler(automatic: Bool, access: ConnectionAccess? = nil, isCurrent: @escaping @MainActor @Sendable () -> Bool) -> any PromptHandler {
+    func handler(
+        automatic: Bool, profile: ConnectionProfile? = nil, access: ConnectionAccess? = nil, isCurrent: @escaping @MainActor @Sendable () -> Bool
+    ) -> any PromptHandler {
+        if let profile { skipsServerCheck = Self.skipsServerCheck(profile) }
         if let access { self.access = access }
         automaticFailure = nil
         entered = [:]
@@ -69,6 +80,7 @@ public final class LoginBroker {
 
     private func resolve(_ prompt: SessionPrompt, automatic: Bool) async -> PromptResponse {
         if isCancelled { return .cancel }
+        if skipsServerCheck, case .hostKey = prompt { return .trustHostKey(remember: false) }
         if case .keyPassphrase(let request) = prompt {
             if request.attempt == 1, let known = verifiedPassphrase ?? savedPassphrase { return .passphrase(known) }
             if automatic { return .cancel }
@@ -186,8 +198,12 @@ public final class LoginBroker {
         }
         entered = [:]
         tried = [:]
+        confirmedUsername = verified[.target]?.credentials.username
         return notice
     }
+
+    /// Převezme hesla, která už prošla v jiné relaci téhož připojení. Uživatel je nezadává podruhé a uložit je nemusí.
+    func adopt(_ other: LoginBroker) { (verified, verifiedPassphrase) = (other.verified, other.verifiedPassphrase) }
 
     /// Aspoň jedno přihlášení už prošlo, takže se dá spojení obnovit bez uživatele.
     var hasVerified: Bool { !verified.isEmpty }

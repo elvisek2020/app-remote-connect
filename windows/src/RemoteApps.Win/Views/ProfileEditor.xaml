@@ -55,11 +55,11 @@
                     </Style>
                 </Grid.Resources>
 
-                <StackPanel Grid.ColumnSpan="2" Orientation="Horizontal">
-                    <TextBlock x:Name="KindIcon" FontFamily="{StaticResource Icons}" FontSize="20" VerticalAlignment="Center" Margin="0,0,10,0"
-                               Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}" />
+                <DockPanel Grid.ColumnSpan="2">
+                    <Button DockPanel.Dock="Right" Content="Vzhle_d…" Click="OnLook" ToolTip="Ikona a barva v seznamu" AutomationProperties.Name="Vzhled, ikona a barva v seznamu" />
+                    <views:ProfileGlyph x:Name="KindIcon" FontSize="20" Margin="0,0,10,0" />
                     <TextBlock x:Name="KindTitle" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center" AutomationProperties.HeadingLevel="Level1" />
-                </StackPanel>
+                </DockPanel>
 
                 <!-- Server -->
                 <Label Grid.Row="1" Content="_Název" Target="{Binding ElementName=ProfileName}" Padding="0" Margin="0,10,0,0" VerticalAlignment="Center" />
@@ -76,14 +76,14 @@
                     </Grid.ColumnDefinitions>
                     <TextBox x:Name="Host" TextChanged="OnChanged" />
                     <TextBlock x:Name="HostHint" Style="{StaticResource Placeholder}" />
-                    <Label Grid.Column="1" Content="P_ort" Target="{Binding ElementName=Port}" Padding="12,0,8,0" VerticalAlignment="Center" />
+                    <Label x:Name="PortLabel" Grid.Column="1" Content="P_ort" Target="{Binding ElementName=Port}" Padding="12,0,8,0" VerticalAlignment="Center" />
                     <TextBox x:Name="Port" Grid.Column="2" TextChanged="OnChanged" MaxLength="5" />
                 </Grid>
-                <TextBlock x:Name="PortProblem" Grid.Row="3" Grid.Column="1" Text="Port musí být číslo od 1 do 65535." FontSize="12" Margin="0,4,0,0" Visibility="Collapsed"
+                <TextBlock x:Name="AddressProblem" Grid.Row="3" Grid.Column="1" TextWrapping="Wrap" FontSize="12" Margin="0,4,0,0" Visibility="Collapsed"
                            Foreground="{DynamicResource SystemFillColorCriticalBrush}" AutomationProperties.LiveSetting="Polite" />
 
                 <!-- Přihlášení -->
-                <Label Grid.Row="4" Content="_Přístupové údaje" Target="{Binding ElementName=Logins}" Padding="0" Margin="0,16,0,0" VerticalAlignment="Center" />
+                <Label x:Name="LoginsLabel" Grid.Row="4" Content="_Přístupové údaje" Target="{Binding ElementName=Logins}" Padding="0" Margin="0,16,0,0" VerticalAlignment="Center" />
                 <views:ChoiceBox x:Name="Logins" Grid.Row="4" Grid.Column="1" Margin="0,16,0,0" HorizontalAlignment="Stretch" SelectionChanged="OnLoginChanged" ActionRequested="OnNewLogin" />
                 <TextBlock x:Name="LoginSummary" Grid.Row="5" Grid.Column="1" TextWrapping="Wrap" Margin="0,6,0,0" Foreground="{DynamicResource TextFillColorSecondaryBrush}"
                            AutomationProperties.LiveSetting="Polite" />
@@ -109,10 +109,36 @@
                 <Label x:Name="OptionsLabel" Grid.Row="7" Content="Možnosti" Padding="0" Margin="0,16,0,0" VerticalAlignment="Top" />
                 <StackPanel x:Name="Options" Grid.Row="7" Grid.Column="1" Margin="0,8,0,0">
                     <CheckBox x:Name="SharesClipboard" Content="Společná textová _schránka" />
+                    <StackPanel x:Name="FolderSection">
+                        <CheckBox x:Name="SharesFolder" Content="Sdílet slož_ku" Click="OnFolderChanged" ToolTip="Vzdálené Windows ji uvidí jako disk RemoteApps. Nastavení zůstává v tomhle počítači." />
+                        <StackPanel x:Name="FolderDetails">
+                            <DockPanel>
+                                <Button DockPanel.Dock="Right" Content="_Vybrat…" Click="OnPickFolder" Margin="12,0,0,0" ToolTip="Vybrat jinou složku" AutomationProperties.Name="Vybrat sdílenou složku" />
+                                <TextBlock x:Name="FolderPath" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                            </DockPanel>
+                            <TextBlock TextWrapping="Wrap" FontSize="12" Margin="0,4,0,0" Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                       Text="Vzdálený počítač uvidí a může měnit všechno v téhle složce." />
+                        </StackPanel>
+                    </StackPanel>
+                    <StackPanel x:Name="TmuxSection">
+                        <CheckBox x:Name="UsesTmux" Content="Pokračovat v t_mux" Click="OnTmuxChanged" ToolTip="Po výpadku se vrátíš tam, kde jsi skončil. Na serveru musí být tmux." />
+                        <TextBlock x:Name="TmuxHelp" TextWrapping="Wrap" FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                   Text="Po výpadku se vrátíš tam, kde jsi skončil. Na serveru musí být tmux." />
+                        <DockPanel x:Name="TmuxDetails" Margin="0,8,0,0">
+                            <Label Content="Název _relace" Target="{Binding ElementName=TmuxName}" Padding="0,0,12,0" VerticalAlignment="Center" />
+                            <TextBox x:Name="TmuxName" TextChanged="OnChanged" />
+                        </DockPanel>
+                        <TextBlock x:Name="TmuxProblem" TextWrapping="Wrap" FontSize="12" Margin="0,4,0,0" Foreground="{DynamicResource SystemFillColorCriticalBrush}"
+                                   AutomationProperties.LiveSetting="Polite" />
+                    </StackPanel>
                     <StackPanel x:Name="TunnelSection">
                         <CheckBox x:Name="UsesTunnel" Content="Připojit přes SSH _tunel" />
                         <TextBlock TextWrapping="Wrap" FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}"
                                    Text="Tunel zatím umí jen aplikace pro Apple. Když ho vypneš, připojíš se odsud na adresu přímo, třeba přes VPN." />
+                    </StackPanel>
+                    <StackPanel x:Name="CheckSection">
+                        <CheckBox x:Name="SkipsServerCheck" Content="N_eověřovat server" Click="OnServerCheckChanged" ToolTip="Přijmout jakýkoli klíč nebo certifikát serveru" />
+                        <TextBlock x:Name="CheckWarning" TextWrapping="Wrap" FontSize="12" Foreground="{DynamicResource SystemFillColorCriticalBrush}" AutomationProperties.LiveSetting="Polite" />
                     </StackPanel>
                 </StackPanel>
 

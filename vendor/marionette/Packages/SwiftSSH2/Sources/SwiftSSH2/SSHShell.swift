@@ -40,10 +40,13 @@ extension SSHSession {
     /// that the server's line editing deletes a whole character; then the end of the list.
     private static let terminalModes: [CChar] = [42, 0, 0, 0, 1, 0]
 
-    /// Starts the account's login shell.
+    /// Starts the account's login shell, or a command on the same kind of terminal.
     ///
-    /// - Parameter term: The kind of terminal, as in the TERM variable.
-    public func openShell(term: String, columns: Int, rows: Int, timeout: Duration? = .seconds(15)) async throws -> SSHShell {
+    /// - Parameters:
+    ///   - term: The kind of terminal, as in the TERM variable.
+    ///   - command: What the server runs instead of the shell. A server that refuses commands makes this throw
+    ///     ``SSHError/channelRefused(_:)``; the connection stays usable.
+    public func openShell(term: String, command: String? = nil, columns: Int, rows: Int, timeout: Duration? = .seconds(15)) async throws -> SSHShell {
         let (columns, rows) = (Int32(clamping: columns), Int32(clamping: rows))
         let pointer = try await cancelling(after: timeout) {
             try await self.perform(.finishInBackground({ late in
@@ -69,7 +72,9 @@ extension SSHSession {
                         pointer.raw, term, UInt32(term.utf8.count), Self.terminalModes, UInt32(Self.terminalModes.count), columns, rows, 0, 0
                     )
                 }
-                try await self.request(channel) { libssh2_channel_process_startup(pointer.raw, "shell", 5, nil, 0) }
+                try await self.request(channel) {
+                    if let command { marionette_ssh2_channel_exec(pointer.raw, command) } else { libssh2_channel_process_startup(pointer.raw, "shell", 5, nil, 0) }
+                }
             }
         } catch {
             await channel.close()

@@ -18,6 +18,7 @@ final class SessionUITests: XCTestCase {
         guard let password = environment["REMOTEAPPS_STANDIN_PASSWORD"], let serverPort = environment["REMOTEAPPS_STANDIN_PORT"]
         else { throw XCTSkip("zkušební Mac neběží") }
         let app = XCUIApplication()
+        app.launchArguments += ["-showsPictureMeter", "<true/>"]
         app.launch()
         // Když tu z dřívějška nějaké připojení je, přidává se z nabídky.
         let first = app.buttons["VNC / Apple Sharing"].firstMatch
@@ -61,6 +62,9 @@ final class SessionUITests: XCTestCase {
         XCTAssertTrue(screen.waitForExistence(timeout: 20))
         let keyboardButton = app.buttons["Klávesnice"].firstMatch
         XCTAssertTrue(keyboardButton.waitForExistence(timeout: 20))
+        let meter = app.staticTexts["měření"].firstMatch
+        XCTAssertTrue(meter.waitForExistence(timeout: 10), "měření obrazu chybí")
+        XCTAssertTrue(meter.label.contains("celkem") && meter.label.contains(" × "), meter.label)
         snapshot("1-relace")
 
         screen.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6)).tap()

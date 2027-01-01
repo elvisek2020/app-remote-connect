@@ -27,11 +27,20 @@
                         Content="&#xE711;" FontFamily="{StaticResource Icons}" />
                 <Button x:Name="FullScreenButton" DockPanel.Dock="Right" Click="OnFullScreen" ToolTip="Celá obrazovka (Ctrl+Alt+Enter)" AutomationProperties.Name="Celá obrazovka"
                         Content="&#xE740;" FontFamily="{StaticResource Icons}" />
+                <Button x:Name="SaveButton" DockPanel.Dock="Right" Content="Uložit připojení" Margin="0,0,4,0" ToolTip="Přidat rychlé připojení do seznamu, bez hesla" Visibility="Collapsed" />
+                <TextBlock x:Name="Unchecked" DockPanel.Dock="Right" Text="Server se neověřuje" FontSize="12" VerticalAlignment="Center" Margin="12,0" Visibility="Collapsed"
+                           ToolTip="V úpravě připojení je zapnuté Neověřovat server." Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
             </DockPanel>
         </Border>
 
         <views:StatusCard x:Name="Card" Grid.Row="1" />
-        <!-- V rohu a úzké (OnPictureResized): macOS i Windows mají přihlášení uprostřed. -->
-        <views:NoticeBar x:Name="Notice" Grid.Row="1" HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="16" />
+        <!-- Vlevo dole jako v aplikaci pro Apple. Sdělení je úzké (OnPictureResized): macOS i Windows mají přihlášení uprostřed. -->
+        <StackPanel Grid.Row="1" HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="16">
+            <views:NoticeBar x:Name="Notice" HorizontalAlignment="Left" />
+            <!-- Mimo myš: patří k obrazu. Pozadí má vlastní, protože pod ním může být cokoli. -->
+            <Border x:Name="Measurement" HorizontalAlignment="Left" Margin="0,8,0,0" Padding="8,4" CornerRadius="4" Background="#B0000000" IsHitTestVisible="False" Visibility="Collapsed">
+                <TextBlock x:Name="MeasurementText" FontSize="12" Foreground="White" Typography.NumeralAlignment="Tabular" />
+            </Border>
+        </StackPanel>
     </Grid>
 </views:ConnectionWindow>

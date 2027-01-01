@@ -44,29 +44,10 @@ struct FolderEditor: View {
                     Text("Název může mít nejvýš \(ConnectionFolder.longestName) znaků.").foregroundStyle(.red)
                 }
             }
-            Section {
-                grid(ConnectionFolder.Color.allCases, title: \.title, isSelected: { $0.rawValue == folder.color }) { folder.knownColor = $0 } label: { color in
-                    Circle().fill(FolderTint(color)).frame(width: 30, height: 30)
-                        .overlay { if color.rawValue == folder.color { Image(systemName: "checkmark").font(.footnote.bold()).foregroundStyle(.background) } }
-                }
-            } header: {
-                Text("Barva")
-            }
-            Section {
-                grid(ConnectionFolder.Icon.allCases, title: \.title, isSelected: { $0.rawValue == folder.icon }) { folder.knownIcon = $0 } label: { icon in
-                    let isSelected = icon.rawValue == folder.icon
-                    Image(systemName: icon.symbol).font(.title3)
-                        .foregroundStyle(isSelected ? AnyShapeStyle(FolderTint(folder.knownColor)) : AnyShapeStyle(.secondary))
-                        .frame(width: 44, height: 40)
-                        .background { if isSelected { RoundedRectangle(cornerRadius: 10).fill(FolderTint(folder.knownColor).opacity(0.16)) } }
-                }
-            } header: {
-                Text("Ikona")
-            } footer: {
-                if ConnectionFolder.Icon(rawValue: folder.icon) == nil || ConnectionFolder.Color(rawValue: folder.color) == nil {
-                    Text("Složka má ikonu nebo barvu z novější verze aplikace. Když nevybereš jinou, zůstane jí.")
-                }
-            }
+            StyleSections(
+                icon: .init(get: { folder.icon }, set: { if let icon = $0.flatMap(ConnectionFolder.Icon.init) { folder.knownIcon = icon } }),
+                color: .init(get: { folder.color }, set: { if let color = $0.flatMap(ConnectionFolder.Color.init) { folder.knownColor = color } })
+            )
         }
         .scrollDismissesKeyboard(.immediately)
         .onAppear { isNameFocused = isNew }
@@ -92,21 +73,5 @@ struct FolderEditor: View {
         } catch {
             problem = error.localizedDescription
         }
-    }
-
-    private func grid<Item: Hashable>(
-        _ items: [Item], title: KeyPath<Item, String>, isSelected: @escaping (Item) -> Bool, select: @escaping (Item) -> Void,
-        @ViewBuilder label: @escaping (Item) -> some View
-    ) -> some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 44), spacing: 6)], spacing: 6) {
-            ForEach(items, id: \.self) { item in
-                Button { select(item) } label: { label(item).frame(minWidth: 44, minHeight: 44).contentShape(.rect) }
-                    .buttonStyle(.plain)
-                    .help(item[keyPath: title])
-                    .accessibilityLabel(item[keyPath: title])
-                    .accessibilityAddTraits(isSelected(item) ? .isSelected : [])
-            }
-        }
-        .padding(.vertical, 4)
     }
 }

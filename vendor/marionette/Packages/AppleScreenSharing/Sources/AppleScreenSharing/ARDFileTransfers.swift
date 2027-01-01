@@ -292,6 +292,8 @@ final class ARDFileTransfers: FileTransfer {
         let (name, status) = try await answer.value().get()
         guard status == 0 else { throw NativeFileTransferError.refused(directory: directory, status: status) }
         diagnostics?("sent \(localFile.lastPathComponent) to \(directory) as \(name)")
+        // RemoteApps: the Mac renames what is already there.
+        progress(TransferProgress(bytesTransferred: sent, totalBytes: total, savedName: name))
     }
 
     /// The Mac's answer to one upload, which may arrive before anyone waits for it.

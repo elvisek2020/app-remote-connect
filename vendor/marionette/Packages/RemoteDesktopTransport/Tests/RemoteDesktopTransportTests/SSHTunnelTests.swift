@@ -194,6 +194,45 @@ private final class ScriptedPrompts: PromptHandler {
         await connection.close()
     }
 
+    /// RemoteApps: a folder opens while a large file is on its way, and several requests at once do not mix.
+    @Test func browsingGoesOnDuringATransfer() async throws {
+        let connection = try await SSHConnection.establish(try login(), prompts: ScriptedPrompts([.trustHostKey(remember: false)]), hostKeys: InMemoryHostKeyStore())
+        #expect(connection.canRepeatLogin)
+        let files = SFTPFileTransfer(connection: connection)
+        let folder = try server.directory.appending(path: "lanes-\(UUID().uuidString.prefix(6))")
+        try FileManager.default.createDirectory(at: folder.appending(path: "sub"), withIntermediateDirectories: true)
+        let payload = Data((0..<20_000_000).map { UInt8(truncatingIfNeeded: $0 &* 31 &+ ($0 >> 11)) })
+        try payload.write(to: folder.appending(path: "big.bin"))
+
+        let isDone = Mutex(false)
+        async let sending: Void = files.send(folder.appending(path: "big.bin"), to: folder.appending(path: "sent.bin").path, permissions: 0o600) { _ in }
+        async let fetching: Void = {
+            try await files.fetch(folder.appending(path: "big.bin").path, to: folder.appending(path: "fetched.bin")) { _ in }
+            isDone.withLock { $0 = true }
+        }()
+        #expect(try await files.entries(of: folder.path).contains { $0.name == "sub" })
+        #expect(!isDone.withLock { $0 })
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            for number in 0..<20 {
+                group.addTask {
+                    let name = folder.appending(path: "sub/\(number)").path
+                    try await files.makeDirectory(name)
+                    try await files.rename(name, to: name + "-renamed")
+                    #expect(try await files.attributes(of: name + "-renamed").isDirectory)
+                    try await files.removeDirectory(name + "-renamed")
+                }
+            }
+            try await group.waitForAll()
+        }
+        try await sending
+        try await fetching
+        #expect(try Data(contentsOf: folder.appending(path: "sent.bin")) == payload)
+        #expect(try Data(contentsOf: folder.appending(path: "fetched.bin")) == payload)
+        #expect(try await files.attributes(of: folder.appending(path: "sent.bin").path).permissions == 0o600)
+        #expect(try await files.entries(of: folder.appending(path: "sub").path).isEmpty)
+        await connection.close()
+    }
+
     @Test func sftpFileTransferBrowsesUploadsAndDownloads() async throws {
         let connection = try await SSHConnection.establish(try login(), prompts: ScriptedPrompts([.trustHostKey(remember: false)]), hostKeys: InMemoryHostKeyStore())
         let files = SFTPFileTransfer(connection: connection)

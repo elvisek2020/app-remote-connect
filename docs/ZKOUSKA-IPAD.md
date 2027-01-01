@@ -36,15 +36,28 @@ Mac (nejdřív obraz Standardní):
 - [x] Vypnutí a zapnutí Wi‑Fi: spojení se obnoví samo.
 - [x] Obraz Vysoký výkon: plynulost a jestli se po odpojení displeje Macu zase rozsvítí.
 
+Mac, novinky v nabídce Zobrazení a dotyk:
+
+- [ ] Soubory…: poslat soubor a složku na Mac a stáhnout soubor podle cesty. Displej během přenosu nezhasne.
+- [ ] Zakrýt obrazovku Macu: na monitoru Macu je zamčená obrazovka, ty pracuješ dál. Zruší se z nabídky, po odpojení i po násilném ukončení aplikace z přepínače (tady ověř, jestli Mac nezůstal zakrytý).
+- [ ] Menší obraz z Macu: klepnutí sedí na místo i po přepnutí tam a zpět, text je ještě čitelný a dat je podle měření obrazu méně. Nejlíp na Macu s displejem Retina nebo 5K.
+
 SSH:
 
 - [x] Přihlášení heslem a klíčem.
 - [x] Čeština, `tmux`, `htop`, šipky a Ctrl+C z lišty i z připojené klávesnice.
 - [x] Odchod do jiné aplikace a zpět.
+- [ ] Dřív schválený server se po aktualizaci na klíč znovu neptá a nehlásí změnu.
+- [ ] Pokračovat v tmux: po vypnutí a zapnutí Wi‑Fi je na obrazovce tatáž práce. Na serveru bez tmuxu se otevře obyčejný terminál s vysvětlením.
+- [ ] Soubory z lišty terminálu: procházení, stažení do složky v iPadu i na iCloudu, nahrání víc fotek nebo dokumentů, stejné jméno, zrušení přenosu. Terminál při velkém přenosu píše dál bez zpoždění.
+- [ ] Zavření obrazovky Soubory během přenosu: přenos doběhne. Po odchodu z aplikace se přeruší a aplikace to řekne.
 
-Windows, až bude k čemu se připojit:
+Windows (připojení z aplikace ke skutečným Windows funguje od 1. 1. 2027, na iPadu a iPhonu projdi i tohle):
 
 - [ ] Přihlášení, změna velikosti plochy po otočení, schránka oběma směry.
+- [ ] Obraz Plynulejší a Plynulejší s H.264 v Nastavení, s měřením obrazu: co server opravdu použil, kolik je snímků a dat při posouvání stránky a při videu. Obraz je bez chyb i po otočení a po návratu z pozadí.
+- [ ] Sdílet složku: výběr složky v iPadu a na iCloudu, disk RemoteApps v Průzkumníkovi, kopírování oběma směry, názvy s háčky, soubor nad 100 MB. Obraz se přitom nezasekne.
+- [ ] Sdílená složka po novém spuštění aplikace funguje dál. Po jejím smazání se relace připojí a řekne, že běží bez ní.
 
 iPhone, stačí co je jinak než na iPadu:
 
@@ -57,10 +70,26 @@ iPhone, stačí co je jinak než na iPadu:
 - [ ] Po konci relace jsou tlačítka Připojit znovu a Zavřít pod sebou a stejně velká.
 - [ ] Přechod z Wi‑Fi na mobilní data a zpět, jen přes VPN.
 
+Zámek, zakrytí a okna:
+
+- [ ] Nastavení → Zamykat aplikaci chce Face ID nebo Touch ID. Zamčeno je po každém spuštění a po zvolené době mimo aplikaci i bez dotyku.
+- [ ] Pod zámkem běží relace dál a po odemčení jde hned ovládat. Rozepsaný editor zůstane.
+- [ ] Přepínač aplikací ukazuje jen logo, i s otevřenou relací, editorem a klávesnicí. Dialog Face ID zakrytí nevyvolá.
+- [ ] iPad, Nastavení → Víc oken: dvě relace vedle sebe a ve Stage Manageru. Zavření jednoho okna ukončí jen jeho připojení, odložení jednoho neuspí druhé a zámek kryje všechna.
+- [ ] iPad se zapnutými víc okny, seznam a relace vedle sebe: ⌘F, ⌘K a ⌃⌘L platí pro okno, ve kterém píšeš. Rychlé připojení funguje i z druhého okna se seznamem.
+- [ ] Návrat do okna s relací, které systém na pozadí uvolnil: obraz se zase hýbe. Relace, jejíž staré okno čeká v přepínači, se neukáže ve dvou oknech naráz.
+- [ ] O aplikaci ukazuje, do kdy platí podpis.
+
 Seznam, na kterémkoli zařízení:
 
 - [ ] Nová složka s ikonou a barvou z nabídky ⋯, podsložka z nabídky složky, až do tří úrovní.
 - [ ] Podržení a tažení prstem: změna pořadí, přesun do složky a ven z ní, složka do složky, připojení na Oblíbené. Modrá čára nebo rámeček ukazuje, kam to spadne. Když podržíš moc dlouho, otevře se nabídka a tažení už nezačne.
+- [ ] Tažení za úchyt před ikonou začne hned, bez podržení, a posouvání seznamu jinde funguje jako dřív. Dotyk druhým prstem tažení nepřeruší.
+- [ ] Hledání: část názvu bez háčků, adresa a složka; Hledat na klávesnici připojí první výsledek. Neznámá adresa nabídne rychlé připojení.
+- [ ] Rychlé připojení: po připojení Uložit připojení ho přidá do seznamu bez hesla.
+- [ ] Webový odkaz se otevře v prohlížeči.
+- [ ] Vlastní ikona a barva připojení, v editoru se na iPadu nic neposouvá (SSH s tmuxem a Windows se sdílenou složkou mají o řádek víc).
+- [ ] Přístupové údaje… v nabídce složky změní jen zaškrtnutá připojení.
 - [ ] U dlouhého seznamu se při tažení k okraji obrazovky seznam posouvá.
 - [ ] Totéž z nabídky: Pořadí → Posunout nahoru a dolů, Seřadit podle názvu, Přesunout.
 - [ ] Klepnutí na záhlaví složku sbalí, podržení nabídne úpravu a smazání. Obsah smazané složky zůstane, přejde do nadřazené složky.

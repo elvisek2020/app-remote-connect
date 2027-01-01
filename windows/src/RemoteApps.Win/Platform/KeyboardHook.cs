@@ -15,6 +15,9 @@ internal sealed unsafe class KeyboardHook(Func<WindowsKeyEvent, bool> handler)
     private nint _handle;
     private nint _window;
 
+    /// <summary>Kdy háček naposledy viděl klávesu, v hodnotách <see cref="Native.GetTickCount"/>. Co spolkne, nemusí systém počítat jako vstup.</summary>
+    public static uint? LastKeyTime { get; private set; }
+
     /// <summary>Virtuální kód klávesy, kterou háček naposledy pustil do Windows.</summary>
     public ushort LastPassed { get; private set; }
 
@@ -54,6 +57,7 @@ internal sealed unsafe class KeyboardHook(Func<WindowsKeyEvent, bool> handler)
     {
         try
         {
+            if (code == 0) LastKeyTime = Native.GetTickCount();
             if (code == 0 && _current is { } hook && hook.Handle(*(Native.KeyboardHookEvent*)data)) return 1;
         }
         catch (Exception error)

@@ -15,7 +15,65 @@ public class DesktopTests
     private Task UntilReceivedAsync(params string[] lines) =>
         Live.UntilAsync(string.Join(", ", lines), () => Received.Intersect(lines).Count() == lines.Distinct().Count());
 
-    private static Task<IDesktopSession> ConnectAsync(Prompts? prompts = null) => Live.ConnectAsync(prompts, port: Live.DesktopPort);
+    private static Task<IDesktopSession> ConnectAsync(Prompts? prompts = null, RdpPreferences? preferences = null) =>
+        Live.ConnectAsync(prompts, port: Live.DesktopPort, preferences: preferences);
+
+    /// <summary>Grafickým kanálem kreslí server jiné barvy než běžným obrazem, takže se pozná, kudy obraz opravdu přišel.</summary>
+    [LiveFact]
+    public async Task ThePictureComesTheChosenWay()
+    {
+        foreach (var (graphics, encoding) in new[] { (RdpGraphics.Pipeline, "grafický kanál"), (RdpGraphics.H264, "H.264") })
+        {
+            await using var session = await ConnectAsync(preferences: new(graphics));
+            await Live.UntilAsync($"barvy, {graphics}", () => session.HasColor(400, 200, 0x20A040) && session.HasColor(400, 800, 0xE08020) && session.HasColor(1200, 500, 0x8020A0));
+            Assert.Equal(encoding, session.Statistics.Encoding);
+            Assert.True(session.Statistics.Frames > 0);
+        }
+        Assert.Contains("graficky kanal h264-444", string.Join('\n', Received));
+    }
+
+    /// <summary>Server pošle běžící relaci na jiný počítač. Aplikace za ním nejde, neobnovuje spojení a řekne, kam měla jít.</summary>
+    [LiveFact]
+    public async Task ARedirectionElsewhereEndsTheSession()
+    {
+        await using var session = await ConnectAsync();
+        session.SendClipboard(new("presmeruj jinam.example 127.0.0.9", false));
+        var end = await session.Completion.WaitAsync(TimeSpan.FromSeconds(20));
+        Assert.Equal(EndKind.Redirected, end.Kind);
+        Assert.StartsWith("Cíl: jinam.example", end.Detail);
+    }
+
+    /// <summary>Server do složky vidí a zapíše, ven se nedostane. Chybějící složka relaci nezastaví.</summary>
+    [LiveFact]
+    public async Task OnlyTheSharedFolderIsVisible()
+    {
+        var outside = Directory.CreateTempSubdirectory("ra-slozka-");
+        try
+        {
+            // Složka s diakritikou: cesta jde do knihovny v UTF-8.
+            var folder = outside.CreateSubdirectory("sdílená žluťoučká").FullName;
+            await File.WriteAllTextAsync(Path.Combine(folder, "ahoj.txt"), "dobrý den");
+            await File.WriteAllTextAsync(Path.Combine(outside.FullName, "tajne.txt"), "tajné");
+            File.CreateSymbolicLink(Path.Combine(folder, "odkaz.txt"), "../tajne.txt");
+            Directory.CreateSymbolicLink(Path.Combine(folder, "ven"), "..");
+
+            await using (var session = await ConnectAsync(preferences: new(SharedFolder: folder)))
+            {
+                await UntilReceivedAsync("disk hotovo");
+                Assert.Equal(FolderSharing.Shared, ((IFolderSharing)session).SharedFolder);
+            }
+            Assert.Contains(@"disk cteni \ahoj.txt dobrý den", Received);
+            foreach (var path in new[] { @"\..\tajne.txt", @"\odkaz.txt", @"\ven\tajne.txt", @"\..\podstrceny.txt", @"\ven\podstrceny.txt" })
+                Assert.Contains($"disk odmitnuto {path}", Received);
+            Assert.Equal("kůň od serveru", await File.ReadAllTextAsync(Path.Combine(folder, "Od serveru žluťoučký.txt")));
+            Assert.False(File.Exists(Path.Combine(outside.FullName, "podstrceny.txt")));
+
+            await using var missing = await ConnectAsync(preferences: new(SharedFolder: Path.Combine(outside.FullName, "není")));
+            await Live.UntilAsync("stav složky", () => ((IFolderSharing)missing).SharedFolder == FolderSharing.Failed);
+            Assert.False(missing.Completion.IsCompleted);
+        }
+        finally { outside.Delete(recursive: true); }
+    }
 
     [LiveFact]
     public async Task TheDesktopFollowsTheWindow()

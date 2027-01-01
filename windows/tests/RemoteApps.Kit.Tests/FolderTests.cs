@@ -189,4 +189,6 @@ internal static class Fixture
     public static string Sample => Path("testing", "export", "sample.remoteapps");
     /// <summary>Totéž s vnořenými složkami, přístupovými údaji a tunely.</summary>
     public static string Sample2 => Path("testing", "export", "sample-2.remoteapps");
+    /// <summary>Odkazy, tmux, vlastní ikony, neověřovaný server a pole z budoucna, platné i neplatné.</summary>
+    public static string Sample3 => Path("testing", "export", "sample-3.remoteapps");
 }

@@ -49,6 +49,11 @@ public partial class SessionWindow : ConnectionWindow
     private readonly KeyboardHook _hook;
     /// <summary>Na celé obrazovce hlídá, kdy lištu ukázat a schovat.</summary>
     private readonly DispatcherTimer _toolbarTimer = new() { Interval = TimeSpan.FromMilliseconds(300) };
+    /// <summary>Jednou za sekundu, dokud je relace připojená: měření obrazu a stav sdílené složky.</summary>
+    private readonly DispatcherTimer _secondTimer = new() { Interval = TimeSpan.FromSeconds(1) };
+    private readonly PictureMeter _meter = new();
+    /// <summary>Uživatel už ví, že se složka nesdílí.</summary>
+    private bool _hasToldFolder;
     private SessionController _controller = null!;
     private nint _handle;
     private bool _hasInput;
@@ -61,7 +66,7 @@ public partial class SessionWindow : ConnectionWindow
     {
         InitializeComponent();
         _hook = new(OnKey);
-        Start(profile, Card, Notice);
+        Start(profile, Card, Notice, SaveButton, Unchecked, Picture);
 
         var isWindows = profile.Kind == ProfileKind.Windows;
         AutomationProperties.SetName(Picture, isWindows ? "Obraz vzdáleného počítače" : "Obraz vzdáleného Macu");
@@ -76,7 +81,9 @@ public partial class SessionWindow : ConnectionWindow
         Deactivated += (_, _) => UpdateInput();
         StateChanged += (_, _) => _controller.SetSuspended(WindowState == WindowState.Minimized);
         SystemEvents.SessionSwitch += OnSessionSwitch;
+        App.Current.Lock.Changed += UpdateInput;
         _toolbarTimer.Tick += (_, _) => UpdateFullScreenToolbar();
+        _secondTimer.Tick += (_, _) => UpdateMeasurement();
 
         BuildShortcutMenu(profile.Kind);
         ShowZoom();
@@ -99,7 +106,9 @@ public partial class SessionWindow : ConnectionWindow
     {
         // Statická událost by okno držela v paměti navždy.
         SystemEvents.SessionSwitch -= OnSessionSwitch;
+        App.Current.Lock.Changed -= UpdateInput;
         _toolbarTimer.Stop();
+        _secondTimer.Stop();
         SetInput(false);
         Picture.Detach();
         base.OnClosed(e);
@@ -112,8 +121,27 @@ public partial class SessionWindow : ConnectionWindow
         {
             Title = _controller.Info is { RemoteName.Length: > 0 } info ? info.RemoteName : Profile.DisplayName;
             FocusWhenActive(Picture);
+            _meter.Restart();
+            _hasToldFolder = false;
+            _secondTimer.Start();
+        }
+        else
+        {
+            _secondTimer.Stop();
+            Measurement.Visibility = Visibility.Collapsed;
         }
         UpdateInput();
+    }
+
+    private void UpdateMeasurement()
+    {
+        if (_controller.Session is not { } session) return;
+        // Čte se pořád, aby zapnuté měření ukázalo součet od začátku.
+        MeasurementText.Text = _meter.Read(session.Statistics, session.Layout.Size);
+        Measurement.Visibility = App.Current.Settings.ShowsMeasurement ? Visibility.Visible : Visibility.Collapsed;
+        if (_hasToldFolder || session is not IFolderSharing { SharedFolder: FolderSharing.Failed }) return;
+        _hasToldFolder = true;
+        Notice.Show("Sdílená složka se nepřipojila: buď v tomhle počítači není, nebo ji vzdálený počítač odmítl. Relace běží bez ní.");
     }
 
     private protected override void ShowState()
@@ -291,7 +319,7 @@ public partial class SessionWindow : ConnectionWindow
     }
 
     /// <summary>Klávesnice patří vzdálenému počítači, jen dokud má fokus živý obraz v aktivním okně.</summary>
-    private void UpdateInput() => SetInput(IsActive && !_isLocked && Picture.IsKeyboardFocused && _controller.State is SessionState.Connected);
+    private void UpdateInput() => SetInput(IsActive && !_isLocked && !App.Current.Lock.IsLocked && Picture.IsKeyboardFocused && _controller.State is SessionState.Connected);
 
     private void SetInput(bool active)
     {

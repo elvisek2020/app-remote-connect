@@ -10,6 +10,8 @@ struct AccountSection: View {
     /// K serveru SSH jde i klíčem, k ploše jen heslem.
     let usesKeys: Bool
     var prompt = "Jméno účtu"
+    /// Proč jsou údaje už vybrané.
+    var note: String?
     @State private var newLogin: AccessLogin?
 
     private enum Choice: Hashable { case own, saved(UUID), new }
@@ -43,7 +45,7 @@ struct AccountSection: View {
                 if usesKeys { KeyFields(title: "Přihlásit se", none: "Heslem", device: "Klíčem zařízení", method: $method) }
             }
         } footer: {
-            if saved == nil, usesKeys, let note = KeyFields.note(method) { Text(note) }
+            if saved == nil, usesKeys, let note = KeyFields.note(method) { Text(note) } else if let note { Text(note) }
         }
     }
 

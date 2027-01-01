@@ -12,6 +12,8 @@ public struct RdpBackend: RemoteDesktopBackend {
     private let certificates: any HostKeyStore
     /// Jak dlouho po přihlášení čekat na první obraz. Přihlášení k účtu může Windows chvíli trvat.
     var firstPictureTimeout: Duration = .seconds(60)
+    public var graphics = RdpGraphics.classic
+    public var sharedFolder: RdpSharedFolder?
 
     /// - Parameter certificates: Kde se pamatují schválené certifikáty.
     public init(certificates: any HostKeyStore) { self.certificates = certificates }
@@ -111,7 +113,7 @@ public struct RdpBackend: RemoteDesktopBackend {
         if case .virtual(let requests) = request.options.displays, let first = requests.first { display = first }
         let size = RdpDisplayConfiguration.pixelSize(for: display)
         let account = Self.account(username)
-        let core = RdpCore(name: peer.host, layout: keyboard, scale: Double(display.scale), certificate: check)
+        let core = RdpCore(name: peer.host, layout: keyboard, scale: Double(display.scale), certificate: check, folder: sharedFolder)
         core.shared.withLock { shared in
             shared.capabilities.displayConfiguration = .available(RdpDisplayConfiguration(core: core))
             shared.capabilities.clipboard = request.options.wantsClipboard ? .available(RdpClipboard(core: core)) : .unavailable(.notConfigured(detail: ""))
@@ -121,11 +123,15 @@ public struct RdpBackend: RemoteDesktopBackend {
             account.name.withCString { name in
                 password.withCString { password in
                     (account.domain ?? "").withCString { domain in
-                        core.start(RdpOptions(
-                            host: host, port: peer.port, username: name, domain: domain, password: password,
-                            width: UInt16(size.width), height: UInt16(size.height), scale_percent: UInt32(display.scale * 100),
-                            keyboard_layout: keyboard.identifier, clipboard: request.options.wantsClipboard
-                        ))
+                        // Prázdná cesta nesdílí nic.
+                        (sharedFolder?.path ?? "").withCString { folder in
+                            core.start(RdpOptions(
+                                host: host, port: peer.port, username: name, domain: domain, password: password,
+                                width: UInt16(size.width), height: UInt16(size.height), scale_percent: UInt32(display.scale * 100),
+                                keyboard_layout: keyboard.identifier, clipboard: request.options.wantsClipboard,
+                                graphics: graphics.code, shared_folder: folder
+                            ))
+                        }
                     }
                 }
             }
@@ -150,6 +156,10 @@ public struct RdpBackend: RemoteDesktopBackend {
     static func fingerprint(_ digest: Data) -> String {
         "SHA256:" + digest.map { String(format: "%02X", $0) }.joined(separator: ":")
     }
+
+    /// Podrobnosti o konci říkají, že server předává připojení jinému počítači. Vlastní číslo pro to knihovna nemá, začátek věty je
+    /// z `Outcome::redirected` v rdp/core/src/outcome.rs.
+    public static func isRedirection(_ detail: String) -> Bool { detail.hasPrefix("Server připojení předává jinému počítači") }
 
     static func failure(_ reason: Int32, _ detail: String, host: String) -> ConnectionFailure {
         switch reason {

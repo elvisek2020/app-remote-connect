@@ -16,6 +16,8 @@ public enum FailureKind
     ProtocolViolation, ServerNotAuthenticated, IdentityUnverifiable, NotEncrypted, Cancelled,
     /// <summary>Klíč SSH serveru nebo certifikát RDP uživatel neschválil, nebo se změnil.</summary>
     HostKeyRejected,
+    /// <summary>Server posílá klienta na jiný počítač. Aplikace ho nenásleduje.</summary>
+    Redirected,
 }
 
 public sealed class ConnectionFailedException(FailureKind kind, string? detail = null, Exception? inner = null) : Exception(detail ?? kind.ToString(), inner)
@@ -26,7 +28,12 @@ public sealed class ConnectionFailedException(FailureKind kind, string? detail =
 }
 
 /// <summary>Obnovuje se samo jen <see cref="ConnectionLost"/>.</summary>
-public enum EndKind { UserInitiated, RemoteClosed, ConnectionLost, ProtocolViolation }
+public enum EndKind
+{
+    UserInitiated, RemoteClosed, ConnectionLost, ProtocolViolation,
+    /// <inheritdoc cref="FailureKind.Redirected"/>
+    Redirected,
+}
 
 public sealed record SessionEnd(EndKind Kind, string? Detail = null);
 
@@ -83,6 +90,12 @@ public readonly record struct KeyInput(ushort Usage, KeyPhase Phase, string? Cha
 /// <param name="IsPrecise">True: posun je v pixelech obrazu (touchpad). False: v zoubcích kolečka.</param>
 public readonly record struct ScrollInput(double DeltaX, double DeltaY, bool IsPrecise);
 
+/// <summary>Měření běžící relace. Obojí číslo od jejího začátku jen roste.</summary>
+/// <param name="ReceivedBytes">Všechno přijaté ze sítě, i s režií šifrování a daty schránky.</param>
+/// <param name="Frames">Kolikrát se ukázal změněný obraz.</param>
+/// <param name="Encoding">Čím přišla poslední změna obrazu, text pro uživatele. Null, dokud žádná nepřišla.</param>
+public readonly record struct PictureStatistics(long ReceivedBytes, long Frames, string? Encoding);
+
 public enum NoticeKind { Bell, RemoteScreenLocked, RemoteScreenUnlocked, ControlDenied, ControlAllowed, SecureInputOn, SecureInputOff, Message }
 
 public sealed record SessionNotice(NoticeKind Kind, string? Text = null);
@@ -106,6 +119,8 @@ public interface IDesktopSession : IAsyncDisposable
     SessionInfo Info { get; }
     DesktopLayout Layout { get; }
     CursorState Cursor { get; }
+    /// <summary>Levné čtení z libovolného vlákna. Po konci relace zůstává poslední.</summary>
+    PictureStatistics Statistics { get; }
 
     /// <summary>Dokončí se, když relace z jakéhokoli důvodu skončí. Nikdy nevyhodí výjimku.</summary>
     Task<SessionEnd> Completion { get; }

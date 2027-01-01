@@ -79,6 +79,20 @@ struct SessionModelTests {
         return model
     }
 
+    /// Okno, které systém na pozadí uvolnil, o návratu do popředí neví a probudí relaci až nová plocha.
+    @Test func aSuspendedSessionWakesUpOnce() async {
+        let backend = TestBackend(), model = await connected(backend)
+        model.enterForeground()
+        #expect(backend.last?.state == .connected)
+        await model.enterBackground().value
+        #expect(backend.last?.state == .suspended)
+        model.enterForeground()
+        model.enterForeground()
+        await wait("probuzení") { backend.last?.state == .connected }
+        #expect(model.phase == .connected)
+        await model.close()
+    }
+
     @Test func savesThePasswordOnlyAfterItWorked() async {
         let backend = TestBackend()
         let model = model(backend)
@@ -274,6 +288,48 @@ struct SessionModelTests {
         }
         #expect(down.isEmpty)
         #expect(input.last == .releaseAll)
+        await model.close()
+    }
+
+    /// Zamčená aplikace: relace běží dál, ale nedostane klávesy, myš ani schránku a svou sem nedá.
+    @Test func aLockedApplicationSendsNothing() async {
+        let backend = TestBackend()
+        let model = await connected(backend)
+        model.setView(size: ViewSize(width: 1280, height: 800), scale: 1)
+        model.setActive(true)
+        model.keyDown(.leftCommand)
+        model.setInputBlocked(true)
+        // Stisknutá klávesa se ještě musí uvolnit.
+        let sent = backend.last?.receivedInput ?? []
+        #expect(sent.last == .releaseAll)
+
+        model.keyUp(.leftCommand)
+        model.pressMissingModifiers(.command)
+        model.keyDown(.c, characters: "c", charactersIgnoringModifiers: "c")
+        model.synchronizeModifiers(.shift, capsLock: true)
+        model.insertText("a")
+        model.deleteBackward()
+        model.tapKey(.escape)
+        model.tapModifier(.shift)
+        model.movePointer(to: ViewPoint(x: 640, y: 400))
+        model.setPointerButtons(.primary, at: ViewPoint(x: 640, y: 400))
+        model.scroll(by: ViewVector(dx: 0, dy: 10), at: ViewPoint(x: 640, y: 400), phase: .none, isPrecise: false)
+        model.handleTouches([TouchSample(id: 0, phase: .began, location: ViewPoint(x: 640, y: 400), timestamp: 0)])
+        // Okno může o fokus přijít a zase ho dostat i pod zámkem.
+        model.setActive(false)
+        model.setActive(true)
+        model.sendClipboard("tajné")
+        pasteboard.copy("odsud")
+        backend.last?.simulateRemoteCopy("odtamtud")
+        try? await Task.sleep(for: .milliseconds(600))
+        #expect(backend.last?.receivedInput == sent)
+        #expect(backend.last?.remoteClipboard.first?.text == "odtamtud" && pasteboard.text == "odsud")
+        #expect(model.phase == .connected && model.latch.isEmpty)
+
+        model.setInputBlocked(false)
+        model.insertText("b")
+        #expect(backend.last?.receivedInput.last == .text("b"))
+        await wait("schránka po odemčení") { backend.last?.remoteClipboard.first?.text == "odsud" }
         await model.close()
     }
 

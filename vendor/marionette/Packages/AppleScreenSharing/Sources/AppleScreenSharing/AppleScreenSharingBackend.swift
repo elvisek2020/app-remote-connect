@@ -51,6 +51,12 @@ public struct AppleScreenSharingBackend: RemoteDesktopBackend {
 
     public var dynamicRange: DynamicRangePreference = .automatic
 
+    /// RemoteApps: how large a picture Standard mode starts with, in parts of the full size. See ``PictureScaling``.
+    public var pictureScale: Double {
+        get { sessionTiming.pictureScale }
+        set { sessionTiming.pictureScale = newValue }
+    }
+
     /// The time limits sessions run by; tests shorten them.
     var sessionTiming = SessionTiming()
 
@@ -588,7 +594,7 @@ extension ConnectionFailure {
 /// A live session with a Mac.
 public final class ARDSession: RemoteSession {
     let core: ARDSessionCore
-    private let engine: ARDEngine
+    fileprivate let engine: ARDEngine
 
     init(
         connection: ARDConnection, transport: any TransportProvider, serverInit: ServerInit, mode: SessionMode, options: SessionOptions,
@@ -736,6 +742,19 @@ public final class ARDSession: RemoteSession {
         capabilities.remoteActions = .unavailable(.notSupportedByBackend)
         return capabilities
     }
+}
+
+/// RemoteApps: a session whose machine can make its picture smaller before sending it, which saves data and work on both sides
+/// of a large display. What it did shows in the next layout; a machine that ignores the request goes on at full size.
+public protocol PictureScaling: Sendable {
+    var canScalePicture: Bool { get }
+    /// - Parameter factor: In (0, 1]; 1 is the full size.
+    func setPictureScale(_ factor: Double) async
+}
+
+extension ARDSession: PictureScaling {
+    public var canScalePicture: Bool { core.canScalePicture }
+    public func setPictureScale(_ factor: Double) async { await engine.setPictureScale(factor) }
 }
 
 // MARK: - Capabilities

@@ -2,7 +2,7 @@ import Foundation
 import Observation
 
 /// Pojmenovaná skupina připojení. Popis formátu je v docs/FORMAT.md.
-public struct ConnectionFolder: Encodable, Sendable, Hashable, Identifiable {
+public struct ConnectionFolder: Sendable, Hashable, Identifiable {
     public static let currentSchema = 1
     public static let longestName = 60
 
@@ -41,6 +41,7 @@ public struct ConnectionFolder: Encodable, Sendable, Hashable, Identifiable {
     public var parent: UUID?
     /// Ruční pořadí mezi sousedními složkami.
     public var order: Int?
+    var unknownFields = UnknownFields()
 
     public init(id: UUID = UUID(), name: String, icon: Icon = .folder, color: Color = .blue, parent: UUID? = nil) {
         self.id = id
@@ -78,8 +79,8 @@ public struct ConnectionFolder: Encodable, Sendable, Hashable, Identifiable {
     }
 }
 
-extension ConnectionFolder: Decodable {
-    private enum CodingKeys: CodingKey { case schema, id, name, icon, color, parent, order }
+extension ConnectionFolder: Codable {
+    private enum CodingKeys: CodingKey, CaseIterable { case schema, id, name, icon, color, parent, order }
 
     public init(from decoder: any Decoder) throws {
         let fields = try decoder.container(keyedBy: CodingKeys.self)
@@ -90,6 +91,19 @@ extension ConnectionFolder: Decodable {
         color = try fields.decode(String.self, forKey: .color)
         parent = try fields.decodeIfPresent(UUID.self, forKey: .parent)
         order = ConnectionProfile.order(fields, .order)
+        unknownFields = try UnknownFields(from: decoder, known: CodingKeys.names)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        try unknownFields.encode(to: encoder, known: CodingKeys.names)
+        var fields = encoder.container(keyedBy: CodingKeys.self)
+        try fields.encode(schema, forKey: .schema)
+        try fields.encode(id, forKey: .id)
+        try fields.encode(name, forKey: .name)
+        try fields.encode(icon, forKey: .icon)
+        try fields.encode(color, forKey: .color)
+        try fields.encodeIfPresent(parent, forKey: .parent)
+        try fields.encodeIfPresent(order, forKey: .order)
     }
 }
 

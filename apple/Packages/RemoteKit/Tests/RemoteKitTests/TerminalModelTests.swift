@@ -1,6 +1,7 @@
 import Foundation
 import RemoteDesktopCore
 import RemoteDesktopTransport
+import Synchronization
 import Testing
 @testable import RemoteKit
 
@@ -99,6 +100,43 @@ struct TerminalModelTests {
         #expect(model.phase == .idle)
     }
 
+    /// Opakuje příkaz, dokud nevypíše, co má.
+    private func until(_ expected: String, _ command: String, _ model: TerminalModel, _ screen: Screen) async {
+        var output = ""
+        for _ in 0..<100 {
+            output = await run("\(command) 2>/dev/null", model, screen)
+            if output == expected + "\r\n" { return }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        Issue.record("\(command): čekal jsem \(expected), naposledy \(output)")
+    }
+
+    /// Po výpadku se terminál vrátí do téže relace `tmux`, i s tím, co v ní běželo. Na server se dívá druhý, obyčejný terminál.
+    @Test func tmuxContinuesWhereItStopped() async {
+        let (side, sideScreen) = await connected(), name = "zkouska-\(UUID().uuidString.prefix(8))"
+        let clients = "tmux list-clients -t \(name) -F '#{client_session}'"
+        let (model, screen) = model { $0.tmux = name }
+        model.connect()
+        await wait("připojení") { model.phase == .connected || model.pendingPrompt != nil }
+        #expect(model.phase == .connected && model.isInTmux && model.notice == nil)
+        await until(name, clients, side, sideScreen)
+        type(model, "ZNAK=stejny; echo $ZNAK > /tmp/\(name).1\n")
+        await until("stejny", "cat /tmp/\(name).1", side, sideScreen)
+
+        // Zabije proces, který spojení na serveru obsluhuje. Uvnitř tmux by $PPID byl sám tmux.
+        _ = await run("kill -9 $(ps -o ppid= -p $(tmux list-clients -t \(name) -F '#{client_pid}'))", side, sideScreen)
+        await wait("výpadek") { screen.text.contains("přerušilo") }
+        await wait("obnovení") { model.phase == .connected }
+        #expect(model.isInTmux && !screen.text.contains("mimo tmux"))
+        await until(name, clients, side, sideScreen)
+        type(model, "echo $ZNAK > /tmp/\(name).2\n")
+        await until("stejny", "cat /tmp/\(name).2", side, sideScreen)
+
+        _ = await run("tmux kill-session -t \(name); rm -f /tmp/\(name).*", side, sideScreen)
+        await wait("konec") { model.phase == .ended(.remoteClosed(detail: nil)) }
+        await side.close()
+    }
+
     @Test func deviceKeyLogin() async {
         let line = deviceKeys.key().authorizedKeysLine(comment: "test na iPadu; rm -rf /")
         #expect(line.hasSuffix(" testnaiPadurm-rf"))
@@ -139,6 +177,45 @@ struct TerminalModelTests {
         #expect(challenge.status == .changed(previousFingerprint: "SHA256:starý"))
         model.answerPrompt(.trustHostKey(remember: true))
         await wait("odmítnutí") { model.phase == .failed(.hostKeyRejected(host: "127.0.0.1")) }
+    }
+
+    /// Uložený klíč se nezmění, takže po vypnutí volby změněný server zase neprojde.
+    @Test func anUncheckedServerConnectsWithoutAsking() async {
+        let old = KnownHostKey(algorithm: "ssh-ed25519", keyData: Data([1]), fingerprint: "SHA256:starý")
+        await hostKeys.remember(old, for: profile.endpoint)
+        let (model, _) = model { $0.skipsServerCheck = true }
+        model.connect()
+        await wait("připojení") {
+            switch model.pendingPrompt?.prompt {
+            case .hostKey:
+                Issue.record("aplikace se ptá na klíč serveru")
+                model.answerPrompt(.cancel)
+            case .credentials: model.answerPrompt(.credentials(username: "tester", password: LiveSSH.password))
+            default: break
+            }
+            return model.phase == .connected
+        }
+        #expect(await hostKeys.knownKey(for: profile.endpoint) == old)
+        await model.close()
+    }
+
+    /// Uživatel volbu vypnul, zatímco relace běžela. Obnovit se sama nesmí: uložený klíč je jiný.
+    @Test func aReconnectChecksTheServerAgain() async {
+        await hostKeys.remember(KnownHostKey(algorithm: "ssh-ed25519", keyData: Data([1]), fingerprint: "SHA256:starý"), for: profile.endpoint)
+        var profile = profile
+        let isSkipped = Mutex(true)
+        profile.skipsServerCheck = true
+        secrets.save(Credentials(username: "tester", password: LiveSSH.password, server: profile.endpoint.description), for: profile.id, kind: .ssh)
+        let model = TerminalModel(profile: profile, services: SessionServices(
+            secrets: secrets, hostKeys: hostKeys, skipsServerCheck: { _ in isSkipped.withLock { $0 } }, reconnectDelays: [.milliseconds(20)]
+        ))
+        model.connect()
+        await wait("připojení") { model.phase == .connected || model.pendingPrompt != nil }
+        #expect(model.phase == .connected && model.skipsServerCheck)
+        isSkipped.withLock { $0 = false }
+        type(model, "kill -9 $PPID\n")
+        await wait("odmítnutí") { model.phase == .failed(.hostKeyRejected(host: "127.0.0.1")) }
+        #expect(!model.skipsServerCheck)
     }
 
     @Test func aLostConnectionIsRestored() async {
@@ -189,11 +266,11 @@ struct RudeServerTests {
     /// Připojí se a počká, až relace skončí nebo selže.
     private func outcome(
         of user: String, port: UInt16? = LiveSSH.environment["SSH_TEST_RUDE_PORT"].flatMap(UInt16.init),
-        password: String = "cokoli", deviceKeys: any DeviceKeyStore = InMemoryDeviceKeyStore(), usesKey: Bool = false,
+        password: String = "cokoli", deviceKeys: any DeviceKeyStore = InMemoryDeviceKeyStore(), usesKey: Bool = false, tmux: String? = nil,
         until isDone: (TerminalModel) -> Bool = { if case .ended = $0.phase { true } else if case .failed = $0.phase { true } else { false } }
     ) async -> (model: TerminalModel, text: String) {
         var profile = ConnectionProfile(kind: .ssh, host: "127.0.0.1", port: port, username: user)
-        profile.usesDeviceKey = usesKey
+        (profile.usesDeviceKey, profile.tmux) = (usesKey, tmux)
         let model = TerminalModel(profile: profile, services: SessionServices(
             secrets: InMemorySecretStore(), hostKeys: InMemoryHostKeyStore(), deviceKeys: deviceKeys,
             reconnectDelays: [.milliseconds(20), .milliseconds(50), .milliseconds(100)]
@@ -216,6 +293,15 @@ struct RudeServerTests {
         let (model, text) = await outcome(of: "stderr")
         #expect(model.phase == .ended(.remoteClosed(detail: nil)))
         #expect(text.contains("ucet je zablokovany"))
+        #expect(model.notice == nil)
+    }
+
+    /// Server příkazy odmítá, takže se otevře obyčejný terminál a uživatel ví proč.
+    @Test func aRefusedTmuxOpensAnOrdinaryTerminal() async {
+        let (model, text) = await outcome(of: "stderr", tmux: "zkouska")
+        #expect(model.phase == .ended(.remoteClosed(detail: nil)) && !model.isInTmux)
+        #expect(text.contains("ucet je zablokovany"))
+        #expect(model.notice == "Server nedovolil spustit tmux, otevřel se běžný terminál.")
     }
 
     @Test(arguments: 0..<5) func aConnectionClosedRightAfterTheShellIsNotALoss(_: Int) async {
@@ -277,6 +363,36 @@ struct RudeServerTests {
         #expect(model.phase == .connected)
         #expect(model.notice?.hasPrefix("Klíč tohoto zařízení nejde načíst") == true)
         await model.close()
+    }
+}
+
+@MainActor
+struct SharedConnectionTests {
+    /// Připojení mohl uživatel upravit, zatímco terminál běžel. Soubory pak nesmí jít na starý server ani přes neověřený.
+    @Test func filesUseTheTerminalOnlyForTheSameServer() {
+        let profile = ConnectionProfile(kind: .ssh, host: "a.example", username: "jana")
+        let model = TerminalModel(profile: profile, services: SessionServices(secrets: InMemorySecretStore(), hostKeys: InMemoryHostKeyStore()))
+        func leads(_ change: (inout ConnectionProfile) -> Void) -> Bool {
+            var changed = profile
+            change(&changed)
+            return model.leads(to: changed, ConnectionAccess(changed))
+        }
+        #expect(leads { $0.name = "Jiný název" })
+        #expect(!leads { $0.host = "b.example" } && !leads { $0.port = 2222 } && !leads { $0.username = "root" } && !leads { $0.skipsServerCheck = true })
+        #expect(!leads { $0.sshLoginMethod = .deviceKey })
+        // Jméno je ze společných údajů a ty se změnily.
+        let login = AccessLogin(name: "Správa", username: "jana")
+        #expect(!model.leads(to: profile, ConnectionAccess(ConnectionProfile(id: profile.id, kind: .ssh, host: "a.example", login: login.id), logins: { _ in login })))
+    }
+
+    /// Terminál se spojil bez ověření a volba se potom vypnula.
+    @Test func filesDoNotUseAnUncheckedTerminal() {
+        var profile = ConnectionProfile(kind: .ssh, host: "a.example", username: "jana")
+        profile.skipsServerCheck = true
+        let model = TerminalModel(profile: profile, services: SessionServices(secrets: InMemorySecretStore(), hostKeys: InMemoryHostKeyStore()))
+        #expect(model.leads(to: profile, ConnectionAccess(profile)))
+        profile.skipsServerCheck = false
+        #expect(!model.leads(to: profile, ConnectionAccess(profile)))
     }
 }
 

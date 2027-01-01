@@ -11,6 +11,7 @@ enum AboutPanel {
         add(AppInfo.author + "\n")
         add(AppInfo.projectTitle, [.link: AppInfo.project])
         add("\n\n\(AppInfo.summary)", [.foregroundColor: NSColor.secondaryLabelColor])
+        if let signature = AppInfo.signature { add("\n\n\(signature.text)", [.foregroundColor: signature.isEnding() ? NSColor.systemOrange : .secondaryLabelColor]) }
         add("\n\n\(AppInfo.copyright)\n")
         add(AppInfo.licensesTitle, [.link: AppInfo.licenses])
         // Prázdné číslo sestavení skryje závorku za verzí, je stejné. Copyright je už v textu, aby byly licence až pod ním.

@@ -8,9 +8,12 @@
 #include <openssl/evp.h>
 #include <openssl/pem.h>
 #include "../include/CLibSSH2.h"
+/* RemoteApps: libssh2 parses private keys itself but does not export the functions. With its private
+ * header the compiler notices when a new version changes them. */
+#include "libssh2_priv.h"
 
-/* RemoteApps: libssh2 tells elliptic curves apart only by size: it would take a key on another curve
- * for a NIST one, and reads past its buffer for the largest. OpenSSH's own format names the curve. */
+/* RemoteApps: libssh2 tells elliptic curves apart only by size, so it would take a key on another
+ * curve for a NIST one. OpenSSH's own format names the curve. */
 static int has_foreign_curve(const char *file, size_t file_length, const char *passphrase) {
     char group[64] = "";
     BIO *input = BIO_new_mem_buf(file, (int)file_length);
@@ -24,18 +27,27 @@ static int has_foreign_curve(const char *file, size_t file_length, const char *p
     return foreign;
 }
 
-/* RemoteApps: libssh2 parses private keys itself but does not export the function. */
-int _libssh2_pub_priv_keyfilememory(LIBSSH2_SESSION *session, unsigned char **method, size_t *method_len,
-                                    unsigned char **pubkeydata, size_t *pubkeydata_len,
-                                    const char *privatekeydata, size_t privatekeydata_len, const char *passphrase);
-
 int remoteapps_ssh2_public_key(LIBSSH2_SESSION *session, const char *file, size_t file_length, const char *passphrase,
-                               unsigned char **algorithm, size_t *algorithm_length,
-                               unsigned char **key, size_t *key_length) {
+                               char **algorithm, unsigned char **key, size_t *key_length) {
     if (!passphrase) passphrase = "";
     if (has_foreign_curve(file, file_length, passphrase)) return LIBSSH2_ERROR_ALGO_UNSUPPORTED;
-    return _libssh2_pub_priv_keyfilememory(session, algorithm, algorithm_length, key, key_length,
-                                           file, file_length, passphrase);
+    return ssh2_pub_privkey(session, algorithm, key, key_length, NULL, file, file_length, passphrase);
+}
+
+int remoteapps_ssh2_open_private_key(EVP_PKEY **key, const char *algorithm, const char *file, size_t file_length, const char *passphrase) {
+    LIBSSH2_SESSION *session = libssh2_init(0) == 0 ? libssh2_session_init_ex(NULL, NULL, NULL, NULL) : NULL;
+    int status = LIBSSH2_ERROR_ALGO_UNSUPPORTED;
+    *key = NULL;
+    if (!session) return LIBSSH2_ERROR_ALLOC;
+    if (!passphrase) passphrase = "";
+    if (strcmp(algorithm, "ssh-ed25519") == 0)
+        status = ssh2_ed25519_new_priv(key, session, NULL, file, file_length, passphrase);
+    else if (strcmp(algorithm, "ssh-rsa") == 0)
+        status = ssh2_rsa_new_priv(key, session, NULL, file, file_length, passphrase);
+    else if (strncmp(algorithm, "ecdsa-sha2-", sizeof("ecdsa-sha2-") - 1) == 0)
+        status = ssh2_ecdsa_new_priv(key, session, NULL, file, file_length, passphrase);
+    libssh2_session_free(session);
+    return status;
 }
 
 LIBSSH2_SESSION *marionette_ssh2_session_init(void *abstract) {
@@ -129,6 +141,10 @@ int marionette_ssh2_sftp_stat(LIBSSH2_SFTP *sftp, const char *path, LIBSSH2_SFTP
     return libssh2_sftp_stat_ex(sftp, path, (unsigned int)strlen(path), LIBSSH2_SFTP_STAT, attributes);
 }
 
+int remoteapps_ssh2_sftp_lstat(LIBSSH2_SFTP *sftp, const char *path, LIBSSH2_SFTP_ATTRIBUTES *attributes) {
+    return libssh2_sftp_stat_ex(sftp, path, (unsigned int)strlen(path), LIBSSH2_SFTP_LSTAT, attributes);
+}
+
 int marionette_ssh2_sftp_mkdir(LIBSSH2_SFTP *sftp, const char *path, long mode) {
     return libssh2_sftp_mkdir_ex(sftp, path, (unsigned int)strlen(path), mode);
 }
@@ -144,6 +160,10 @@ int marionette_ssh2_sftp_unlink(LIBSSH2_SFTP *sftp, const char *path) {
 int marionette_ssh2_sftp_rename(LIBSSH2_SFTP *sftp, const char *source, const char *destination) {
     return libssh2_sftp_rename_ex(sftp, source, (unsigned int)strlen(source), destination, (unsigned int)strlen(destination),
                                   LIBSSH2_SFTP_RENAME_OVERWRITE | LIBSSH2_SFTP_RENAME_ATOMIC | LIBSSH2_SFTP_RENAME_NATIVE);
+}
+
+int remoteapps_ssh2_sftp_replace(LIBSSH2_SFTP *sftp, const char *source, const char *destination) {
+    return libssh2_sftp_posix_rename_ex(sftp, source, strlen(source), destination, strlen(destination));
 }
 
 int marionette_ssh2_sftp_realpath(LIBSSH2_SFTP *sftp, const char *path, char *target, unsigned int length) {

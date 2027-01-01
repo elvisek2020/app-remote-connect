@@ -2,6 +2,8 @@
 
 Stav k 1. 1. 2027. Vychází z PRD v této složce, rozšiřuje ho o iPhone a macOS a opravuje body, které se při ověřování ukázaly jako neplatné. Etapy níže nahrazují etapy E1–E6 z PRD.
 
+**Další vývoj řídí [PLAN-2027.md](PLAN-2027.md).** Tady zůstává architektura, její důvody a co je hotové a vyzkoušené. Otevřené etapy 7 a 9 a balíček MSIX nahrazuje nový plán, otevřené zkoušky platí dál jako jeho blok B.
+
 ## 1. Shrnutí
 
 - **Dvě aplikace místo čtyř.** Jedna společná aplikace ve Swiftu pro iPhone, iPad a Mac a jedna aplikace ve WPF (C#) pro Windows.
@@ -28,7 +30,7 @@ flowchart TB
     RK --> RDP1
   end
   subgraph Win["Windows aplikace"]
-    UI2["WPF: knihovna, záložky"]
+    UI2["WPF: knihovna, okno na každé připojení"]
     CORE["Rfb.Core v C#"]
     SSH["SSH.NET a xterm.js"]
     RDP2["RDP: IronRDP, stejná knihovna"]
@@ -83,7 +85,7 @@ flowchart TB
 | ID | Platforma | Požadavek |
 |---|---|---|
 | R-SEC-03 | Vše | K Macu se připojit jen typem 36 a jen šifrovaně. Marionette má `requiresSRP` i `requiresEncryption` ve výchozím stavu vypnuté, takže by přijala i slabý typ 30. Obě volby zapneme a pohlídáme testem. |
-| R-SEC-04 | Vše | Při přidání Macu zobrazit nejnižší bezpečné verze macOS kvůli CVE-2026-65400 |
+| R-SEC-04 | Vše | Nejnižší bezpečné verze macOS kvůli CVE-2026-65400 uvést v README (v úpravě připojení zrušeno na přání uživatele 1. 1. 2027) |
 | R-IN-03 | Mac | Cmd+Tab a Cmd+Space tlačítkem nebo přemapováním, bez zvláštního oprávnění. Přímé zachytávání jen jako volba: macOS 27.3 u něj zobrazuje důrazné varování. |
 | R-IN-04 | iPhone | Režim trackpadu, přiblížení sledující kurzor, lišta s Cmd, Option, Ctrl, Shift, Esc, šipkami a F1–F12 |
 | R-UI-01 | iPhone | Klávesnice nemění vzdálené rozlišení; nic není pod Dynamic Island |
@@ -141,13 +143,14 @@ Vlastní ovládání, ne zmenšený iPad.
 - tlačítko pro zavření okna jde v režimu trackpadu trefit 19× z 20;
 - aplikace vydrží 30 minut připojená k 5K Macu; cíl je paměť pod 500 MB.
 
-### Etapa R: RDP přímo v Apple aplikaci (zapojeno, čeká na zkoušku se skutečnými Windows)
+### Etapa R: RDP přímo v Apple aplikaci (funguje i se skutečnými Windows)
 
 - [x] Přihlášení nástrojem `rdp-spike` ke skutečným Windows
 - [x] Knihovna `rdp/core` nad IronRDP pro Mac, iPhone a iPad, relace v balíčku `RdpBackend`
 - [x] Profily Windows, certifikát schválený uživatelem, převod kláves a myši včetně českých mrtvých kláves
 - [x] Celý průchod proti serveru FreeRDP na Macu a v simulátorech iPhonu a iPadu
-- [ ] Skutečné Windows z aplikace: plynulost obrazu, změna velikosti plochy, schránka oběma směry
+- [x] Skutečné Windows z aplikace (potvrzeno 1. 1. 2027)
+- [ ] Plynulost obrazu v nových režimech a sdílená složka proti skutečným Windows
 - [ ] Skutečný iPhone a iPad
 - [ ] Rozhodnout podle zkoušky, jestli je potřeba hardwarové H.264 (dekodér přes VideoToolbox)
 
@@ -196,11 +199,12 @@ Jádro `windows/src/Rfb.Core` je přepis z Marionette. Umí jen přihlášení t
 - [x] Skutečný iPad, `tmux` (potvrzeno 31. 12. 2026)
 - [x] Skutečný iPhone (potvrzeno 31. 12. 2026)
 - [x] Import vlastních klíčů Ed25519, RSA a ECDSA (OpenSSH, PEM, PKCS#8, i chráněné heslem), ze souboru nebo schránky; nezávislá kontrola, všechny nálezy opravené
-- [ ] Podle potřeby: klíče i pro SSH tunel k Macu, bezpečnostní klíče (YubiKey), soubory PuTTY
+- [x] Klíče i pro SSH tunel k Macu
+- [ ] Podle potřeby: bezpečnostní klíče (YubiKey), soubory PuTTY
 - [x] Aplikace pro Windows: terminál i import klíčů, 143 testů proti OpenSSH v Dockeru, stránka terminálu vyzkoušená v Chromu
 - [x] Terminál na skutečných Windows včetně české diakritiky (potvrzeno 31. 12. 2026)
 
-### Etapa 7: VNC pro Linux a Raspberry Pi (M)
+### Etapa 7: VNC pro Linux a Raspberry Pi (nahrazeno blokem E v [PLAN-2027.md](PLAN-2027.md))
 
 **Hotovo, když:** TigerVNC a wayvnc fungují ze všech aplikací s heslem VNC i s VeNCrypt, a nešifrované spojení je jasně označené a nabídne SSH tunel. PRD mělo tuto část v MVP; pokud ji potřebuješ dřív, jde přesunout za etapu 1.
 
@@ -238,7 +242,7 @@ Místo ovladače Microsoftu používáme stejnou knihovnu jako na Apple zaříze
 - [x] Aplikace pro Mac hledá novou verzi na GitHubu a před výměnou ověří podpis, tým, oprávnění a profil; když se nová nespustí, vrátí původní (`testing/mac/update-test.sh`)
 - [x] První veřejné vydání `v20270101.0919` (`apple/publish.sh`). Zveřejňuje jméno z certifikátu, číslo týmu a identifikátory registrovaných Maců a běží jen na nich; cesty do domovské složky v něm nejsou.
 
-### Etapa 9: volitelné doplňky
+### Etapa 9: volitelné doplňky (nahrazeno [PLAN-2027.md](PLAN-2027.md))
 
 Jen to, co bude po několika týdnech používání skutečně chybět: zachytávání systémových zkratek na Macu, typ 33, SSH agent, zvuk, přenos souborů.
 
@@ -261,7 +265,7 @@ Kontrola v CI: sestavení selže, pokud se do aplikace dostane kód pod GPL. Nes
 |---|---|
 | Xcode 27.3, .NET 11, xcodegen | Nainstalováno. Stačí i pro `net10.0` a WPF: testy běží na runtime 11 (`RollForward`) a `.exe` v sobě nese vlastní .NET 10. |
 | Rust | Nainstalovaný 1.101 v `~/.cargo` a `~/.rustup`, profil shellu beze změny |
-| Apple účet | Osobní tým zdarma, bez oprávnění pro iCloud. Podpis pro iPhone a iPad platí rok, pak stačí aplikaci znovu nahrát (`apple/install.sh`). |
+| Apple účet | Osobní tým zdarma, bez oprávnění pro iCloud. Profily platí do 31. 12. 2027, certifikát jen do 9. 10. 2027; pak stačí aplikaci znovu nahrát (`apple/install.sh`). Apple pro tým zdarma uvádí 7 dní, ověří to zkouška B3 v [PLAN-2027.md](PLAN-2027.md). |
 | Podpis pro Windows | Vlastní certifikát a MSIX; instalace vyžaduje práva správce. Azure Artifact Signing není pro jednotlivce z ČR dostupný. |
 | Windows pro testy | Virtuál VMware Fusion 26H2 na běžné zkoušení, skutečné x64 PC na měření výkonu |
 | Mac pro testy | Virtuál s macOS 27.3 (zhruba 36 GB) a skutečný Mac pro 5K a více monitorů. Se 16 GB RAM spouštět jen jeden virtuál najednou. |

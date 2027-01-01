@@ -244,4 +244,106 @@ internal static unsafe partial class Native
     [LibraryImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     public static partial bool DestroyIcon(nint icon);
+
+    // Okna aplikace
+
+    /// <summary>`SWP_*`: jen ukázat nebo schovat, místo, velikost i pořadí zůstanou.</summary>
+    public const uint PositionNoSize = 0x0001, PositionNoMove = 0x0002, PositionNoOrder = 0x0004, PositionNoActivate = 0x0010,
+        PositionShow = 0x0040, PositionHide = 0x0080, PositionNoOwnerOrder = 0x0200;
+    /// <summary>`SW_RESTORE`</summary>
+    public const int ShowRestored = 9;
+    /// <summary>`WM_CANCELMODE`: okno zavře otevřenou nabídku a pustí myš.</summary>
+    public const uint CancelModeMessage = 0x001F;
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool EnumWindows(delegate* unmanaged[Stdcall]<nint, nint, int> callback, nint parameter);
+
+    [LibraryImport("user32.dll")]
+    public static partial uint GetWindowThreadProcessId(nint window, uint* process);
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool IsWindowVisible(nint window);
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool IsWindowEnabled(nint window);
+
+    /// <summary>Jestli je okno minimalizované.</summary>
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool IsIconic(nint window);
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool GetWindowRect(nint window, Rectangle* rectangle);
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool SetWindowPos(nint window, nint after, int x, int y, int width, int height, uint flags);
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool ShowWindow(nint window, int command);
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool SetForegroundWindow(nint window);
+
+    /// <summary>Aktivní okno tohoto vlákna, nebo nula.</summary>
+    [LibraryImport("user32.dll")]
+    public static partial nint GetActiveWindow();
+
+    [LibraryImport("user32.dll", EntryPoint = "SendMessageW")]
+    public static partial nint SendMessage(nint window, uint message, nuint wParam, nint lParam);
+
+    // Druhé spuštění
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool AllowSetForegroundWindow(uint process);
+
+    [LibraryImport("kernel32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool GetNamedPipeServerProcessId(SafeHandle pipe, out uint process);
+
+    /// <summary>`SHCNE_ASSOCCHANGED`: Průzkumník má znovu načíst přípony.</summary>
+    public const int AssociationsChanged = 0x08000000;
+
+    [LibraryImport("shell32.dll")]
+    public static partial void SHChangeNotify(int change, uint flags, nint first, nint second);
+
+    // Čas a nečinnost
+
+    /// <summary>`LASTINPUTINFO`, 8 bajtů. Velikost musí být vyplněná předem.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    public struct LastInput
+    {
+        public uint Size;
+        /// <summary>V hodnotách <see cref="GetTickCount"/>.</summary>
+        public uint Time;
+    }
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool GetLastInputInfo(LastInput* info);
+
+    [LibraryImport("kernel32.dll")]
+    public static partial uint GetTickCount();
+
+    /// <summary>Milisekundy od startu Windows i se spánkem. `Environment.TickCount64` ho v novějším .NET nepočítá.</summary>
+    [LibraryImport("kernel32.dll")]
+    public static partial ulong GetTickCount64();
+
+    // Windows Runtime
+
+    [LibraryImport("combase.dll")]
+    public static partial int RoGetActivationFactory(nint className, Guid* iid, nint* factory);
+
+    [LibraryImport("combase.dll", StringMarshalling = StringMarshalling.Utf16)]
+    public static partial int WindowsCreateString(string text, uint length, nint* created);
+
+    [LibraryImport("combase.dll")]
+    public static partial int WindowsDeleteString(nint text);
 }

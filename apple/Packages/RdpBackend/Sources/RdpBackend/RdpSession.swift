@@ -52,6 +52,9 @@ final class RdpCore: Sendable {
         var isKerberos = false
         var start: RdpStart?
         var startWaiter: CheckedContinuation<RdpStart, Never>?
+        var measurement = RdpMeasurement()
+        /// Přístup ke sdílené složce. Patří vláknu knihovny, takže končí až s ním, ne s odpojením.
+        var folder: RdpSharedFolder?
     }
 
     static let display = DisplayID(1)
@@ -68,12 +71,12 @@ final class RdpCore: Sendable {
     /// Jen pro vlákno knihovny; volání z něj nikdy nepřijdou dvě najednou.
     private nonisolated(unsafe) let canvas = Canvas()
 
-    init(name: String, layout: WindowsKeyboardLayout, scale: Double, certificate: CertificateCheck) {
+    init(name: String, layout: WindowsKeyboardLayout, scale: Double, certificate: CertificateCheck, folder: RdpSharedFolder?) {
         self.name = name
         self.certificate = certificate
         var translator = InputTranslator(layout: layout)
         translator.scale = scale
-        shared = Mutex(Shared(translator: translator, scale: scale))
+        shared = Mutex(Shared(translator: translator, scale: scale, folder: folder))
         cursors.send(CursorState())
     }
 
@@ -122,6 +125,7 @@ final class RdpCore: Sendable {
         let ended = shared.withLock { shared -> (handle: RdpHandle?, waiters: [CheckedContinuation<String?, Never>])? in
             guard !shared.state.isDisconnected else { return nil }
             shared.state = .disconnected(reason)
+            if let handle = shared.handle { shared.measurement = Self.measurement(of: handle) }
             defer {
                 shared.handle = nil
                 shared.clipboardWaiters = [:]
@@ -139,6 +143,14 @@ final class RdpCore: Sendable {
         cursors.finish()
         offers.finish()
         frames.finish()
+    }
+
+    var measurement: RdpMeasurement { shared.withLock { shared in shared.handle.map(Self.measurement) ?? shared.measurement } }
+
+    private static func measurement(of handle: RdpHandle) -> RdpMeasurement {
+        var statistics = RdpStatistics()
+        rdp_statistics(handle.pointer, &statistics)
+        return RdpMeasurement(statistics)
     }
 
     // MARK: Vstup
@@ -269,6 +281,11 @@ final class RdpCore: Sendable {
     private func closed(_ reason: Int32, _ detail: String) {
         resolveStart(.ended(reason: reason, detail: detail))
         finish(Self.disconnectReason(reason, detail))
+        // Uvolní se až za zámkem.
+        _ = shared.withLock { shared in
+            defer { shared.folder = nil }
+            return shared.folder
+        }
     }
 
     static func disconnectReason(_ reason: Int32, _ detail: String) -> DisconnectReason {
@@ -348,7 +365,7 @@ final class RdpCore: Sendable {
 }
 
 /// Relace s Windows za společným rozhraním aplikace.
-final class RdpSession: RemoteSession {
+final class RdpSession: RdpMeasuring {
     /// Po delší době na pozadí spojení nežije, jen o tom ještě neví. Obnovit ho je jistější než čekat.
     static let longestPause: Duration = .seconds(10)
 
@@ -372,6 +389,7 @@ final class RdpSession: RemoteSession {
     var layout: DesktopLayout { core.shared.withLock { $0.layout } }
     var capabilities: SessionCapabilities { core.shared.withLock { $0.capabilities } }
     var input: any InputSink { RdpInputSink(core: core) }
+    var measurement: RdpMeasurement { core.measurement }
 
     func events() -> AsyncStream<SessionEvent> { core.events.subscribe() }
     func cursor() -> AsyncStream<CursorState> { core.cursors.subscribe() }

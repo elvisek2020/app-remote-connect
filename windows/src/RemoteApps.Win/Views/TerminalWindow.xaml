@@ -23,9 +23,14 @@
                         Content="&#xE75C;" FontFamily="{StaticResource Icons}" />
                 <ToggleButton x:Name="ReadAloudButton" Click="OnReadAloud" Margin="12,0,0,0" ToolTip="Výstup pro čtečku obrazovky (terminál zpomalí)"
                               AutomationProperties.Name="Výstup pro čtečku obrazovky" Content="&#xE767;" FontFamily="{StaticResource Icons}" />
+                <Button Click="OnFiles" Margin="12,0,0,0" ToolTip="Soubory na serveru" AutomationProperties.Name="Soubory na serveru"
+                        Content="&#xE8B7;" FontFamily="{StaticResource Icons}" />
                 <Button x:Name="DisconnectButton" DockPanel.Dock="Right" Content="Odpojit" Click="OnDisconnect" Margin="4,0,0,0" />
+                <Button x:Name="SaveButton" DockPanel.Dock="Right" Content="Uložit připojení" Margin="4,0,0,0" ToolTip="Přidat rychlé připojení do seznamu, bez hesla" Visibility="Collapsed" />
                 <Button x:Name="ReconnectButton" DockPanel.Dock="Right" Click="OnReconnect" ToolTip="Připojit znovu; běžící programy skončí" AutomationProperties.Name="Připojit znovu"
                         Content="&#xE72C;" FontFamily="{StaticResource Icons}" />
+                <TextBlock x:Name="Unchecked" DockPanel.Dock="Right" Text="Server se neověřuje" FontSize="12" VerticalAlignment="Center" Margin="12,0" Visibility="Collapsed"
+                           ToolTip="V úpravě připojení je zapnuté Neověřovat server." Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
             </DockPanel>
         </Border>
 

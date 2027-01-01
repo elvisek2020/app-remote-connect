@@ -28,6 +28,9 @@ public partial class StatusCard : UserControl
     /// mačká pořád a přerušené spojení by si ho snadno vyložilo po svém.</summary>
     public bool IsBesideOutput { get; set; }
 
+    /// <summary>Karta patří oknu se soubory, ne terminálu.</summary>
+    public bool IsForFiles { get; set; }
+
     public void Show(IRemoteConnection connection)
     {
         _connection = connection;
@@ -87,7 +90,7 @@ public partial class StatusCard : UserControl
                 ShowStatus("Spojení se přerušilo", $"Obnovuji ho, pokus {reconnecting.Attempt}.", close: "Odpojit", interrupts: true);
                 break;
             case SessionState.Failed failed:
-                ShowStatus(failed.Kind.Title(kind), failed.Kind.Advice(kind), failed.Detail, retry: "Zkusit znovu", isWarning: true);
+                ShowStatus(IsForFiles ? failed.Kind.FilesTitle(kind) : failed.Kind.Title(kind), IsForFiles ? failed.Kind.FilesAdvice(kind) : failed.Kind.Advice(kind), failed.Detail, retry: "Zkusit znovu", isWarning: true);
                 break;
             case SessionState.Ended ended:
                 ShowStatus(ended.Reason.Kind.Title(kind), ended.Reason.Kind.Advice(kind), ended.Reason.Detail, retry: "Připojit znovu");
@@ -154,6 +157,7 @@ public partial class StatusCard : UserControl
         LoginProblem.Visibility = Visible(isRetry);
         LoginNameField.Visibility = Visible(prompt.AsksForUsername);
         LoginRemember.Content = prompt.Shared is null ? "U_ložit heslo v tomto počítači" : "U_ložit heslo do přístupových údajů";
+        LoginRemember.Visibility = Visible(prompt.CanRemember);
         LoginShared.Visibility = Visible(prompt.Shared is not null);
         if (prompt.Shared is { } login)
         {
@@ -222,6 +226,8 @@ public partial class StatusCard : UserControl
         TrustChanged.Text = isCertificate
             ? "Počítač se prokázal jiným certifikátem než dřív. Windows si ho občas obnoví samy, může to ale být i cizí počítač. Spojení je zablokované a heslo se neodeslalo. Pokud je změna v pořádku, zapomeň starý certifikát v úpravě připojení."
             : "Server se prokázal jiným klíčem než dřív. Může jít o přeinstalovaný počítač, ale i o útok. Spojení je zablokované. Pokud víš, proč se klíč změnil, zapomeň ten starý v úpravě připojení.";
+        // Rychlé připojení žádnou úpravu nemá.
+        if (_connection!.Login.IsTemporary) TrustChanged.Text += " Když tenhle počítač v seznamu nemáš, nejdřív ho tam přidej.";
         TrustExplanation.Text = isCertificate
             ? "Windows certifikát tohoto počítače neověřily a ty jsi ho zatím neschválil. Počítače si ho většinou vystavují samy, může to ale být i cizí počítač. Heslo se odešle až po schválení."
             : "K tomuto serveru se připojuješ poprvé. Porovnej otisk s tím, který ukáže přímo server. Heslo se odešle až po schválení.";

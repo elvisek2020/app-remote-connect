@@ -92,6 +92,7 @@ actor ARDEngine {
                 selection = .some(nil)
                 connection.send(ClientMessage.setDisplay(nil))
             }
+            if core.timing.pictureScale != 1 { setPictureScale(core.timing.pictureScale) }
             // A Mac answers the encodings with its layout at once, and the picture is asked for
             // then. A server that sends no layout gets asked for its framebuffer as it is.
             Task { [weak self] in
@@ -993,6 +994,12 @@ actor ARDEngine {
         if layout.currentScreen == target { return }
         connection.send(ClientMessage.setDisplay(target))
         try await wait(core?.timing.displayChangeTimeout ?? .seconds(15)) { .physicalSelection(target, $0) }
+    }
+
+    /// RemoteApps: the Mac answers with a layout, which starts the picture again at its new size.
+    func setPictureScale(_ factor: Double) {
+        guard core?.canScalePicture == true, factor > 0, factor <= 1 else { return }
+        connection.send(ClientMessage.setServerScaling(factor))
     }
 
     func setQuality(_ preset: QualityPreset) {

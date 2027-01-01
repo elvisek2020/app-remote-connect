@@ -53,6 +53,7 @@ extension SyncRecord: Codable {
     init(from decoder: any Decoder) throws {
         let fields = try decoder.container(keyedBy: Key.self)
         let schema = try fields.decode(Int.self, forKey: .schema)
+        guard schema >= Self.currentSchema else { throw ProfileStoreError.unreadable }
         guard schema == Self.currentSchema else { throw ProfileStoreError.newerSchema(schema) }
         modified = try fields.decode(Int64.self, forKey: .modified)
         device = try fields.decode(String.self, forKey: .device)
@@ -101,6 +102,8 @@ enum SyncEngine {
     enum Cloud<Item: StoredItem> {
         case record(SyncRecord<Item>)
         case unreadable
+        /// Zapsala ho novější verze aplikace. Zachází se s ním stejně, jen se o něm uživatel dozví.
+        case newer
     }
 
     struct Outcome<Item: StoredItem> {
@@ -141,7 +144,7 @@ enum SyncEngine {
             }
 
             switch cloud[id] {
-            case .unreadable: break
+            case .unreadable, .newer: break
             case .record(let theirs):
                 if let mine, theirs < mine {
                     outcome.cloudWrites[id] = mine

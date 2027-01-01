@@ -12,6 +12,8 @@ public sealed record TerminalServices(TerminalConnector Connector, ISecretStore 
     public ISshKeyStore? Keys { get; init; }
     /// <inheritdoc cref="SessionServices.Logins"/>
     public LoginStore? Logins { get; init; }
+    /// <inheritdoc cref="LoginBroker.IsTemporary"/>
+    public bool IsTemporary { get; init; }
     public TimeProvider Time { get; init; } = TimeProvider.System;
     /// <summary>Prodlevy před pokusy o obnovení spojení; jejich počet je počet pokusů.</summary>
     public IReadOnlyList<TimeSpan> ReconnectDelays { get; init; } = SessionServices.StandardDelays;
@@ -24,7 +26,7 @@ public sealed class TerminalController : RemoteConnection<ITerminalSession>
     /// hlášení myši a vkládání v závorkách a ukáže kurzor.</summary>
     internal const string ResetSequence =
         "\e[?1049l\e[!p\e[?1000l\e[?1002l\e[?1003l\e[?1006l\e[?1004l\e[?2004l\e[?1l\e>\e[=0u\e[r\e[0m\e[?25h\e[9999;1H";
-    private const string ReconnectLine = "\r\n\e[2mSpojení se přerušilo, obnovuji ho. Programy běžící mimo tmux nebo screen skončily.\e[0m\r\n";
+    private const string LostPrograms = " Programy běžící mimo tmux nebo screen skončily.";
 
     /// <summary>Po téhle době se spojení bere jako obnovené a pokusy se počítají od začátku.</summary>
     internal static readonly TimeSpan StableAfter = TimeSpan.FromSeconds(30);
@@ -53,7 +55,7 @@ public sealed class TerminalController : RemoteConnection<ITerminalSession>
 
     /// <exception cref="ArgumentException">Plocha patří do <see cref="SessionController"/>.</exception>
     public TerminalController(ConnectionProfile profile, TerminalServices services)
-        : base(profile, new(profile, services.Secrets, services.Ui, services.Keys, services.Logins), services.Ui, services.Time, services.ReconnectDelays)
+        : base(profile, new(profile, services.Secrets, services.Ui, services.Keys, services.Logins, services.IsTemporary), services.Ui, services.Time, services.ReconnectDelays)
     {
         if (profile.Kind != ProfileKind.Ssh) throw new ArgumentException("Terminál umí jen SSH.", nameof(profile));
         _services = services;
@@ -194,7 +196,7 @@ public sealed class TerminalController : RemoteConnection<ITerminalSession>
         if (Time.GetElapsedTime(_connectedAt) > StableAfter) ForgetReconnects();
         if (end.Kind == EndKind.ConnectionLost && CanReconnect)
         {
-            Show(ReconnectLine);
+            Show($"\r\n\e[2mSpojení se přerušilo, obnovuji ho.{(shell.Session.IsInTmux ? "" : LostPrograms)}\e[0m\r\n");
             if (State is SessionState.Connected) Reconnect();
         }
         else SetState(new SessionState.Ended(end));

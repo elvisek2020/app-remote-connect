@@ -128,6 +128,33 @@ public sealed class SessionControllerTests : IDisposable
         Assert.NotNull(_secrets.Load(_profile.Id));
     }
 
+    /// <summary>Rychlé připojení: heslo neuloží, ani kdyby o to okno požádalo, a po konci relace ho nemá ani v paměti.</summary>
+    [Fact]
+    public void ATemporaryConnectionLeavesNoPassword()
+    {
+        // Ani uložené heslo se stejným číslem se k němu nedostane.
+        Remember();
+        var controller = new SessionController(_profile, new(Connector, _secrets, _ui) { Time = _time, IsTemporary = true });
+        controller.Connect();
+        _ui.Until("otázka", () => controller.Login.Pending is not null);
+        Assert.Equal((1, false), (Question(controller)!.Request.Attempt, Question(controller)!.CanRemember));
+        _secrets.Delete(_profile.Id);
+        controller.Login.Answer(Question(controller)!, new("demo", "demo"), remember: true);
+        _ui.Until("připojení", () => controller.State is SessionState.Connected);
+        Assert.Null(_secrets.Load(_profile.Id));
+
+        // Výpadek relaci nekončí, takže se obnoví bez ptaní.
+        Last.End.SetResult(new(EndKind.ConnectionLost));
+        _ui.Until("výpadek", () => controller.State is SessionState.Reconnecting);
+        _time.Advance(1);
+        _ui.Until("obnovení", () => controller.State is SessionState.Connected);
+        Last.End.SetResult(new(EndKind.RemoteClosed));
+        _ui.Until("konec", () => controller.State is SessionState.Ended);
+        controller.Connect();
+        _ui.Until("nová otázka", () => controller.Login.Pending is not null);
+        Assert.Equal(1, Question(controller)!.Request.Attempt);
+    }
+
     /// <summary>Import nebo úprava mohly účet zapsat jinou podobou téhož písmene; uložené heslo k němu patří dál.</summary>
     [Theory, InlineData("žofie", "z\u030Cofie"), InlineData("z\u030Cofie", "žofie")]
     public void TheSavedPasswordFitsBothFormsOfAnAccent(string inProfile, string saved)
@@ -427,6 +454,38 @@ public sealed class SessionControllerTests : IDisposable
         Assert.Equal(["Reconnecting 1", "Connected"], _states[^2..]);
         controller.SendPointer(new(1, 2), PointerButtons.Left);
         Assert.Contains((new PixelPoint(1, 2), PointerButtons.Left, 1), Last.Input);
+    }
+
+    private void LoseAndReturn(SessionController controller, int attempt, string? detail = null)
+    {
+        Last.End.SetResult(new(EndKind.ConnectionLost, detail));
+        _ui.Until($"obnovování {attempt}", () => controller.State is SessionState.Reconnecting reconnecting && reconnecting.Attempt == attempt);
+        _time.Advance(Delays[attempt - 1]);
+        _ui.Until("obnovení", () => controller.State is SessionState.Connected);
+    }
+
+    /// <summary>Spojení se pokaždé povede, ale obraz se hned zase rozbije, třeba v dekodéru. Nesmí to běžet donekonečna.</summary>
+    [Fact]
+    public void ASessionThatAlwaysBreaksIsGivenUp()
+    {
+        var controller = Connected();
+        for (var attempt = 1; attempt <= Delays.Length; attempt++) LoseAndReturn(controller, attempt, "rozbitý obraz");
+        Last.End.SetResult(new(EndKind.ConnectionLost, "rozbitý obraz"));
+        _ui.Until("konec", () => controller.State is SessionState.Ended);
+        Assert.Equal(new SessionState.Ended(new(EndKind.ConnectionLost, "rozbitý obraz")), controller.State);
+        Assert.Equal(1 + Delays.Length, _attempts);
+    }
+
+    /// <summary>Výpadky po delší době spolu nesouvisejí.</summary>
+    [Fact]
+    public void AStableSessionStartsCountingAgain()
+    {
+        var controller = Connected();
+        for (var loss = 0; loss < 2 * Delays.Length; loss++)
+        {
+            _time.Advance(TerminalController.StableAfter.TotalSeconds + 1);
+            LoseAndReturn(controller, 1);
+        }
     }
 
     [Fact]
@@ -944,6 +1003,19 @@ public sealed class SessionControllerTests : IDisposable
         _time.Advance(0.4);
         _ui.Until("nová plocha", () => ((FakeWindows)Last).Sizes.Count == 1);
         Assert.Equal(new DisplayRequest(new(640, 480), 100), ((FakeWindows)Last).Sizes[0]);
+    }
+
+    /// <summary>Server, který velikost plochy neumí změnit za běhu, kvůli ní spojení ukončí. Častá změna velikosti okna relaci nesmí
+    /// vyčerpat pokusy, ale konec s udaným důvodem je porucha jako každá jiná.</summary>
+    [Theory, InlineData(null, 1), InlineData("rozbitý obraz", 2)]
+    public void ReconnectingToResizeIsNotAFailure(string? detail, int attempt)
+    {
+        var controller = ConnectedToWindows(display: new(new(1200, 700), 100));
+        LoseAndReturn(controller, 1, "výpadek");
+        controller.SetDisplay(new(new(1400, 800), 100));
+        _time.Advance(1);
+        _ui.Until("změna velikosti", () => ((FakeWindows)Last).Sizes.Count == 1);
+        LoseAndReturn(controller, attempt, detail);
     }
 
     [Fact]

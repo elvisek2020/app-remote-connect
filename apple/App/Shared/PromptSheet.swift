@@ -2,6 +2,31 @@ import RemoteDesktopCore
 import RemoteKit
 import SwiftUI
 
+extension View {
+    /// Okno s otázkou relace. Zamčená aplikace nové otázky nechá čekat; ta, která už je otevřená, zůstane i s rozepsanou odpovědí.
+    func prompts(of session: (any RemoteConnection)?) -> some View { modifier(Prompts(session: session)) }
+}
+
+private struct Prompts: ViewModifier {
+    @Environment(AppModel.self) private var app
+    let session: (any RemoteConnection)?
+    @State private var shown: LoginBroker.PendingPrompt?
+
+    private struct Situation: Equatable {
+        var session: ObjectIdentifier?
+        var pending: LoginBroker.PendingPrompt.ID?
+        var isLocked: Bool
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: Situation(session: session.map(ObjectIdentifier.init), pending: session?.pendingPrompt?.id, isLocked: app.lock.isLocked), initial: true) { old, now in
+                if !now.isLocked { shown = session?.pendingPrompt } else if shown?.id != now.pending || old.session != now.session { shown = nil }
+            }
+            .sheet(item: .constant(shown)) { pending in if let session { PromptSheet(session: session, prompt: pending.prompt) } }
+    }
+}
+
 /// Otázky, které padnou při připojování: heslo, klíč SSH serveru, volba relace.
 struct PromptSheet: View {
     let session: any RemoteConnection
@@ -71,7 +96,7 @@ private struct CredentialsForm: View {
                     LabeledContent("Uživatel", value: username)
                 }
                 SecureField("Heslo", text: $password).focused($isPasswordFocused).textContentType(.password).onSubmit(submit)
-                Toggle(login == nil ? "Uložit do Klíčenky" : "Uložit k přístupovým údajům", isOn: $remember)
+                if !session.isTemporary { Toggle(login == nil ? "Uložit do Klíčenky" : "Uložit k přístupovým údajům", isOn: $remember) }
             } header: {
                 Text(request.context.isSSH ? "Účet na SSH serveru" : session.profile.kind == .windows ? "Účet ve Windows" : "Účet na vzdáleném Macu")
             } footer: {
@@ -115,7 +140,7 @@ private struct CredentialsForm: View {
 
     private func submit() {
         guard canSubmit else { return }
-        session.answerPrompt(.credentials(username: username, password: password), remember: remember)
+        session.answerPrompt(.credentials(username: username, password: password), remember: remember && !session.isTemporary)
         password = ""
     }
 }
@@ -181,8 +206,12 @@ private struct HostKeyForm: View {
                     fingerprint("Uložený otisk", previous)
                     fingerprint("Nový otisk", challenge.fingerprint)
                 } footer: {
-                    Text(isCertificate ? "Počítač se prokázal jiným certifikátem než dřív. Windows si ho občas obnoví samy, může to ale být i cizí počítač. Spojení je zablokované a heslo se neodeslalo. Pokud je změna v pořádku, zapomeň starý certifikát v úpravě připojení." : "Server se prokázal jiným klíčem než dřív. Může jít o přeinstalovaný počítač, ale i o útok. Spojení je zablokované. Pokud víš, proč se klíč změnil, zapomeň ten starý v úpravě připojení.")
-                        .foregroundStyle(.red)
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(isCertificate ? "Počítač se prokázal jiným certifikátem než dřív. Windows si ho občas obnoví samy, může to ale být i cizí počítač. Spojení je zablokované a heslo se neodeslalo. Pokud je změna v pořádku, zapomeň starý certifikát v úpravě připojení." : "Server se prokázal jiným klíčem než dřív. Může jít o přeinstalovaný počítač, ale i o útok. Spojení je zablokované. Pokud víš, proč se klíč změnil, zapomeň ten starý v úpravě připojení.")
+                        // Rychlé připojení žádnou úpravu nemá.
+                        if session.isTemporary { Text("Když tenhle počítač v seznamu nemáš, nejdřív ho tam přidej.") }
+                    }
+                    .foregroundStyle(.red)
                 }
             }
         }

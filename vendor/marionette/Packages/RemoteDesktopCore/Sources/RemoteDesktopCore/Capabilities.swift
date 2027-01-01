@@ -128,10 +128,13 @@ public struct TransferProgress: Sendable, Hashable {
     public var bytesTransferred: UInt64
     /// `nil` when the size is not known in advance.
     public var totalBytes: UInt64?
+    /// RemoteApps: the name the other side saved an upload under, once it says so.
+    public var savedName: String?
 
-    public init(bytesTransferred: UInt64, totalBytes: UInt64?) {
+    public init(bytesTransferred: UInt64, totalBytes: UInt64?, savedName: String? = nil) {
         self.bytesTransferred = bytesTransferred
         self.totalBytes = totalBytes
+        self.savedName = savedName
     }
 
     public var fraction: Double? {

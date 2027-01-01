@@ -9,6 +9,8 @@ public class ItemStore<Item: StoredItem> {
     public private(set) var items: [Item] = []
     /// Názvy souborů, které se nepodařilo přečíst.
     public private(set) var unreadableFiles: [String] = []
+    /// Položky z nich, které uložila novější verze aplikace. Ostatní jsou poškozené.
+    public private(set) var newerItems: Set<UUID> = []
 
     @ObservationIgnored let files: ItemFiles<Item>
     @ObservationIgnored var onEvent: ((StoreEvent) -> Void)?
@@ -22,7 +24,7 @@ public class ItemStore<Item: StoredItem> {
     public subscript(id: UUID) -> Item? { items.first { $0.id == id } }
 
     public func reload() {
-        (items, unreadableFiles) = files.load { inspect($0, $1) }
+        (items, unreadableFiles, newerItems) = files.load { inspect($0, $1) }
         onEvent?(.changed)
     }
 
@@ -56,6 +58,9 @@ public class ItemStore<Item: StoredItem> {
         items = ItemFiles.sorted(items)
         onEvent?(.changed)
     }
+
+    /// Soubory, které nejde přečíst, protože jsou poškozené.
+    public var damagedFiles: [String] { unreadableFiles.filter { newerItems.isDisjoint(with: ItemFiles<Item>.ids(of: [$0])) } }
 
     /// Čemu patří soubory, které nejde přečíst. Do takových se nesmí zapisovat.
     var unreadableIDs: Set<UUID> { ItemFiles<Item>.ids(of: unreadableFiles) }

@@ -18,6 +18,8 @@ public sealed record HeaderRow(SectionKind Kind, string Title, Folder? Folder, i
     public Folder? Look => Kind == SectionKind.Favorites ? FavoritesLook : Folder;
     public string Chevron => IsExpanded ? Glyphs.Expanded : Glyphs.Collapsed;
     public Thickness Indent => new((Level - 1) * 20, 0, 0, 0);
+    /// <inheritdoc cref="ProfileRow.GripVisibility"/>
+    public Visibility GripVisibility => Kind == SectionKind.Folder ? Visibility.Visible : Visibility.Hidden;
 
     /// <summary>Tentýž oddíl, i když se mezitím změnil jeho obsah.</summary>
     internal bool IsSame(HeaderRow other) => Kind == other.Kind && Folder?.Id == other.Folder?.Id;
@@ -33,7 +35,9 @@ public sealed record HeaderRow(SectionKind Kind, string Title, Folder? Folder, i
 /// <param name="Username">Účet, který opravdu platí, tedy i z přístupových údajů.</param>
 /// <param name="Level">Úroveň složky, ve které je; 0 v seznamu bez záhlaví.</param>
 /// <param name="Folder">Složka, ve které je vidět.</param>
-public sealed record ProfileRow(ConnectionProfile Profile, string Username, bool IsConnected, int Level, Guid? Folder, bool IsInFavorites)
+/// <param name="IsInFavorites">Je v oddílu Oblíbené, ve filtru nebo ve výsledku hledání, tedy podle názvu a mimo pořadí své složky.</param>
+/// <param name="Path">Názvy složek ve výsledku hledání, kde záhlaví nejsou.</param>
+public sealed record ProfileRow(ConnectionProfile Profile, string Username, bool IsConnected, int Level, Guid? Folder, bool IsInFavorites, string Path = "")
 {
     public Thickness Indent => new(Level == 0 ? 4 : 8 + Level * 20, 4, 4, 4);
     public string Title => Profile.DisplayName;
@@ -41,25 +45,29 @@ public sealed record ProfileRow(ConnectionProfile Profile, string Username, bool
     {
         get
         {
-            var server = Profile.Port == Profile.Kind.DefaultPort() ? Profile.Host : Profile.Endpoint.ToString();
-            var text = Username.Length == 0 ? server : $"{Username} na {server}";
-            return Profile.UsesTunnel ? text + " přes SSH tunel" : text;
+            var text = Username.Length == 0 ? Profile.Address : $"{Username} na {Profile.Address}";
+            if (Profile.UsesTunnel) text += " přes SSH tunel";
+            // Vlastní ikona už neříká, čím se připojuje.
+            if (Profile.KnownIcon is not null) text += $" · {Profile.Kind.Title()}";
+            return Path.Length == 0 ? text : $"{text} · {Path}";
         }
     }
     public string Note => Texts.Limitation(Profile) is null ? "" : "Tunel zatím umí jen aplikace pro Apple";
     public Visibility NoteVisibility => Note.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
     public Visibility StarVisibility => Profile.IsFavorite ? Visibility.Visible : Visibility.Collapsed;
     public string Status => IsConnected ? "Připojeno" : "";
-    public string Glyph => Glyphs.Of(Profile.Kind);
+    /// <summary>Kde se pořadí měnit nedá, úchyt není, ale místo po něm zůstane, aby řádky lícovaly.</summary>
+    public Visibility GripVisibility => IsInFavorites ? Visibility.Hidden : Visibility.Visible;
 
     /// <summary>Tohle přečte čtečka obrazovky.</summary>
-    public override string ToString() => string.Join(", ", new[] { Title, Profile.Kind.Title(), Detail, Note, Profile.IsFavorite ? "oblíbené" : "", Status }.Where(part => part.Length > 0));
+    public override string ToString() => string.Join(", ", new[] { Title, Profile.KnownIcon is null ? Profile.Kind.Title() : "", Detail, Note, Profile.IsFavorite ? "oblíbené" : "", Status }.Where(part => part.Length > 0));
 }
 
 /// <summary>Obsah seznamu připojení.</summary>
 internal static class LibraryRows
 {
-    public static List<object> Of(App app)
+    /// <param name="search">Hledaný text; prázdný ukáže celý seznam.</param>
+    public static List<object> Of(App app, string search)
     {
         var tree = app.Library.Tree;
         var settings = app.Settings;
@@ -67,6 +75,9 @@ internal static class LibraryRows
         ProfileRow Row(ConnectionProfile profile, int level, bool isInFavorites) =>
             new(profile, app.Logins.Resolve(profile).Username, app.IsConnected(profile.Id), level, tree.FolderOf(profile)?.Folder.Id, isInFavorites);
 
+        // Hledá se ve všech, i když jsou jinak vidět jen oblíbená.
+        if (search.Length > 0)
+            return [.. tree.Search(search).Select(profile => Row(profile, 0, true) with { Path = tree.FolderOf(profile) is { } node ? FolderChoices.Path(tree, node) : "" })];
         if (settings.ShowsOnlyFavorites) return [.. tree.Favorites.Select(profile => Row(profile, 0, true))];
 
         List<object> rows = [];

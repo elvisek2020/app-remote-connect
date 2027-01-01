@@ -296,6 +296,60 @@ public sealed class TerminalTests(Xunit.Abstractions.ITestOutputHelper log)
         Assert.Equal("celé\r\n", await shell.RunAsync("echo celé"));
     }
 
+    // Pokračování v tmux
+
+    /// <summary>Počká, až příkaz v kontejneru vypíše, co má.</summary>
+    private static async Task Until(string expected, string command)
+    {
+        var output = "";
+        for (var attempt = 0; attempt < 100; attempt++)
+        {
+            output = Live.InContainer("sh", "-c", $"{command} 2>/dev/null || true").Trim();
+            if (output == expected) return;
+            await Task.Delay(100);
+        }
+        Assert.Fail($"Nedočkal jsem se „{expected}“, naposledy „{output}“.");
+    }
+
+    private const string Sessions = "su tester -c 'tmux list-sessions -F \"#{session_name} #{session_attached}\"'";
+
+    [LiveFact]
+    public async Task TmuxContinuesWhereItStopped()
+    {
+        var profile = Live.Profile() with { Tmux = "zkouska-1" };
+        try
+        {
+            await using (var first = new Shell(await _machine.OpenAsync(profile)))
+            {
+                await Until("zkouska-1 1", Sessions);
+                Assert.Equal((null, true), (first.Session.Notice, first.Session.IsInTmux));
+                first.Type("ZNAK=stejny; echo \"$ZNAK\" > /tmp/prvni\n");
+                await Until("stejny", "cat /tmp/prvni");
+            }
+            await Until("zkouska-1 0", Sessions);
+            await using var second = new Shell(await _machine.OpenAsync(profile));
+            await Until("zkouska-1 1", Sessions);
+            second.Type("echo \"$ZNAK\" > /tmp/druhy\n");
+            await Until("stejny", "cat /tmp/druhy");
+            // Konec shellu v tmux je řádný konec terminálu.
+            second.Type("exit\n");
+            Assert.Null((await second.ToEndAsync()).Loss);
+        }
+        finally { Live.InContainer("sh", "-c", "pkill -u tester tmux; rm -f /tmp/prvni /tmp/druhy; true"); }
+    }
+
+    [LiveFact]
+    public async Task WithoutTmuxAnOrdinaryTerminalOpens()
+    {
+        using var server = new Live.SpecialServer("SetEnv=PATH=/nikde");
+        await using var shell = new Shell(await _machine.OpenAsync(Live.Profile(port: Live.SpecialPort) with { Tmux = TmuxSession.StandardName }));
+        await shell.ThroughAsync("Na serveru není tmux, otevírám běžný terminál.");
+        shell.Type("echo ho''tovo\n");
+        await shell.ThroughAsync("hotovo");
+        shell.Type("exit\n");
+        Assert.Null((await shell.ToEndAsync()).Loss);
+    }
+
     // Konec spojení
 
     [LiveFact]
@@ -434,10 +488,16 @@ public sealed class TerminalTests(Xunit.Abstractions.ITestOutputHelper log)
         silent.Start();
         using var half = new TcpListener(IPAddress.Loopback, 0);
         half.Start();
+        // Spojení se musí držet, jinak ho úklid paměti zavře uprostřed zkoušky.
+        List<TcpClient> greeted = [];
         _ = Task.Run(async () =>
         {
             // Pozdraví a pak mlčí.
-            while (true) await (await half.AcceptTcpClientAsync()).GetStream().WriteAsync("SSH-2.0-ticho\r\n"u8.ToArray());
+            while (true)
+            {
+                greeted.Add(await half.AcceptTcpClientAsync());
+                await greeted[^1].GetStream().WriteAsync("SSH-2.0-ticho\r\n"u8.ToArray());
+            }
         });
         await using (await _machine.ShellAsync(Live.Profile(port: Live.OddPort) with { Username = "nic" }, false)) { }
         _machine.Answers.Password = _ => "heslo";
@@ -468,6 +528,7 @@ public sealed class TerminalTests(Xunit.Abstractions.ITestOutputHelper log)
         early.Cancel();
         Assert.Equal(FailureKind.Cancelled, (await _machine.FailAsync(cancellation: early.Token)).Kind);
         await ThreadsReturnTo(threads);
+        GC.KeepAlive(greeted);
     }
 
     [LiveFact]
@@ -494,7 +555,7 @@ public sealed class TerminalTests(Xunit.Abstractions.ITestOutputHelper log)
         Assert.Equal(FailureKind.Unreachable, (await _machine.FailAsync(Live.Profile(port: port))).Kind);
         Assert.Equal(FailureKind.Unreachable, (await _machine.FailAsync(Live.Profile() with { Host = "neexistuje.invalid" })).Kind);
 
-        _machine.Timeouts = new(TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(12));
+        _machine.Timeouts = SshTimeouts.Standard with { Connect = TimeSpan.FromSeconds(1), Answer = TimeSpan.FromSeconds(1) };
         using var silent = new TcpListener(IPAddress.Loopback, port);
         silent.Start();
         Assert.Equal(FailureKind.TimedOut, (await _machine.FailAsync(Live.Profile(port: port))).Kind);

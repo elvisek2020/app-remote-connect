@@ -31,7 +31,7 @@ SLICES=(
     "ios|ios64-xcrun|iphoneos|-mios-version-min=$DEPLOYMENT"
     "ios-simulator|iossimulator-arm64-xcrun|iphonesimulator|-mios-simulator-version-min=$DEPLOYMENT"
 )
-# No visionOS slice: OpenSSL 3.6 has no configuration for it, and its iOS ones reject the SDK.
+# No visionOS slice: OpenSSL 3.5 has no configuration for it, and its iOS ones reject the SDK.
 # Features this project has no use for: fewer features, less code parsing untrusted input.
 OPTIONS=(no-shared no-tests no-apps no-docs no-engine no-dso no-async no-ui-console no-comp no-ssl3 no-dtls no-srp no-psk no-idea no-rc5 no-md2 no-mdc2 no-whirlpool no-sm2 no-sm3 no-sm4 no-gost no-zlib)
 # Where the library looks for its configuration and modules at run time. RemoteApps: an empty system

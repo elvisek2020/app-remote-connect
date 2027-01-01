@@ -1,9 +1,23 @@
+# RemoteApps: upravená kopie, viz ../README.md.
 [package]
 name = "ironrdp-egfx-native"
 version = "0.3.0"
 edition = "2024"
-publish = false
-description = "RemoteApps: náhrada bez dekodéru H.264, viz ../README.md."
+rust-version = "1.94"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/Devolutions/IronRDP"
+authors = ["Devolutions Inc. <infos@devolutions.net>", "Teleport <goteleport.com>"]
+description = "Native H.264 decoders for the IronRDP graphics and video channels"
+
+[lib]
+doctest = false
 
 [target.'cfg(windows)'.dependencies]
 ironrdp-egfx = "0.6.0"
+tracing = { version = "0.1", features = ["log"] }
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Media_MediaFoundation",
+    "Win32_System_Com",
+    "Win32_System_LibraryLoader",
+] }

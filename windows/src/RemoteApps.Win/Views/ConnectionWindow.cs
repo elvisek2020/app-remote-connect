@@ -1,23 +1,34 @@
 using System.Windows;
 using System.Windows.Automation.Peers;
+using System.Windows.Controls;
+using System.Windows.Threading;
 using RemoteApps.Kit;
 using Rfb.Core.Desktop;
 
 namespace RemoteApps.Win.Views;
 
-/// <summary>Co mají společné okno s plochou a okno terminálu: jedno připojení, jeho stav, otázky a sdělení.</summary>
+/// <summary>Co mají společné okno s plochou, okno terminálu a okno se soubory: jedno připojení, jeho stav, otázky a sdělení.</summary>
 public abstract class ConnectionWindow : Window
 {
     private StatusCard _card = null!;
     private NoticeBar _notice = null!;
+    private Button _save = null!;
+    /// <summary>„Server se neověřuje“.</summary>
+    private UIElement _unchecked = null!;
+    /// <summary>Obraz, terminál nebo soubory.</summary>
+    private UIElement _output = null!;
     private IRemoteConnection _connection = null!;
+    private bool _hasConnected;
+    /// <summary>Zavřít se má bez otázky na rozdělanou práci.</summary>
+    private protected bool IsClosingForSure { get; private set; }
     /// <summary>Co má dostat fokus, až uživatel do okna přejde.</summary>
     private UIElement? _pendingFocus;
 
     /// <summary>Potomek volá na konci konstruktoru, až má všechny prvky.</summary>
-    private protected void Start(ConnectionProfile profile, StatusCard card, NoticeBar notice)
+    private protected void Start(ConnectionProfile profile, StatusCard card, NoticeBar notice, Button save, UIElement uncheckedMark, UIElement output)
     {
-        (_card, _notice) = (card, notice);
+        (_card, _notice, _save, _unchecked, _output) = (card, notice, save, uncheckedMark, output);
+        save.Click += (_, _) => Save();
         card.RetryRequested += Connect;
         card.CloseRequested += Close;
         card.FocusRequested += FocusWhenActive;
@@ -43,6 +54,7 @@ public abstract class ConnectionWindow : Window
         _connection.Notice += OnNotice;
         _connection.Login.PendingChanged += ShowState;
         Title = profile.DisplayName;
+        _unchecked.Visibility = profile.SkipsServerCheck ? Visibility.Visible : Visibility.Collapsed;
         ShowState();
     }
 
@@ -58,7 +70,8 @@ public abstract class ConnectionWindow : Window
     internal virtual void Connect()
     {
         if (IsBusy) return;
-        if (App.Current.Find(Profile.Id) is { } latest && latest != Profile)
+        // Přesun v seznamu nebo jiná ikona nejsou důvod otevřené připojení vyměnit.
+        if (App.Current.Find(Profile.Id) is { } latest && (!latest.ConnectsLike(Profile) || Login.IsTemporary))
         {
             if (latest.Kind != Profile.Kind)
             {
@@ -71,6 +84,13 @@ public abstract class ConnectionWindow : Window
         _connection.Connect();
     }
 
+    /// <summary>Zavře okno, i když v něm něco běží; uživatel už s tím souhlasil jinde.</summary>
+    internal void CloseWithoutAsking()
+    {
+        IsClosingForSure = true;
+        Close();
+    }
+
     protected override void OnClosed(EventArgs e)
     {
         base.OnClosed(e);
@@ -81,7 +101,24 @@ public abstract class ConnectionWindow : Window
 
     private protected virtual void OnStateChanged(SessionState state) => ShowState();
 
-    private protected virtual void ShowState() => _card.Show(_connection);
+    private protected virtual void ShowState()
+    {
+        _hasConnected |= _connection.State is SessionState.Connected;
+        _save.Visibility = Login.IsTemporary && _hasConnected && App.Current.Find(Profile.Id) is null ? Visibility.Visible : Visibility.Collapsed;
+        _card.Show(_connection);
+    }
+
+    /// <summary>Přidá rychlé připojení do seznamu. Relace běží dál a heslo se neuloží ani teď.</summary>
+    private void Save()
+    {
+        if (new ProfileEditor(Profile, isNew: true) { Owner = this }.ShowDialog() == true)
+        {
+            ShowState();
+            _notice.Show("Připojení je v seznamu. Heslo zadáš při dalším připojení.");
+        }
+        // Až si fokus vezme tlačítko, které okno otevřelo.
+        Dispatcher.BeginInvoke(DispatcherPriority.Input, () => { if (_connection.State is SessionState.Connected) FocusWhenActive(_output); });
+    }
 
     // Sdělení
 

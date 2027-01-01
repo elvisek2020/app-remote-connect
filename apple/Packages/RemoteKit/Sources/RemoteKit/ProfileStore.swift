@@ -18,6 +18,13 @@ public final class ProfileStore: ItemStore<ConnectionProfile> {
 
     override func inspect(_ item: ConnectionProfile, _ data: Data) { oldTunnels[item.id] = OldTunnel.find(in: data) }
 
+    override func checked(_ item: ConnectionProfile) throws -> ConnectionProfile {
+        let profile = item.normalized()
+        // Takový soubor by aplikace příště nepřečetla.
+        guard profile.kind != .web || profile.webLink != nil else { throw ProfileStoreError.link }
+        return profile
+    }
+
     override func write(_ item: ConnectionProfile, modified: Date?) throws {
         try super.write(item, modified: modified)
         oldTunnels[item.id] = nil

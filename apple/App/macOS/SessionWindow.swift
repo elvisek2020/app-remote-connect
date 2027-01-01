@@ -8,6 +8,8 @@ struct SessionWindow: View {
     @Environment(\.dismiss) private var dismiss
     let id: UUID
     @AppStorage(TerminalFont.key) private var fontSize = TerminalFont.standard
+    @Environment(\.openWindow) private var openWindow
+    @State private var asksForCurtain = false
     /// Vždy ta relace, kterou drží aplikace, aby zavření okna ukončilo právě ji.
     private var session: (any RemoteConnection)? { app.sessions[id] }
     private var desktop: SessionModel? { session as? SessionModel }
@@ -16,7 +18,10 @@ struct SessionWindow: View {
     var body: some View {
         ZStack {
             Color.black
-            if let desktop { MacSurface(session: desktop).id(ObjectIdentifier(desktop)) }
+            if let desktop {
+                MacSurface(session: desktop).id(ObjectIdentifier(desktop))
+                    .overlay(alignment: .bottomLeading) { PictureMeterLabel(session: desktop).id(ObjectIdentifier(desktop)) }
+            }
             if let terminal {
                 TerminalSurface(session: terminal, fontSize: fontSize) { app.pasteboard.setPlainText($0) }
                     .id(ObjectIdentifier(terminal))
@@ -28,14 +33,21 @@ struct SessionWindow: View {
             }
         }
         .navigationTitle(terminal?.title ?? desktop?.info?.remoteName ?? session?.profile.displayName ?? "Relace")
+        .navigationSubtitle(session?.skipsServerCheck == true ? ServerCheckText.state : desktop?.curtain == .raised ? "Obrazovka Macu je zakrytá" : "")
         .toolbar {
+            if let session, app.canAddToList(session) { ToolbarItem { AddToListButton(session: session) } }
             if let desktop, desktop.phase == .connected { controls(desktop) }
-            if terminal != nil { ToolbarItemGroup { FontSizeButtons() } }
+            if terminal != nil {
+                ToolbarItemGroup {
+                    FontSizeButtons()
+                    Button("Soubory", systemImage: "externaldrive", action: openFiles).help("Soubory na serveru")
+                }
+            }
         }
-        .sheet(item: .constant(session?.pendingPrompt)) { pending in
-            if let session { PromptSheet(session: session, prompt: pending.prompt) }
-        }
+        .prompts(of: session)
         .noticeAlert(session)
+        .curtainAlert(desktop, isPresented: $asksForCurtain)
+        .confirmsEndingTransfers(desktop?.macFiles.transfers, toMac: true)
         .onAppear { app.session(for: id)?.connect() }
         .onChange(of: session == nil) { if session == nil { dismiss() } }
         .onDisappear { app.closeSession(id) }
@@ -50,6 +62,14 @@ struct SessionWindow: View {
             .pickerStyle(.segmented)
             if session.layout.displays.count > 1 { DisplayMenu(session: session) }
             ShortcutMenu(session: session)
+            if session.profile.kind == .macScreenSharing {
+                Menu("Mac", systemImage: "ellipsis") { MacMenuItems(session: session, openFiles: openFiles) { asksForCurtain = true } }.help("Soubory, zakrytí obrazovky a menší obraz")
+            }
         }
+    }
+
+    private func openFiles() {
+        if terminal != nil { app.files(for: id)?.connect() }
+        openWindow(id: FilesWindow.group, value: id)
     }
 }

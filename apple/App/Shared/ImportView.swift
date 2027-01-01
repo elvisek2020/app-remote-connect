@@ -21,6 +21,8 @@ struct ImportView: View {
     private static let listed = 12
     /// Cizí soubor se nesmí dostat k heslu, které už tu je.
     private static let withoutLogin = "Bez přístupových údajů, zůstane jen jméno"
+    /// Neověřovat server soubor zapnout nesmí.
+    private static let checkedAgain = "Server se u nich bude ověřovat, volba Neověřovat server se neimportuje"
 
     var body: some View {
         FormSheet(title: "Import připojení", height: preview == nil && result == nil ? nil : 440, cancel: result == nil ? { dismiss() } : nil, confirm: confirm) {
@@ -72,6 +74,7 @@ struct ImportView: View {
             count("SSH klíče", preview.keyCount)
             if preview.withoutKeyCount > 0 { count("Bez svého SSH klíče, přihlásí se heslem", preview.withoutKeyCount) }
             if preview.withoutLoginCount > 0 { count(Self.withoutLogin, preview.withoutLoginCount) }
+            if preview.checkedAgainCount > 0 { count(Self.checkedAgain, preview.checkedAgainCount) }
         } header: {
             Text("Spolu s nimi")
         } footer: {
@@ -103,6 +106,7 @@ struct ImportView: View {
                 count("SSH klíče", result.keys)
                 if result.withoutKey > 0 { count("Bez svého SSH klíče, přihlásí se heslem", result.withoutKey) }
                 if result.withoutLogin > 0 { count(Self.withoutLogin, result.withoutLogin) }
+                if result.checkedAgain > 0 { count(Self.checkedAgain, result.checkedAgain) }
             } footer: {
                 Text("Při prvním připojení přes SSH nebo Remote Desktop ověříš otisk znovu.")
             }
@@ -132,7 +136,7 @@ struct ImportView: View {
     private func list(_ title: String, _ profiles: [ConnectionProfile]) -> some View {
         Section("\(title): \(profiles.count)") {
             ForEach(profiles.prefix(Self.listed)) { profile in
-                Label(profile.displayName, systemImage: profile.kind.symbol).lineLimit(1)
+                Label(profile.displayName, systemImage: profile.symbol).lineLimit(1)
             }
             if profiles.count > Self.listed { Text("a další (\(profiles.count - Self.listed))").foregroundStyle(.secondary) }
         }

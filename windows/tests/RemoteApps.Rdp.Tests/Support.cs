@@ -82,10 +82,11 @@ internal static class Live
     private static ushort Number(string name) => ushort.TryParse(Environment.GetEnvironmentVariable(name), out var value) ? value : (ushort)0;
 
     public static Task<IDesktopSession> ConnectAsync(
-        Prompts? prompts = null, IKnownServers? servers = null, ushort? port = null, IProgress<ConnectionPhase>? progress = null, CancellationToken cancellation = default) =>
+        Prompts? prompts = null, IKnownServers? servers = null, ushort? port = null, IProgress<ConnectionPhase>? progress = null, CancellationToken cancellation = default,
+        bool skipsServerCheck = false, RdpPreferences? preferences = null) =>
         RdpConnector.ConnectAsync(
-            new(new() { Kind = ProfileKind.Windows, Host = "127.0.0.1", Port = port ?? Port }, prompts ?? new(), new(Size, 100), 0x409),
-            servers ?? new InMemoryKnownServers(), progress ?? new Phases(), cancellation);
+            new(new() { Kind = ProfileKind.Windows, Host = "127.0.0.1", Port = port ?? Port, SkipsServerCheck = skipsServerCheck }, prompts ?? new(), new(Size, 100), 0x409),
+            servers ?? new InMemoryKnownServers(), preferences ?? new(), progress ?? new Phases(), cancellation);
 
     public static async Task<FailureKind> FailureAsync(Task<IDesktopSession> connecting) =>
         (await Assert.ThrowsAsync<ConnectionFailedException>(() => connecting)).Kind;

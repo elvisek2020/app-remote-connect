@@ -23,6 +23,7 @@ if [[ "${1:-}" == mac ]]; then
         -derivedDataPath "$DATA" "${NUMBERS[@]}" -allowProvisioningUpdates -allowProvisioningDeviceRegistration >"$WORK/build.log" 2>&1 ||
         { grep -E "error: " "$WORK/build.log" | sort -u >&2 || tail -20 "$WORK/build.log" >&2; exit 1; }
     codesign --verify --deep --strict "$APP" || { echo "Podpis sestavené aplikace nesedí, nic se nenahrálo." >&2; exit 1; }
+    python3 -I signature.py "$APP" || true
     ditto "$APP" "$TARGET.new" && rm -rf "$TARGET" && mv "$TARGET.new" "$TARGET"
     open "$TARGET"
     echo "RemoteApps $VERSION je ve složce Aplikace a běží."
@@ -71,6 +72,8 @@ xcodebuild build -project RemoteApps.xcodeproj -scheme RemoteApps -configuration
     { grep -E "error: " "$WORK/build.log" | sort -u >&2 || tail -20 "$WORK/build.log" >&2; exit 1; }
 
 codesign --verify --deep --strict "$APP" || { echo "Podpis sestavené aplikace nesedí, nic se nenahrálo." >&2; exit 1; }
+# Bez týmu v apple/Local.xcconfig profil není a platnost nejde zjistit. Nahrání to nebrání.
+python3 -I signature.py "$APP" || true
 
 echo "==> Nahrávám"
 xcrun devicectl device install app --device "$udid" "$APP" >"$WORK/install.log" 2>&1 ||

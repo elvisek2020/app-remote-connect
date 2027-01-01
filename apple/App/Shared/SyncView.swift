@@ -10,6 +10,7 @@ struct SyncView: View {
             Section {
                 Toggle("Synchronizovat přes iCloud", isOn: .init(get: { app.sync.isEnabled }, set: { app.sync.setEnabled($0) }))
                 if let status = SyncStatus(app.sync) { SyncStatusLabel(status: status) }
+                if let newer = app.sync.newerItemsText { NewerItemsLabel(text: newer) }
                 if app.sync.state == .accountChanged {
                     Button("Spojit s tímto účtem") { app.sync.confirmAccount() }
                 }
@@ -34,6 +35,13 @@ struct SyncStatusLabel: View {
     var body: some View {
         Label { Text(status.text).font(.callout) } icon: { Image(systemName: status.symbol).foregroundStyle(status.isProblem ? .orange : .green) }
     }
+}
+
+/// Položky, které uložila novější verze aplikace. Tahle je neukáže ani nepřepíše.
+struct NewerItemsLabel: View {
+    let text: String
+
+    var body: some View { Label { Text(text).font(.callout) } icon: { Image(systemName: "arrow.up.circle").foregroundStyle(.orange) } }
 }
 
 /// Stav synchronizace slovy.

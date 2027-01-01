@@ -128,17 +128,30 @@ public final class LocalSSHServer: @unchecked Sendable {
     /// Private keys by name: "ed25519", "ecdsa", "rsa", "ed25519-passphrase" (passphrase "open sesame"),
     /// and "stranger", which is not authorized.
     public private(set) var keys: [String: Data] = [:]
-    public private(set) var hostFingerprint = ""
+    public private(set) var hostFingerprints: [String: String] = [:]
+    public var hostFingerprint: String { hostFingerprints["ed25519"] ?? "" }
 
-    public init() throws {
+    /// RemoteApps: `hostKeys` are the kinds of key the server has, `certified` adds a certificate to each,
+    /// and `options` are more lines of its configuration.
+    public init(hostKeys: [String] = ["ed25519"], certified: Bool = false, options: String = "") throws {
         directory = FileManager.default.temporaryDirectory.appending(path: "swiftssh2-\(UUID().uuidString.prefix(8))")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         port = freePort()
 
         func path(_ name: String) -> String { directory.appending(path: name).path }
-        try runTool("/usr/bin/ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-f", path("host")])
-        // "256 SHA256:… comment (ED25519)"
-        hostFingerprint = try runTool("/usr/bin/ssh-keygen", ["-lf", path("host.pub")]).split(separator: " ")[1].description
+        var hostKeyLines = ""
+        for kind in hostKeys {
+            let name = "host_\(kind)"
+            try runTool("/usr/bin/ssh-keygen", ["-q", "-t", kind, "-N", "", "-f", path(name)])
+            // "256 SHA256:… comment (ED25519)"
+            hostFingerprints[kind] = try runTool("/usr/bin/ssh-keygen", ["-lf", path(name + ".pub")]).split(separator: " ")[1].description
+            hostKeyLines += "HostKey \(path(name))\n"
+            if certified {
+                // Signed by itself: the client has nothing to check the signer against anyway.
+                try runTool("/usr/bin/ssh-keygen", ["-q", "-s", path(name), "-h", "-I", "test", path(name + ".pub")])
+                hostKeyLines += "HostCertificate \(path(name + "-cert.pub"))\n"
+            }
+        }
 
         var authorized = ""
         for (name, arguments, passphrase) in [
@@ -159,7 +172,7 @@ public final class LocalSSHServer: @unchecked Sendable {
         let configuration = """
         Port \(port)
         ListenAddress 127.0.0.1
-        HostKey \(path("host"))
+        \(hostKeyLines)
         PidFile \(path("sshd.pid"))
         AuthorizedKeysFile \(path("authorized_keys"))
         StrictModes no
@@ -176,6 +189,7 @@ public final class LocalSSHServer: @unchecked Sendable {
         # drop some at random; tests on a slow machine get there.
         PerSourcePenalties no
         MaxStartups 100
+        \(options)
         """
         try configuration.write(toFile: path("sshd_config"), atomically: true, encoding: .utf8)
 

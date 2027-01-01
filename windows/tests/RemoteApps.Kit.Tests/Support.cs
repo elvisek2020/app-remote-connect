@@ -25,6 +25,13 @@ internal sealed class TestUi : SynchronizationContext
         }
     }
 
+    /// <summary>Pokračování po `await` mají chodit sem jako ve skutečném okně. Xunit si po testu vrátí svoje.</summary>
+    public TestUi Install()
+    {
+        SetSynchronizationContext(this);
+        return this;
+    }
+
     /// <summary>Zablokuje vlákno rozhraní, jako to dělá aplikace při ukončení. False znamená uváznutí.</summary>
     public static bool Block(Task task) => task.Wait(5000);
 
@@ -112,6 +119,7 @@ internal class FakeSession(SessionInfo? info = null) : IDesktopSession
     public SessionInfo Info { get; } = info ?? new("Mac", new("mac.local", 5900), true, true, "SRP");
     public DesktopLayout Layout { get; set; } = new(1, new(100, 50), [First], [First]);
     public CursorState Cursor { get; set; } = new(null, true);
+    public PictureStatistics Statistics { get; set; }
     public Task<SessionEnd> Completion => End.Task;
 
     public event Action<DesktopLayout>? LayoutChanged;
@@ -166,6 +174,7 @@ internal sealed class FakeTerminal : ITerminalSession
     public int ReadBytes;
     public string? UnlockedPassphrase { get; init; }
     public string? Notice { get; init; }
+    public bool IsInTmux { get; init; }
 
     public void Print(string text) => Print(Encoding.UTF8.GetBytes(text));
     public void Print(byte[] data) => _output.Writer.TryWrite(data);

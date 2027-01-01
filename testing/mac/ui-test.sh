@@ -18,9 +18,10 @@ for device in "${devices[@]}"; do
     id="$(xcrun simctl create "RemoteApps test" "$device")" || exit 1
     simulators+=("$id"); xcrun simctl boot "$id"
 done
-(cd ../../apple && { [[ -d RemoteApps.xcodeproj ]] || xcodegen generate; } && xcodebuild build-for-testing -project RemoteApps.xcodeproj -scheme iOSUITests \
+# Projekt není v gitu. Ten starý by o nových souborech nevěděl.
+(cd ../../apple && xcodegen generate --quiet && xcodebuild build-for-testing -project RemoteApps.xcodeproj -scheme iOSUITests \
     -destination "generic/platform=iOS Simulator" ARCHS=arm64 -derivedDataPath "$DATA" CODE_SIGN_IDENTITY=-) >"$WORK/build.log" 2>&1 ||
-    { grep -E "error: " "$WORK/build.log" | sort -u >&2; exit 1; }
+    { grep -E "error: " "$WORK/build.log" | sort -u >&2 || tail -20 "$WORK/build.log" >&2; exit 1; }
 
 run() { # pořadí
     local id="${simulators[$1]}" log="$WORK/$1.log" started line code=0

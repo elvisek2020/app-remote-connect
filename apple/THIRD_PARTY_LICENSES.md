@@ -5,20 +5,20 @@ Co cizího je v RemoteApps pro Mac, iPhone a iPad. Soubor vyrábí `apple/licens
 | Součást | Verze | Licence | Použití |
 |---|---|---|---|
 | Marionette | 1.0.2 | Apache-2.0 | Sdílení obrazovky Macu, obraz a spojení |
-| OpenSSL | 3.6.5 | Apache-2.0 | šifrování pro SSH |
-| libssh2 | 1.11.1_DEV | BSD-3-Clause | SSH |
+| OpenSSL | 3.5.10 | Apache-2.0 | šifrování pro SSH |
+| libssh2 | 1.11.2_DEV | BSD-3-Clause | SSH |
 | libsrtp | 2.8.2 | BSD-3-Clause | šifrování obrazu z Macu |
 | BigInt | 5.7.0 | MIT | přihlášení k Macu |
 | SwiftTerm | 1.99.6 | MIT | terminál |
 | Rust, standardní knihovna |  | MIT | Vzdálená plocha (RDP) |
-| Knihovny v Rustu, hlavně IronRDP | 298 knihoven | MIT, Apache-2.0, BSD, ISC a další volné | Vzdálená plocha (RDP) |
+| Knihovny v Rustu, hlavně IronRDP | 302 knihoven | MIT, Apache-2.0, BSD, ISC a další volné | Vzdálená plocha (RDP) |
 
 Plná znění licencí následují.
 
 ## Marionette 1.0.2
 
 ````text
-Balíčky z Marionette (Turing Software, LLC) jsou převzaté s vlastními úpravami, které popisuje vendor/marionette/UPSTREAM.md. Soubor NOTICE níže patří k celému původnímu projektu; LibVNCServer ani jiný kód pod GPL v aplikaci není.
+Balíčky z Marionette (Turing Software, LLC) jsou převzaté s vlastními úpravami, které popisuje vendor/marionette/UPSTREAM.md. Soubor NOTICE níže patří k celému původnímu projektu; LibVNCServer ani jiný kód pod GPL v aplikaci není. Knihovna libssh2 je proti údaji v NOTICE upravená podle vendor/marionette/Patches/libssh2.patch.
 
 Marionette
 Copyright © 2026 Turing Software, LLC
@@ -244,7 +244,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    END OF TERMS AND CONDITIONS
 ````
 
-## OpenSSL 3.6.5
+## OpenSSL 3.5.10
 
 ````text
 Copyright (c) 1998-2026 The OpenSSL Project Authors
@@ -427,7 +427,7 @@ Copyright (c) 1998-2026 The OpenSSL Project Authors
    END OF TERMS AND CONDITIONS
 ````
 
-## libssh2 1.11.1_DEV
+## libssh2 1.11.2_DEV
 
 ````text
 /* Copyright (C) 2004-2007 Sara Golemon <sarag@libssh2.org>
@@ -440,38 +440,31 @@ Copyright (c) 1998-2026 The OpenSSL Project Authors
  * Copyright (C) 2015 Microsoft Corp.
  * All rights reserved.
  *
- * Redistribution and use in source and binary forms,
- * with or without modification, are permitted provided
- * that the following conditions are met:
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions are met:
  *
- *   Redistributions of source code must retain the above
- *   copyright notice, this list of conditions and the
- *   following disclaimer.
+ * 1. Redistributions of source code must retain the above copyright notice,
+ *    this list of conditions and the following disclaimer.
  *
- *   Redistributions in binary form must reproduce the above
- *   copyright notice, this list of conditions and the following
- *   disclaimer in the documentation and/or other materials
- *   provided with the distribution.
+ * 2. Redistributions in binary form must reproduce the above copyright notice,
+ *    this list of conditions and the following disclaimer in the documentation
+ *    and/or other materials provided with the distribution.
  *
- *   Neither the name of the copyright holder nor the names
- *   of any other contributors may be used to endorse or
- *   promote products derived from this software without
- *   specific prior written permission.
+ * 3. Neither the name of the copyright holder nor the names of its
+ *    contributors may be used to endorse or promote products derived from this
+ *    software without specific prior written permission.
  *
- * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND
- * CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES,
- * INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES
- * OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
- * ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR
- * CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
- * SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING,
- * BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
- * SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
- * INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY,
- * WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
- * NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE
- * USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY
- * OF SUCH DAMAGE.
+ * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+ * AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ * ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+ * LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+ * CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+ * SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+ * INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+ * CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ * ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+ * POSSIBILITY OF SUCH DAMAGE.
  */
 ````
 
@@ -2466,7 +2459,7 @@ freely, subject to the following restrictions:
 ## Rust: knihovny s licencí MIT
 
 ````text
-adler2 2.0.1, anyhow 1.0.105, atomic-waker 1.1.2, group 0.14.0, ironrdp-async 0.14.0, ironrdp-bulk 0.2.0, ironrdp-cfg 0.5.0, ironrdp-client 0.3.0, ironrdp-cliprdr 0.10.0, ironrdp-cliprdr-format 0.3.1, ironrdp-cliprdr-native 0.10.0, ironrdp-connector 0.14.0, ironrdp-core 0.3.1, ironrdp-displaycontrol 0.12.0, ironrdp-dvc 0.11.0, ironrdp-echo 0.7.0, ironrdp-egfx 0.6.0, ironrdp-error 0.2.1, ironrdp-graphics 0.12.0, ironrdp-mstsgu 0.1.2, ironrdp-pdu 0.12.0, ironrdp-propertyset 0.1.1, ironrdp-rail 0.4.0, ironrdp-rdcleanpath 0.3.1, ironrdp-rdpei 0.4.0, ironrdp-rdpemsc 0.2.0, ironrdp-rdpsec 0.1.0, ironrdp-session 0.15.0, ironrdp-str 0.2.2, ironrdp-svc 0.11.0, ironrdp-tls 0.3.2, ironrdp-tokio 0.14.0, itoa 1.0.19, minimal-lexical 0.2.1, once_cell 1.21.4, picky 7.0.0-rc.31, picky-asn1 0.10.3, picky-asn1-der 0.5.9, picky-asn1-x509 0.16.2, picky-krb 0.13.3, pin-project-lite 0.2.19, rsa 0.10.0, rustc-hash 2.1.5, serde 1.0.230, serde_bytes 0.11.19, serde_core 1.0.230, serde_json 1.0.157, sspi 0.24.0, thiserror 1.0.69, thiserror 2.0.27, tinyvec 1.13.3, zmij 1.0.23
+adler2 2.0.1, anyhow 1.0.105, atomic-waker 1.1.2, group 0.14.0, ironrdp-async 0.14.0, ironrdp-bulk 0.2.0, ironrdp-cfg 0.5.0, ironrdp-client 0.3.0, ironrdp-cliprdr 0.10.0, ironrdp-cliprdr-format 0.3.1, ironrdp-cliprdr-native 0.10.0, ironrdp-connector 0.14.0, ironrdp-core 0.3.1, ironrdp-displaycontrol 0.12.0, ironrdp-dvc 0.11.0, ironrdp-echo 0.7.0, ironrdp-egfx 0.6.0, ironrdp-error 0.2.1, ironrdp-graphics 0.12.0, ironrdp-mstsgu 0.1.2, ironrdp-pdu 0.12.0, ironrdp-propertyset 0.1.1, ironrdp-rail 0.4.0, ironrdp-rdcleanpath 0.3.1, ironrdp-rdpdr 0.10.0, ironrdp-rdpdr-native 0.10.0, ironrdp-rdpei 0.4.0, ironrdp-rdpemsc 0.2.0, ironrdp-rdpsec 0.1.0, ironrdp-rdpsnd 0.12.0, ironrdp-session 0.15.0, ironrdp-str 0.2.2, ironrdp-svc 0.11.0, ironrdp-tls 0.3.2, ironrdp-tokio 0.14.0, itoa 1.0.19, minimal-lexical 0.2.1, once_cell 1.21.4, picky 7.0.0-rc.31, picky-asn1 0.10.3, picky-asn1-der 0.5.9, picky-asn1-x509 0.16.2, picky-krb 0.13.3, pin-project-lite 0.2.19, rsa 0.10.0, rustc-hash 2.1.5, serde 1.0.230, serde_bytes 0.11.19, serde_core 1.0.230, serde_json 1.0.157, sspi 0.24.0, thiserror 1.0.69, thiserror 2.0.27, tinyvec 1.13.3, zmij 1.0.23
 adler32furious 0.1.2
     Copyright 2026 adler32furious contributors
     Copyright 2016 Eric Biggers
@@ -2653,6 +2646,8 @@ miniz_oxide 0.8.9, miniz_oxide 0.9.1
     Copyright (c) 2017-2024 oyvindln
 mio 1.2.6
     Copyright (c) 2014 Carl Lerche and other MIO contributors
+nix 0.31.4
+    Copyright (c) 2015 Carl Lerche + nix-rust Authors
 nom 7.1.3
     Copyright (c) 2014-2019 Geoffroy Couprie
 num-conv 0.2.2

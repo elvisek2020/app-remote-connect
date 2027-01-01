@@ -383,6 +383,102 @@ public sealed class LibraryTests : IDisposable
         Assert.DoesNotContain(_library.Folders.Folders, folder => folder.Parent == folder.Id);
     }
 
+    // Hledání
+
+    private string[] Found(string text) => [.. _library.Tree.Search(text).Select(profile => profile.DisplayName)];
+
+    [Fact]
+    public void SearchingFindsEveryWordAnywhere()
+    {
+        AddFolder(1, "Práce"); AddFolder(2, "Účetní", 1); AddFolder(3, "Domov");
+        AddProfile(11, "Žluťoučký server", 2);
+        _library.Profiles.Save(AddProfile(12, "Mac 10", 3) with { Host = "mac.local", Port = 5901 });
+        _library.Profiles.Save(AddProfile(13, "Mac 2") with { Host = "192.0.2.7" });
+        _library.Profiles.Save(AddProfile(14, "") with { Kind = ProfileKind.Web, Url = "https://nas.local/Stav" });
+
+        Assert.Equal(["Žluťoučký server"], Found("ZLUTOUCKY"));
+        Assert.Equal(["Žluťoučký server"], Found("z\u030Cluťoučký"));
+        // Název, adresa i nadřazené složky, každé slovo klidně jinde.
+        Assert.Equal(["Žluťoučký server"], Found("  prace   ser "));
+        Assert.Equal(["Žluťoučký server"], Found("ucetni pc"));
+        Assert.Equal(["Mac 2", "Mac 10"], Found("mac"));
+        Assert.Equal(["Mac 10"], Found("mac :5901"));
+        Assert.Equal(["Mac 2"], Found("192.0.2"));
+        Assert.Equal(["nas.local"], Found("nas stav"));
+        Assert.Empty(Found("mac prace"));
+        // Konec názvu a začátek adresy nejsou jedno slovo.
+        Assert.Empty(Found("10mac"));
+        Assert.Empty(Found("   "));
+    }
+
+    // Údaje pro složku
+
+    [Fact]
+    public void ANewConnectionTakesWhatTheFolderAgreesOn()
+    {
+        AddFolder(1, "A"); AddFolder(2, "B", 1);
+        var firm = AddLogin(50, "Firma", "jana", "tajné");
+        var other = AddLogin(51, "Jiné", "petr");
+        Assert.Equal((Id(1), (Guid?)null), (_library.New(ProfileKind.Windows, Id(1)).Folder, _library.New(ProfileKind.Windows, Id(1)).Login));
+        AddProfile(11, "PC 1", 1, login: firm.Id); AddProfile(12, "PC 2", 1, login: firm.Id);
+        Assert.Equal(firm.Id, _library.New(ProfileKind.Windows, Id(1)).Login);
+        // Jiný druh, podsložka ani seznam bez složky se neptají.
+        Assert.Null(_library.New(ProfileKind.Ssh, Id(1)).Login);
+        Assert.Null(_library.New(ProfileKind.Windows, Id(2)).Login);
+        Assert.Null(_library.New(ProfileKind.Windows, null).Login);
+        Assert.Null(_library.New(ProfileKind.Web, Id(1)).Login);
+        AddProfile(13, "PC 3", 1, login: other.Id);
+        Assert.Null(_library.New(ProfileKind.Windows, Id(1)).Login);
+        _library.Profiles.Delete(Id(13));
+        AddProfile(14, "PC 4", 1);
+        Assert.Null(_library.New(ProfileKind.Windows, Id(1)).Login);
+        _library.Profiles.Delete(Id(14));
+        // Údaje, které tu nejsou, se nenabídnou.
+        _library.Logins.Delete(firm.Id);
+        Assert.Null(_library.New(ProfileKind.Windows, Id(1)).Login);
+    }
+
+    [Fact]
+    public void AFolderLoginGoesOnlyToTheChosenConnections()
+    {
+        AddFolder(1, "A"); AddFolder(2, "B", 1);
+        var firm = AddLogin(50, "Firma", "jana", "tajné");
+        AddProfile(11, "PC 1", 1, username: "petr"); AddProfile(12, "PC 2", 2); AddProfile(13, "Nevybrané", 1); AddProfile(14, "Jinde");
+        _library.Profiles.Save(AddProfile(15, "Odkaz", 1) with { Kind = ProfileKind.Web, Url = "https://pc/" });
+        foreach (var number in new[] { 11, 12, 13 }) _secrets.Save(Id(number), new(_library.Profiles.Find(Id(number))!.Username, "vlastní", "pc:3389"));
+        Assert.Equal([Id(12), Id(13), Id(15), Id(11)], _library.Tree.Find(Id(1))!.AllProfiles.Select(profile => profile.Id));
+
+        Assert.Empty(_library.Assign(firm, [Id(11), Id(12), Id(15), Id(99)]));
+        Assert.Equal([firm.Id, firm.Id, null, null, null], new[] { 11, 12, 13, 14, 15 }.Select(number => _library.Profiles.Find(Id(number))!.Login));
+        Assert.Equal("jana", _library.Profiles.Find(Id(11))!.Username);
+        // Heslo jiného účtu zmizelo, nevybrané připojení si nechalo svoje.
+        Assert.Null(_secrets.Load(Id(11)));
+        Assert.NotNull(_secrets.Load(Id(13)));
+
+        // Přesun údaje nemění, ani do složky, kde mají všichni jiné.
+        _library.Move(_library.Profiles.Find(Id(13))!, Id(2));
+        _library.Move(_library.Profiles.Find(Id(12))!, null);
+        Assert.Equal(((Guid?)null, firm.Id), (_library.Profiles.Find(Id(13))!.Login, _library.Profiles.Find(Id(12))!.Login));
+    }
+
+    [Fact]
+    public void TakingTheFolderLoginAwayLeavesTheAccountAndNoPassword()
+    {
+        AddFolder(1, "A");
+        var firm = AddLogin(50, "Firma", "jana", "tajné");
+        AddProfile(11, "PC 1", 1, login: firm.Id); AddProfile(12, "Vlastní", 1); AddProfile(13, "Údaje chybí", 1, login: Id(99));
+        foreach (var number in new[] { 11, 12, 13 }) _secrets.Save(Id(number), new("jana", "z doby předtím", "pc:3389"));
+        _library.Logins.Save(firm with { Username = "petr" }, null);
+        Assert.Empty(_library.Assign(null, [Id(11), Id(12), Id(13)]));
+        Assert.Equal(("petr", (Guid?)null), (_library.Profiles.Find(Id(11))!.Username, _library.Profiles.Find(Id(11))!.Login));
+        Assert.Null(_secrets.Load(Id(11)));
+        // Tady vlastní heslo platilo už předtím.
+        Assert.NotNull(_secrets.Load(Id(12)));
+        Assert.Null(_library.Profiles.Find(Id(13))!.Login);
+        Assert.NotNull(_secrets.Load(Id(13)));
+        Assert.True(_library.Logins.HasPassword(_library.Logins.Find(firm.Id)!));
+    }
+
     // Duplikování
 
     [Fact]
@@ -629,6 +725,8 @@ public sealed class LibraryTests : IDisposable
         Put("Tunnels", 61, """{"schema":1,"id":"00000000-0000-4000-8000-000000000061","name":"Bez účtu","host":"brana","port":22,"username":""}""");
         var library = new Library(_directory, _secrets, _keys);
         Assert.Equal(3, library.UnreadableFiles.Count);
+        Assert.Equal(1, library.NewerItems);
+        Assert.Equal([$"{Id(52)}.json", $"{Id(61)}.json"], library.DamagedFiles);
         library.Logins.Save(library.Logins.Find(Id(50))! with { Name = "Jinak", SshLogin = new SshLoginMethod.ImportedKey(Id(7)) });
         library.Tunnels.Save(library.Tunnels.Find(Id(60))! with { Name = "Jinak" });
         foreach (var (folder, number) in new[] { ("Logins", 50), ("Tunnels", 60) }) Assert.Contains("budouci", File.ReadAllText(Path.Combine(_directory, folder, $"{Id(number)}.json")));

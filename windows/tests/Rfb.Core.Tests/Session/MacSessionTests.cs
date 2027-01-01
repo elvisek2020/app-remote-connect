@@ -285,9 +285,13 @@ public class MacSessionTests
         session.PictureChanged += damage => damages.Enqueue(damage.Bounds);
         // Tři po sobě: každý je další kus jednoho proudu zlib.
         PixelRect[] areas = [new(8, 4, 16, 10), new(40, 30, 5, 7), new(0, 0, 64, 1)];
+        var before = session.Statistics;
+        Assert.True(before is { ReceivedBytes: > 0, Frames: > 0, Encoding: "Zlib" }, before.ToString());
         for (var index = 0; index < 3; index++) rig.Mac.Repaint(areas[index], index + 1);
         await Until("tři změny", () => damages.Count >= 3);
         Assert.Equal(areas, damages);
+        Assert.Equal(before.Frames + 3, session.Statistics.Frames);
+        Assert.True(session.Statistics.ReceivedBytes > before.ReceivedBytes);
         Assert.True(Shows(session, Small, (x, y) =>
         {
             var generation = 0;
@@ -302,6 +306,7 @@ public class MacSessionTests
         await using var rig = new SessionRig { Tuning = Quick with { StartsInFullQuality = false } };
         var session = await rig.ConnectAsync();
         Assert.True(Shows(session, Small, (_, _) => [255, 255, 255]));
+        Assert.Equal("Adaptive", session.Statistics.Encoding);
         // Dlaždice jsou v seznamu před zlibem, takže jimi Mac kóduje.
         var list = Assert.Single(rig.Mac.Messages.OfType<ScriptedMac.Encodings>()).List;
         Assert.Equal([(int)RfbEncoding.AppleAdaptive, (int)RfbEncoding.Zlib], list.Where(code => code is (int)RfbEncoding.AppleAdaptive or (int)RfbEncoding.Zlib or (int)RfbEncoding.Zrle));

@@ -1,5 +1,6 @@
 //! Smyčka jedné relace: události z IronRDP ven, vstup dovnitř.
 
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -11,12 +12,16 @@ use ironrdp_cliprdr::backend::ClipboardMessage;
 use ironrdp_cliprdr::pdu::ClipboardFormatId;
 use ironrdp_pdu::input::fast_path::FastPathInputEvent;
 use ironrdp_pdu::rdp::capability_sets::MajorPlatformType;
+use ironrdp_tls::CertificateValidationCallback;
 use tokio::sync::mpsc::UnboundedReceiver;
 use tokio::time::{Instant, sleep_until};
 
 use crate::clipboard::{self, LocalText};
+use crate::disk;
+use crate::h264::{self, Graphics};
 use crate::outcome::{self, Outcome};
 use crate::queue::InputQueue;
+use crate::statistics::{Broken, Statistics};
 use crate::RdpCallbacks;
 
 /// Celé připojení včetně přihlášení.
@@ -26,6 +31,8 @@ const CLOSE_TIMEOUT: Duration = Duration::from_millis(1500);
 /// Nejkratší doba mezi dvěma snímky pro obrazovku.
 const FRAME: Duration = Duration::from_millis(16);
 const RETRY: Duration = Duration::from_millis(3);
+/// Jak často se ptát, jestli dekodér H.264 ještě funguje. Rozbitý dekodér sám žádnou událost nepošle.
+const DECODER_CHECK: Duration = Duration::from_secs(1);
 
 pub struct Options {
     pub host: String,
@@ -38,6 +45,8 @@ pub struct Options {
     pub scale_percent: u32,
     pub keyboard_layout: u32,
     pub clipboard: bool,
+    pub graphics: Graphics,
+    pub shared_folder: Option<PathBuf>,
 }
 
 pub enum Command {
@@ -61,21 +70,25 @@ pub fn raise_priority() {
     }
 }
 
-pub fn run(options: Options, commands: UnboundedReceiver<Command>, callbacks: RdpCallbacks) -> Outcome {
+pub fn run(options: Options, commands: UnboundedReceiver<Command>, callbacks: RdpCallbacks, statistics: Arc<Statistics>) -> Outcome {
+    ironrdp_tls::count_received(Arc::clone(&statistics.received));
     match tokio::runtime::Builder::new_current_thread().enable_all().build() {
-        Ok(runtime) => runtime.block_on(drive(options, commands, callbacks)),
+        Ok(runtime) => runtime.block_on(drive(options, commands, callbacks, statistics)),
         Err(error) => Outcome::failed(error.to_string()),
     }
 }
 
-async fn drive(options: Options, mut commands: UnboundedReceiver<Command>, callbacks: RdpCallbacks) -> Outcome {
+async fn drive(mut options: Options, mut commands: UnboundedReceiver<Command>, callbacks: RdpCallbacks, statistics: Arc<Statistics>) -> Outcome {
     let refused = Arc::new(AtomicBool::new(false));
     let has_clipboard = options.clipboard;
+    let uses_h264 = options.graphics == Graphics::H264;
+    let shared_folder = options.shared_folder.take();
     let mut sent_size = (options.width, options.height, options.scale_percent);
-    let config = match configure(options, callbacks, Arc::clone(&refused)) {
+    let config = match configure(options, callbacks, Arc::clone(&refused), shared_folder.is_some(), &statistics) {
         Ok(config) => config,
         Err(error) => return Outcome::failed(format!("{error:#}")),
     };
+    let destination = config.destination().to_string();
     let server_error = Arc::new(Mutex::new(String::new()));
     let (sender, mut events) = output_channel(64);
     let mut client = RdpClient::new(config, sender).with_desktop_updates().with_server_error_info_handler({
@@ -90,6 +103,9 @@ async fn drive(options: Options, mut commands: UnboundedReceiver<Command>, callb
     let local = LocalText::default();
     if has_clipboard {
         client = client.with_cliprdr_backend_factory(Box::new(clipboard::Factory { input: input.clone(), local: Arc::clone(&local), callbacks }));
+    }
+    if let Some(directory) = shared_folder {
+        client = client.with_rdpdr_backend_factory(Box::new(disk::Factory { directory, statistics: Arc::clone(&statistics) }));
     }
     let run = client.run();
     tokio::pin!(run);
@@ -122,6 +138,9 @@ async fn drive(options: Options, mut commands: UnboundedReceiver<Command>, callb
         }
         if is_dirty && now >= next_frame {
             is_dirty = !(callbacks.present)(context);
+            if !is_dirty {
+                statistics.presented();
+            }
             next_frame = now + if is_dirty { RETRY } else { FRAME };
         }
         if closing.is_some_and(|deadline| now >= deadline) {
@@ -130,10 +149,19 @@ async fn drive(options: Options, mut commands: UnboundedReceiver<Command>, callb
         if !is_connected && now >= connect_deadline {
             return Outcome::new(outcome::TIMED_OUT, "");
         }
+        if uses_h264 && closing.is_none() {
+            match statistics.broken_decoder(now.into_std()) {
+                // Aplikace se připojí znovu a obraz začne od začátku.
+                Some(Broken::Lost) => return Outcome::new(outcome::CONNECTION_LOST, "dekodér H.264 přestal dávat obraz"),
+                Some(Broken::Unusable) => return Outcome::failed("obraz v H.264 tady nejde rozbalit, vyber jiný obraz vzdálené plochy"),
+                None => {}
+            }
+        }
         let wake = [
             (!is_connected).then_some(connect_deadline),
             closing,
             is_dirty.then_some(next_frame),
+            (uses_h264 && is_connected).then(|| now + DECODER_CHECK),
             (is_connected && (!queue.is_empty() || resize.is_some())).then(|| now + RETRY),
         ];
         let wake = wake.into_iter().flatten().min().unwrap_or(now + Duration::from_secs(3600));
@@ -182,6 +210,7 @@ async fn drive(options: Options, mut commands: UnboundedReceiver<Command>, callb
                     context, update.buffer().as_ptr(), update.width().get(), update.height().get(),
                     region.left, region.top, region.right - region.left + 1, region.bottom - region.top + 1,
                 );
+                statistics.updated();
                 is_dirty = true;
             }
             Some(RdpOutputEvent::PointerDefault) => {
@@ -198,9 +227,14 @@ async fn drive(options: Options, mut commands: UnboundedReceiver<Command>, callb
                 );
                 (callbacks.pointer_visible)(context, true);
             }
-            Some(RdpOutputEvent::ConnectionFailure(_) | RdpOutputEvent::Terminated(_)) | None if closing.is_some() => {
+            Some(RdpOutputEvent::ConnectionFailure(_) | RdpOutputEvent::Terminated(_) | RdpOutputEvent::ServerRedirected { .. }) | None
+                if closing.is_some() =>
+            {
                 return Outcome::new(outcome::CLOSED_LOCALLY, "");
             }
+            // Knihovna se k cíli připojuje sama a tahle zpráva ji nezdrží. Před heslem ji zastaví až `only_endpoint`.
+            // Přesměrování na tentýž server, jen s číslem relace nebo cookie, pokračuje.
+            Some(RdpOutputEvent::ServerRedirected { target }) if !target.eq_ignore_ascii_case(&destination) => return Outcome::redirected(&target),
             Some(RdpOutputEvent::ConnectionFailure(_)) if refused.load(Ordering::Acquire) => return Outcome::new(outcome::CERTIFICATE_REFUSED, ""),
             Some(RdpOutputEvent::ConnectionFailure(error)) => return Outcome::of_connecting(&error),
             Some(RdpOutputEvent::Terminated(Ok(reason))) => {
@@ -216,11 +250,22 @@ async fn drive(options: Options, mut commands: UnboundedReceiver<Command>, callb
     }
 }
 
-fn configure(options: Options, callbacks: RdpCallbacks, refused: Arc<AtomicBool>) -> Result<ironrdp_client::config::Config, Box<dyn std::error::Error>> {
+fn configure(
+    options: Options, callbacks: RdpCallbacks, refused: Arc<AtomicBool>, has_folder: bool, statistics: &Arc<Statistics>,
+) -> Result<ironrdp_client::config::Config, Box<dyn std::error::Error>> {
     // IPv6 adresa potřebuje závorky, jinak by se poslední část vzala jako port.
     let host = if options.host.contains(':') && !options.host.starts_with('[') { format!("[{}]", options.host) } else { options.host };
+    let destination = Destination::new(format!("{host}:{}", options.port))?;
+    let certificate: CertificateValidationCallback = Arc::new(move |der, _, _| {
+        let callbacks = &callbacks;
+        let accepted = (callbacks.certificate)(callbacks.context, der.as_ptr(), der.len());
+        refused.store(!accepted, Ordering::Release);
+        accepted
+    });
+    // Heslo, schránka ani složka nesmějí na jiný server, než který zadal uživatel, ani když ho pošle sám server.
+    ironrdp_tls::only_endpoint(destination.to_string(), Arc::clone(&certificate));
     let mut builder = ConfigBuilder::new()
-        .with_destination(Destination::new(format!("{host}:{}", options.port))?)
+        .with_destination(destination)
         .with_username(options.username)
         .with_password(options.password)
         .with_client_name("RemoteApps")
@@ -243,17 +288,57 @@ fn configure(options: Options, callbacks: RdpCallbacks, refused: Arc<AtomicBool>
         // Ukazatel kreslí aplikace sama, aby sledoval ruku bez zpoždění.
         .with_server_pointer(true)
         .with_pointer_software_rendering(false)
-        // Na Applu žádný dekodér H.264 není a ve Windows je v knihovně vynechaný.
-        .with_h264_decoder(None)
+        // Grafický kanál dovolí serveru novější kodeky, klasický obraz je výchozí.
+        .with_graphics_pipeline(options.graphics != Graphics::Classic)
+        .with_h264_decoder((options.graphics != Graphics::Classic).then(|| h264::factory(options.graphics, Arc::clone(statistics))))
+        // Bez vypnutí by knihovna nabízela kanál pro disky a tiskárny i prázdný.
+        .with_rdpdr(has_folder)
+        .with_ports(false)
+        .with_printers(false)
         .with_clipboard(if options.clipboard { ClipboardType::Enable } else { ClipboardType::Disable })
-        .with_certificate_validation_callback(Arc::new(move |der, _, _| {
-            let callbacks = &callbacks;
-            let accepted = (callbacks.certificate)(callbacks.context, der.as_ptr(), der.len());
-            refused.store(!accepted, Ordering::Release);
-            accepted
-        }));
+        .with_certificate_validation_callback(certificate);
     if let Some(domain) = options.domain {
         builder = builder.with_domain(domain);
     }
     Ok(builder.build()?)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io;
+
+    use ironrdp_tls::OtherEndpoint;
+    use tokio::io::AsyncReadExt;
+    use tokio::net::{TcpListener, TcpStream};
+
+    use super::*;
+
+    /// Zkusí TLS proti serveru, který si jen něco přečte a zavře. Vrátí chybu a kolik bajtů k němu došlo.
+    async fn upgrade(address: &str, endpoint: &str) -> (io::Error, usize) {
+        let listener = TcpListener::bind((address, 0)).await.unwrap();
+        let stream = TcpStream::connect(listener.local_addr().unwrap()).await.unwrap();
+        let (mut server, _) = listener.accept().await.unwrap();
+        let read = async move { server.read(&mut [0; 4096]).await.unwrap() };
+        let tls = ironrdp_tls::upgrade_with_certificate_validation_callback_for_endpoint(stream, "server.test", endpoint, Arc::new(|_, _, _| true));
+        let (result, received) = tokio::join!(tls, read);
+        (result.err().unwrap(), received)
+    }
+
+    #[test]
+    fn a_redirection_reaches_only_the_server_the_user_entered() {
+        let is_other = |error: &io::Error| error.get_ref().is_some_and(|inner| inner.is::<OtherEndpoint>());
+        tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
+            ironrdp_tls::only_endpoint("127.0.0.1:3389".into(), Arc::new(|_, _, _| true));
+            // Podruhé je to totéž co přesměrování bez adresy.
+            for _ in 0..2 {
+                let (error, received) = upgrade("127.0.0.1", "127.0.0.1:3389").await;
+                assert!(!is_other(&error) && received > 0, "{error}");
+            }
+            // Jiné jméno, a stejné jméno s jinou adresou.
+            for (address, endpoint) in [("127.0.0.1", "jiny.test:3389"), ("::1", "127.0.0.1:3389")] {
+                let (error, received) = upgrade(address, endpoint).await;
+                assert!(is_other(&error) && received == 0, "{endpoint}: {error}");
+            }
+        });
+    }
 }

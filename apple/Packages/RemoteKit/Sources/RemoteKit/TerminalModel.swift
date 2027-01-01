@@ -17,6 +17,8 @@ public final class TerminalModel: RemoteConnection, Identifiable {
     /// Název okna, který nastavil program na serveru.
     public var title: String?
     public private(set) var keyFailure: String?
+    /// Klávesy bere terminálu obrazovka. Odsud se nedá poznat, co napsal uživatel a co je odpověď programu na serveru.
+    public private(set) var isInputBlocked = false
 
     private enum Outgoing: Sendable {
         case data(Data)
@@ -37,6 +39,8 @@ public final class TerminalModel: RemoteConnection, Identifiable {
     /// Kolik pokusů o obnovení už padlo a kdy naposledy spojení vzniklo.
     @ObservationIgnored private var usedDelays = 0
     @ObservationIgnored private var connectedAt = ContinuousClock.now
+    /// Server přijal příkaz pro `tmux`, takže programy v něm výpadek přežijí.
+    @ObservationIgnored private(set) var isInTmux = false
 
     /// Kam se posílá výstup. Než se obrazovka připojí, čeká tady.
     @ObservationIgnored private var display: ((Data) -> Void)?
@@ -51,6 +55,8 @@ public final class TerminalModel: RemoteConnection, Identifiable {
         login = LoginBroker(profile: profile, secrets: services.secrets, access: access)
     }
 
+    public var isTemporary: Bool { services.isTemporary }
+
     // MARK: - Obrazovka
 
     /// Připojí zobrazení terminálu a předá mu, co mezitím přišlo.
@@ -61,6 +67,8 @@ public final class TerminalModel: RemoteConnection, Identifiable {
     }
 
     public func detach() { display = nil }
+
+    public func setInputBlocked(_ isBlocked: Bool) { isInputBlocked = isBlocked }
 
     private func show(_ data: Data) {
         if let display { display(data) } else { undisplayed.append(data) }
@@ -94,6 +102,7 @@ public final class TerminalModel: RemoteConnection, Identifiable {
             } catch {
                 guard self.generation == generation else { return }
                 self.phase = error == .cancelled ? .idle : .failed(error)
+                self.forgetIfTemporary()
             }
         }
     }
@@ -110,6 +119,25 @@ public final class TerminalModel: RemoteConnection, Identifiable {
         await connection?.close()
     }
 
+    /// Heslo rychlého připojení nepřežije relaci, ani když její okno zůstane otevřené.
+    private func forgetIfTemporary() {
+        guard isTemporary else { return }
+        login.reset()
+        key.reset()
+    }
+
+    /// Spojení pro soubory, když by druhé potřebovalo znovu uživatele, třeba kvůli kódu z telefonu. Velký přenos v něm sice
+    /// psaní zdrží, ale jinak to nejde. Nil i tehdy, když by soubory podle svého připojení měly jít jinam.
+    func connectionToShare(_ profile: ConnectionProfile, _ access: ConnectionAccess) -> SSHConnection? {
+        leads(to: profile, access) ? connection.flatMap { $0.canRepeatLogin ? nil : $0 } : nil
+    }
+
+    /// Terminál je na stejném serveru, pod stejným účtem a server ověřil stejně. Připojení mohl uživatel mezitím upravit, běžící
+    /// terminál zůstává tam, kde byl.
+    func leads(to profile: ConnectionProfile, _ access: ConnectionAccess) -> Bool {
+        profile.kind == .ssh && profile.endpoint == self.profile.endpoint && access.account == self.access.account && profile.skipsServerCheck == skipsServerCheck
+    }
+
     public func forgetImportedKey() {
         key.forgetImported()
         login.forgetPassphrase()
@@ -118,6 +146,7 @@ public final class TerminalModel: RemoteConnection, Identifiable {
     private struct Opened {
         var connection: SSHConnection
         var shell: SSHShell
+        var isInTmux: Bool
         var size: (columns: Int, rows: Int)
         var notice: String?
     }
@@ -125,24 +154,15 @@ public final class TerminalModel: RemoteConnection, Identifiable {
     private func open(automatic: Bool, generation: Int) async throws(ConnectionFailure) -> Opened {
         access = services.access(profile)
         keyFailure = nil
-        if case .blocked(let obstacle) = access.route { throw obstacle.failure }
-        let prompts = login.handler(automatic: automatic, access: access) { [weak self] in self?.generation == generation }
-        var request = SSHLogin(server: profile.endpoint, username: access.account.username)
-        keyFailure = key.add(access.account.method, to: &request, services: services, login: login)
-        let connection: SSHConnection
-        do {
-            connection = try await SSHConnection.establish(request, prompts: prompts, hostKeys: services.hostKeys)
-        } catch {
-            if login.isCancelled { throw .cancelled }
-            let failure = Self.failure(error, host: profile.host)
-            if case .authenticationFailed = failure { throw .authenticationFailed(detail: keyFailure) }
-            throw failure
-        }
+        let connection = try await services.openSSH(
+            profile, access: access, key: key, login: login, automatic: automatic, noteKeyFailure: { keyFailure = $0 }
+        ) { [weak self] in self?.generation == generation }
         let size = size
         do {
-            let shell = try await connection.openShell(columns: size.columns, rows: size.rows)
+            let (shell, isInTmux, refusal) = try await openShell(on: connection, size)
             guard self.generation == generation, !Task.isCancelled else { throw CancellationError() }
-            return Opened(connection: connection, shell: shell, size: size, notice: keyFailure.map { "\($0) Použilo se heslo." })
+            let notices = [keyFailure.map { "\($0) Použilo se heslo." }, refusal].compactMap(\.self)
+            return Opened(connection: connection, shell: shell, isInTmux: isInTmux, size: size, notice: notices.isEmpty ? nil : notices.joined(separator: " "))
         } catch {
             await connection.close()
             if error is CancellationError || Task.isCancelled { throw .cancelled }
@@ -155,12 +175,27 @@ public final class TerminalModel: RemoteConnection, Identifiable {
         }
     }
 
+    /// Terminál, podle volby v připojení rovnou v `tmux`. Příkaz se skládá z pevného textu a názvu ověřeného až tady. Server,
+    /// který příkazy odmítá, dá obyčejný shell a uživatel se to dozví.
+    private func openShell(on connection: SSHConnection, _ size: (columns: Int, rows: Int)) async throws -> (shell: SSHShell, isInTmux: Bool, refusal: String?) {
+        var refusal: String?
+        if let command = profile.tmux.flatMap(TmuxSession.command) {
+            do {
+                return (try await connection.openShell(command: command, columns: size.columns, rows: size.rows), true, nil)
+            } catch TransportError.tunnel {
+                refusal = "Server nedovolil spustit tmux, otevřel se běžný terminál."
+            }
+        }
+        return (try await connection.openShell(columns: size.columns, rows: size.rows), false, refusal)
+    }
+
     private func adopt(_ opened: Opened) {
         attempt = nil
         hasBeenConnected = true
         connectedAt = .now
         connection = opened.connection
         shell = opened.shell
+        isInTmux = opened.isInTmux
         if let failure = login.commit(passphrase: opened.connection.unlockedPassphrase, current: services.access(profile)) ?? opened.notice { notice = failure }
         let shell = opened.shell
         let (stream, continuation) = AsyncStream.makeStream(of: Outgoing.self)
@@ -202,12 +237,17 @@ public final class TerminalModel: RemoteConnection, Identifiable {
         // Server, který spojení vždycky hned zavře, se nesmí zkoušet donekonečna.
         if ContinuousClock.now - connectedAt > Self.stableAfter { usedDelays = 0 }
         if reason.isRecoverable, usedDelays < services.reconnectDelays.count {
-            show(Data("\r\n\u{1B}[2mSpojení se přerušilo, obnovuji ho. Programy běžící mimo tmux nebo screen skončily.\u{1B}[0m\r\n".utf8))
+            show(Data("\r\n\u{1B}[2m\(Self.reconnectText(isInTmux: isInTmux))\u{1B}[0m\r\n".utf8))
             reconnect()
         } else {
             phase = .ended(reason)
+            forgetIfTemporary()
         }
         await connection?.close()
+    }
+
+    static func reconnectText(isInTmux: Bool) -> String {
+        "Spojení se přerušilo, obnovuji ho." + (isInTmux ? "" : " Programy běžící mimo tmux nebo screen skončily.")
     }
 
     /// Vrátí terminál do běžného stavu po programu, který se nestihl uklidit: vypne druhou obrazovku,
@@ -241,6 +281,8 @@ public final class TerminalModel: RemoteConnection, Identifiable {
             guard let self, self.generation == generation else { return }
             self.attempt = nil
             self.phase = .failed(last)
+            // Když jde jen o síť, zkusí se to znovu po návratu do aplikace.
+            if !SessionModel.isWorthRetrying(last) { self.forgetIfTemporary() }
         }
     }
 

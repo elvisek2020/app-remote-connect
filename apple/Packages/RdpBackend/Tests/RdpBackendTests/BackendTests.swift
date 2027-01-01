@@ -30,6 +30,23 @@ struct MappingTests {
         #expect(size(9000, 9000, 2) == PixelSize(width: 8192, height: 8192))
     }
 
+    /// Stejné rozložení čeká knihovna (rdp/core/src/lib.rs).
+    @Test func optionsMatchTheLibrary() {
+        #expect(MemoryLayout<RdpOptions>.size == 72 && MemoryLayout<RdpStatistics>.size == 24)
+        #expect(MemoryLayout<RdpOptions>.offset(of: \.graphics) == 56 && MemoryLayout<RdpOptions>.offset(of: \.shared_folder) == 64)
+        #expect(RdpGraphics.allCases.map(\.code) == [0, 1, 2])
+        let backend = RdpBackend(certificates: InMemoryHostKeyStore())
+        #expect(backend.graphics == .classic && backend.sharedFolder == nil)
+    }
+
+    @Test func measurements() {
+        #expect(RdpMeasurement(RdpStatistics()) == RdpMeasurement())
+        let known = RdpMeasurement(RdpStatistics(received_bytes: 7, frames: 2, encoding: UInt32(RDP_ENCODING_H264), folder: UInt32(RDP_FOLDER_SHARED)))
+        #expect(known.receivedBytes == 7 && known.encoding == .h264 && known.folder == .shared)
+        let other = RdpMeasurement(RdpStatistics(received_bytes: 0, frames: 0, encoding: 99, folder: UInt32(RDP_FOLDER_FAILED)))
+        #expect(other.encoding == nil && other.folder == .failed)
+    }
+
     @Test func canvasAssemblesRegions() throws {
         let canvas = Canvas()
         let size = PixelSize(width: 4, height: 3)
@@ -69,6 +86,8 @@ func pixels(_ surface: CVReadOnlyPixelBuffer) -> [UInt32] {
 enum LiveServer {
     static let environment = ProcessInfo.processInfo.environment
     static let port = environment["RDP_TEST_PORT"].flatMap(UInt16.init)
+    /// Vlastní server z testing/rdp/server, který umí i grafický kanál s H.264 a sdílenou složku.
+    static let ownPort = environment["RDP_TEST_PORT_DESKTOP"].flatMap(UInt16.init)
     static let password = environment["RDP_TEST_PASSWORD"] ?? ""
     static let user = "tester"
 }
@@ -152,8 +171,10 @@ struct LiveTests {
         #expect(attempts == [1, 2])
     }
 
-    @Test func showsTheRightPictureAndTakesInput() async throws {
-        let session = try await RdpBackend(certificates: store).connect(request())
+    @Test(arguments: RdpGraphics.allCases) func showsTheRightPictureAndTakesInput(graphics: RdpGraphics) async throws {
+        var backend = RdpBackend(certificates: store)
+        backend.graphics = graphics
+        let session = try await backend.connect(request())
         let frames = session.frames(for: RdpCore.display)
         var picture: [UInt32] = []
         for _ in 0..<40 {
@@ -171,7 +192,12 @@ struct LiveTests {
         ] { session.input.send(event) }
         try await Task.sleep(for: .milliseconds(200))
         #expect(session.state == .connected)
+        let measured = try #require(session as? any RdpMeasuring)
+        #expect(measured.measurement.receivedBytes > 1000 && measured.measurement.folder == .undecided)
+        // FreeRDP si v grafickém kanálu kodek vybírá samo.
+        #expect(graphics == .classic ? measured.measurement.encoding == .classic : [.pipeline, .h264].contains(measured.measurement.encoding))
         await session.disconnect()
+        #expect(measured.measurement.receivedBytes > 1000)
     }
 
     @Test func releasesEverythingAfterwards() async throws {
@@ -184,6 +210,84 @@ struct LiveTests {
         }
         for _ in 0..<100 where core != nil { try await Task.sleep(for: .milliseconds(50)) }
         #expect(core == nil)
+    }
+}
+
+/// Zastupuje přístup ke složce.
+private final class Access: Sendable {}
+
+@Suite(.serialized, .enabled(if: LiveServer.ownPort != nil))
+struct OwnServerTests {
+    private func connect(_ graphics: RdpGraphics, folder: RdpSharedFolder? = nil) async throws -> any RdpMeasuring {
+        var backend = RdpBackend(certificates: InMemoryHostKeyStore())
+        (backend.graphics, backend.sharedFolder) = (graphics, folder)
+        let peer = Endpoint(host: "127.0.0.1", port: LiveServer.ownPort ?? 0)
+        // Zkušební server obslouží jedno spojení a další hned zavře, dokud nedoběhne konec předchozího.
+        for _ in 0..<100 {
+            do {
+                let session = try await backend.connect(ConnectionRequest(transport: DirectTransportProvider(peer: peer), prompts: Prompts()))
+                return try #require(session as? any RdpMeasuring)
+            } catch ConnectionFailure.unreachable {}
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        throw ConnectionFailure.unreachable(host: peer.host, detail: "server je pořád obsazený")
+    }
+
+    private func wait(_ condition: () -> Bool) async throws {
+        for _ in 0..<100 where !condition() { try await Task.sleep(for: .milliseconds(100)) }
+    }
+
+    @Test(arguments: [(RdpGraphics.classic, RdpMeasurement.Encoding.classic), (.pipeline, .pipeline), (.h264, .h264)])
+    func usesTheChosenPicture(graphics: RdpGraphics, encoding: RdpMeasurement.Encoding) async throws {
+        let session = try await connect(graphics)
+        // Kodeky se v grafickém kanálu střídají, stačí, že se žádaný objevil.
+        var seen: Set<RdpMeasurement.Encoding> = []
+        try await wait {
+            if let encoding = session.measurement.encoding { seen.insert(encoding) }
+            return seen.contains(encoding)
+        }
+        #expect(seen.contains(encoding))
+        await session.disconnect()
+    }
+
+    /// Server ze složky přečte ahoj.txt a jeden soubor do ní uloží, viz testing/rdp/server/src/disk.rs.
+    @Test func sharesOnlyTheFolderAndLetsItGo() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "rdp-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try Data("dobrý den".utf8).write(to: folder.appending(path: "ahoj.txt"))
+        weak var held: Access?
+        var shared: RdpSharedFolder? = {
+            let access = Access()
+            held = access
+            return RdpSharedFolder(path: folder.path(percentEncoded: false), access: access)
+        }()
+        let session = try await connect(.classic, folder: shared)
+        shared = nil
+        try await wait { session.measurement.folder != .undecided }
+        #expect(session.measurement.folder == .shared && held != nil)
+        try await wait { (try? FileManager.default.contentsOfDirectory(atPath: folder.path).count) == 2 }
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).count == 2)
+        await session.disconnect()
+        try await wait { held == nil }
+        #expect(held == nil)
+    }
+
+    /// Server pošle klienta jinam, viz testing/rdp/server/src/main.rs. Aplikace za ním nejde a řekne kam.
+    @Test func aRedirectionEndsTheSession() async throws {
+        let session = try await connect(.classic)
+        try await wait { session.capabilities.clipboard.isAvailable }
+        try await session.capabilities.clipboard.value?.sendToRemote([ClipboardItem(text: "presmeruj jinam.example 127.0.0.9")])
+        try await wait { session.state.isDisconnected }
+        guard case .disconnected(.protocolViolation(let detail)) = session.state else { Issue.record("\(session.state)"); return }
+        #expect(RdpBackend.isRedirection(detail) && detail.contains("jinam.example"))
+    }
+
+    @Test func aMissingFolderDoesNotStopTheSession() async throws {
+        let session = try await connect(.classic, folder: RdpSharedFolder(path: "/neni/\(UUID().uuidString)", access: 0))
+        try await wait { session.measurement.folder != .undecided }
+        #expect(session.measurement.folder == .failed && session.state == .connected)
+        await session.disconnect()
     }
 }
 

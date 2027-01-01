@@ -130,6 +130,22 @@ public struct ConnectionTree: Sendable {
     /// Kolik připojení je ve složce i v podsložkách.
     public func count(in folder: UUID) -> Int { (contents[folder]?.count ?? 0) + (subfolders[folder] ?? []).reduce(0) { $0 + count(in: $1) } }
 
+    /// Připojení ve složce i v podsložkách v pořadí, v jakém jsou v rozbaleném seznamu.
+    public func allProfiles(in folder: UUID) -> [ConnectionProfile] { folders(in: folder).flatMap { allProfiles(in: $0.id) } + profiles(in: folder) }
+
+    /// Připojení ze všech složek, která mají každé slovo v názvu, v adrese nebo v názvu některé nadřazené složky. Jsou podle
+    /// názvu, protože ruční pořadí platí jen uvnitř složky.
+    public func search(_ text: String) -> [ConnectionProfile] {
+        let words = text.searchable.split(whereSeparator: \.isWhitespace)
+        guard !words.isEmpty else { return [] }
+        return ItemFiles.sorted(profiles.values.filter { profile in
+            let path = folder(of: profile).map { self.path(to: $0.id).map(\.name) } ?? []
+            // Oddělené řádkem, aby slovo nesedělo přes hranici dvou údajů.
+            let all = ([profile.displayName, profile.address, profile.endpoint.description] + path).joined(separator: "\n").searchable
+            return words.allSatisfy { all.contains($0) }
+        })
+    }
+
     /// 1 až 3.
     public func level(of folder: UUID) -> Int { path(to: folder).count }
 
@@ -306,5 +322,12 @@ public struct ConnectionTree: Sendable {
         case (.some(let previous?), nil): previous <= ConnectionProfile.largestOrder - step ? previous + step : nil
         default: nil
         }
+    }
+}
+
+extension String {
+    /// Text pro hledání: bez diakritiky a velkých písmen, stejně jako v aplikaci pro Windows.
+    fileprivate var searchable: String {
+        String(String.UnicodeScalarView(decomposedStringWithCanonicalMapping.unicodeScalars.filter { $0.properties.generalCategory != .nonspacingMark })).lowercased()
     }
 }

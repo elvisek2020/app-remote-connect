@@ -41,12 +41,12 @@ enum UpdateSelfTest {
             await updates.check(interactive: true)
         case "sheet":
             let sheet = NSPanel(contentRect: .init(x: 0, y: 0, width: 200, height: 100), styleMask: .titled, backing: .buffered, defer: false)
-            NSApp.windows.first { $0.isVisible }?.beginSheet(sheet) { _ in }
+            NSApp.windows.first { $0.isVisible && $0.level == .normal }?.beginSheet(sheet) { _ in }
             await updates.check(interactive: true)
             // Otevřený list ukončení brání.
             exit(0)
         case "reject": await tryPackages()
-        case "windows": await showWindows(updates)
+        case "windows": await showWindows(updates, app)
         default: log("chyba", "neznámý krok \(step)")
         }
         NSApp.terminate(nil)
@@ -84,7 +84,7 @@ enum UpdateSelfTest {
     }
 
     /// Snímky oken pro kontrolu vzhledu a položky nabídky.
-    private static func showWindows(_ updates: UpdateController) async {
+    private static func showWindows(_ updates: UpdateController, _ app: AppModel) async {
         let menu = NSApp.mainMenu?.items.first?.submenu?.items ?? []
         log("nabídka", menu.map { $0.isSeparatorItem ? "—" : $0.title + ($0.keyEquivalent.isEmpty ? "" : " ⌘\($0.keyEquivalent)") }.joined(separator: " / "))
         let before = Set(NSApp.windows)
@@ -93,7 +93,7 @@ enum UpdateSelfTest {
             await snapshot("o-aplikaci", of: about)
             about.close()
         }
-        let settings = NSWindow(contentViewController: NSHostingController(rootView: SettingsView(updates: updates)))
+        let settings = NSWindow(contentViewController: NSHostingController(rootView: SettingsView(updates: updates).environment(app).defaultAppStorage(AppDefaults.store)))
         settings.title = "Nastavení"
         settings.styleMask = [.titled, .closable]
         settings.isReleasedWhenClosed = false

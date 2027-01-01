@@ -11,12 +11,16 @@
 #include "../libssh2/include/libssh2.h"
 #include "../libssh2/include/libssh2_sftp.h"
 
+struct evp_pkey_st;
+
 LIBSSH2_SESSION *marionette_ssh2_session_init(void *abstract);
-/* RemoteApps: the public half of a private key file. The caller frees both results with free().
- * `passphrase` must not be NULL: OpenSSL would then ask for one on the terminal. */
+/* RemoteApps: the public half of a private key file. The caller frees both results with free(). */
 int remoteapps_ssh2_public_key(LIBSSH2_SESSION *session, const char *file, size_t file_length, const char *passphrase,
-                               unsigned char **algorithm, size_t *algorithm_length,
-                               unsigned char **key, size_t *key_length);
+                               char **algorithm, unsigned char **key, size_t *key_length);
+/* RemoteApps: opens a private key file with the function that logs in with keys of this algorithm. `key` is
+ * OpenSSL's EVP_PKEY, freed with EVP_PKEY_free(); NULL on failure. */
+int remoteapps_ssh2_open_private_key(struct evp_pkey_st **key, const char *algorithm,
+                                     const char *file, size_t file_length, const char *passphrase);
 int marionette_ssh2_session_disconnect(LIBSSH2_SESSION *session, const char *description);
 int marionette_ssh2_userauth_password(LIBSSH2_SESSION *session, const char *username, const char *password);
 int marionette_ssh2_userauth_keyboard_interactive(LIBSSH2_SESSION *session, const char *username,
@@ -31,10 +35,14 @@ LIBSSH2_SFTP_HANDLE *marionette_ssh2_sftp_open(LIBSSH2_SFTP *sftp, const char *p
 LIBSSH2_SFTP_HANDLE *marionette_ssh2_sftp_opendir(LIBSSH2_SFTP *sftp, const char *path);
 int marionette_ssh2_sftp_readdir(LIBSSH2_SFTP_HANDLE *handle, char *buffer, size_t length, LIBSSH2_SFTP_ATTRIBUTES *attributes);
 int marionette_ssh2_sftp_stat(LIBSSH2_SFTP *sftp, const char *path, LIBSSH2_SFTP_ATTRIBUTES *attributes);
+/* RemoteApps: like stat, but describes a symbolic link itself. */
+int remoteapps_ssh2_sftp_lstat(LIBSSH2_SFTP *sftp, const char *path, LIBSSH2_SFTP_ATTRIBUTES *attributes);
 int marionette_ssh2_sftp_mkdir(LIBSSH2_SFTP *sftp, const char *path, long mode);
 int marionette_ssh2_sftp_rmdir(LIBSSH2_SFTP *sftp, const char *path);
 int marionette_ssh2_sftp_unlink(LIBSSH2_SFTP *sftp, const char *path);
 int marionette_ssh2_sftp_rename(LIBSSH2_SFTP *sftp, const char *source, const char *destination);
+/* RemoteApps: renames over an existing file in one step; only OpenSSH's extension can. */
+int remoteapps_ssh2_sftp_replace(LIBSSH2_SFTP *sftp, const char *source, const char *destination);
 int marionette_ssh2_sftp_realpath(LIBSSH2_SFTP *sftp, const char *path, char *target, unsigned int length);
 
 #endif

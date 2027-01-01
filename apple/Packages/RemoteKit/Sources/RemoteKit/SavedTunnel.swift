@@ -18,6 +18,7 @@ public struct SavedTunnel: StoredItem, SSHKeyOwner {
     public var login: UUID?
     public var usesDeviceKey: Bool?
     public var importedKey: UUID?
+    var unknownFields = UnknownFields()
 
     public init(
         id: UUID = UUID(), name: String = "", host: String = "", port: UInt16 = 22, username: String = "", login: UUID? = nil,
@@ -53,8 +54,7 @@ public struct SavedTunnel: StoredItem, SSHKeyOwner {
     private var hasServer: Bool { !host.isEmpty && port != 0 && (!username.isEmpty || login != nil) }
 
     private var isPlain: Bool {
-        host.isPlain(upTo: 255) && username.isPlain(upTo: 256)
-            && !host.unicodeScalars.contains { $0.properties.isWhitespace || $0.properties.generalCategory == .format }
+        host.isHost && username.isPlain(upTo: 256)
     }
 
     func trimmed() -> SavedTunnel {
@@ -77,6 +77,38 @@ public struct SavedTunnel: StoredItem, SSHKeyOwner {
 
     /// Posílá stejné přístupové údaje stejnému serveru.
     func sharesLogin(with other: SavedTunnel) -> Bool { login == other.login && server == other.server }
+}
+
+extension SavedTunnel {
+    private enum CodingKeys: CodingKey, CaseIterable { case schema, id, name, host, port, username, login, usesDeviceKey, importedKey }
+
+    public init(from decoder: any Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        schema = try fields.decode(Int.self, forKey: .schema)
+        id = try fields.decode(UUID.self, forKey: .id)
+        name = try fields.decode(String.self, forKey: .name)
+        host = try fields.decode(String.self, forKey: .host)
+        port = try fields.decode(UInt16.self, forKey: .port)
+        username = try fields.decode(String.self, forKey: .username)
+        login = try fields.decodeIfPresent(UUID.self, forKey: .login)
+        usesDeviceKey = try fields.decodeIfPresent(Bool.self, forKey: .usesDeviceKey)
+        importedKey = try fields.decodeIfPresent(UUID.self, forKey: .importedKey)
+        unknownFields = try UnknownFields(from: decoder, known: CodingKeys.names)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        try unknownFields.encode(to: encoder, known: CodingKeys.names)
+        var fields = encoder.container(keyedBy: CodingKeys.self)
+        try fields.encode(schema, forKey: .schema)
+        try fields.encode(id, forKey: .id)
+        try fields.encode(name, forKey: .name)
+        try fields.encode(host, forKey: .host)
+        try fields.encode(port, forKey: .port)
+        try fields.encode(username, forKey: .username)
+        try fields.encodeIfPresent(login, forKey: .login)
+        try fields.encodeIfPresent(usesDeviceKey, forKey: .usesDeviceKey)
+        try fields.encodeIfPresent(importedKey, forKey: .importedKey)
+    }
 }
 
 /// Tunely na disku.

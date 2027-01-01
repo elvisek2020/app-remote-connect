@@ -5,12 +5,17 @@
 //! nepřenese se do aplikace.
 
 mod clipboard;
+mod disk;
+mod h264;
 mod outcome;
 mod queue;
 mod session;
+mod statistics;
 
 use std::ffi::{CStr, c_char, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::PathBuf;
+use std::sync::Arc;
 
 use ironrdp_pdu::input::fast_path::{FastPathInputEvent, KeyboardFlags, SynchronizeFlags};
 use ironrdp_pdu::input::mouse::PointerFlags;
@@ -18,38 +23,51 @@ use ironrdp_pdu::input::mouse_x::PointerXFlags;
 use ironrdp_pdu::input::{MousePdu, MouseXPdu};
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
+use h264::Graphics;
 use outcome::Outcome;
 use session::{Command, Options};
+use statistics::Statistics;
 
 #[repr(C)]
 pub struct RdpOptions {
-    host: *const c_char,
-    port: u16,
-    username: *const c_char,
-    domain: *const c_char,
-    password: *const c_char,
-    width: u16,
-    height: u16,
-    scale_percent: u32,
-    keyboard_layout: u32,
-    clipboard: bool,
+    pub host: *const c_char,
+    pub port: u16,
+    pub username: *const c_char,
+    pub domain: *const c_char,
+    pub password: *const c_char,
+    pub width: u16,
+    pub height: u16,
+    pub scale_percent: u32,
+    pub keyboard_layout: u32,
+    pub clipboard: bool,
+    pub graphics: u32,
+    pub shared_folder: *const c_char,
+}
+
+#[repr(C)]
+#[derive(Default)]
+pub struct RdpStatistics {
+    pub received_bytes: u64,
+    pub frames: u64,
+    pub encoding: u32,
+    pub folder: u32,
 }
 
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct RdpCallbacks {
-    context: *mut c_void,
-    certificate: extern "C" fn(*mut c_void, *const u8, usize) -> bool,
-    connected: extern "C" fn(*mut c_void, bool),
-    desktop_size: extern "C" fn(*mut c_void, u16, u16),
-    update: extern "C" fn(*mut c_void, *const u32, u16, u16, u16, u16, u16, u16),
-    present: extern "C" fn(*mut c_void) -> bool,
-    pointer_image: extern "C" fn(*mut c_void, *const u8, usize, u16, u16, u16, u16),
-    pointer_visible: extern "C" fn(*mut c_void, bool),
-    pointer_position: extern "C" fn(*mut c_void, u16, u16),
-    clipboard_offer: extern "C" fn(*mut c_void, bool),
-    clipboard_text: extern "C" fn(*mut c_void, *const u8, usize),
-    closed: extern "C" fn(*mut c_void, i32, *const u8, usize),
+    pub context: *mut c_void,
+    pub certificate: extern "C" fn(*mut c_void, *const u8, usize) -> bool,
+    pub connected: extern "C" fn(*mut c_void, bool),
+    pub desktop_size: extern "C" fn(*mut c_void, u16, u16),
+    pub update: extern "C" fn(*mut c_void, *const u32, u16, u16, u16, u16, u16, u16),
+    pub present: extern "C" fn(*mut c_void) -> bool,
+    pub pointer_image: extern "C" fn(*mut c_void, *const u8, usize, u16, u16, u16, u16),
+    pub pointer_visible: extern "C" fn(*mut c_void, bool),
+    pub pointer_position: extern "C" fn(*mut c_void, u16, u16),
+    pub clipboard_offer: extern "C" fn(*mut c_void, bool),
+    pub clipboard_text: extern "C" fn(*mut c_void, *const u8, usize),
+    pub closed: extern "C" fn(*mut c_void, i32, *const u8, usize),
 }
 
 // SAFETY: volající slibuje, že `context` jde používat z vlákna relace; po předání ho používá jen ono.
@@ -59,6 +77,7 @@ unsafe impl Sync for RdpCallbacks {}
 
 pub struct RdpSession {
     commands: UnboundedSender<Command>,
+    statistics: Arc<Statistics>,
 }
 
 /// # Safety
@@ -80,6 +99,11 @@ pub unsafe extern "C" fn rdp_start(options: *const RdpOptions, callbacks: RdpCal
     // SAFETY: slib volajícího.
     let (host, username, password, domain) = unsafe { (string(raw.host), string(raw.username), string(raw.password), string(raw.domain)) };
     let (Some(host), Some(username), Some(password)) = (host, username, password) else { return std::ptr::null_mut() };
+    // SAFETY: slib volajícího.
+    let shared_folder = unsafe { string(raw.shared_folder) };
+    if shared_folder.is_none() && !raw.shared_folder.is_null() {
+        return std::ptr::null_mut();
+    }
     let options = Options {
         host,
         port: raw.port,
@@ -91,17 +115,21 @@ pub unsafe extern "C" fn rdp_start(options: *const RdpOptions, callbacks: RdpCal
         scale_percent: raw.scale_percent,
         keyboard_layout: raw.keyboard_layout,
         clipboard: raw.clipboard,
+        graphics: Graphics::new(raw.graphics),
+        shared_folder: shared_folder.filter(|path| !path.is_empty()).map(PathBuf::from),
     };
     let (commands, receiver) = unbounded_channel();
+    let statistics = Arc::new(Statistics::default());
+    let measured = Arc::clone(&statistics);
     let thread = std::thread::Builder::new().name("rdp".into()).stack_size(8 << 20).spawn(move || {
         let callbacks = callbacks;
         session::raise_priority();
-        let outcome = catch_unwind(AssertUnwindSafe(|| session::run(options, receiver, callbacks)))
+        let outcome = catch_unwind(AssertUnwindSafe(|| session::run(options, receiver, callbacks, measured)))
             .unwrap_or_else(|_| Outcome::failed("vnitřní chyba knihovny RDP"));
         (callbacks.closed)(callbacks.context, outcome.reason, outcome.detail.as_ptr(), outcome.detail.len());
     });
     match thread {
-        Ok(_) => Box::into_raw(Box::new(RdpSession { commands })),
+        Ok(_) => Box::into_raw(Box::new(RdpSession { commands, statistics })),
         Err(_) => std::ptr::null_mut(),
     }
 }
@@ -115,6 +143,29 @@ pub unsafe extern "C" fn rdp_close(session: *mut RdpSession) {
         let session = unsafe { Box::from_raw(session) };
         let _ = session.commands.send(Command::Close);
     }
+}
+
+/// # Safety
+/// `session` je NULL, nebo živý ukazatel z `rdp_start`; `statistics` je NULL, nebo ukazuje na místo pro strukturu.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rdp_statistics(session: *const RdpSession, statistics: *mut RdpStatistics) {
+    if statistics.is_null() {
+        return;
+    }
+    // SAFETY: slib volajícího.
+    let current = unsafe { session.as_ref() }.map(|session| &session.statistics).map_or_else(RdpStatistics::default, |current| RdpStatistics {
+        received_bytes: current.received(),
+        frames: current.frames(),
+        encoding: current.encoding(),
+        folder: current.folder(),
+    });
+    // SAFETY: slib volajícího.
+    unsafe { statistics.write(current) };
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rdp_h264_available() -> bool {
+    catch_unwind(h264::is_available).unwrap_or(false)
 }
 
 /// # Safety
@@ -223,4 +274,28 @@ pub unsafe extern "C" fn rdp_offer_clipboard(session: *const RdpSession, utf8: *
 pub unsafe extern "C" fn rdp_request_clipboard(session: *const RdpSession) {
     // SAFETY: slib volajícího.
     unsafe { send(session, Command::RequestClipboard) }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::mem::{offset_of, size_of};
+
+    use super::*;
+
+    /// Stejné rozložení mají struktury v aplikaci pro Windows (RemoteApps.Rdp/Native.cs).
+    #[test]
+    fn structures_keep_their_layout() {
+        assert_eq!((offset_of!(RdpOptions, clipboard), offset_of!(RdpOptions, graphics), offset_of!(RdpOptions, shared_folder)), (52, 56, 64));
+        assert_eq!(size_of::<RdpOptions>(), 72);
+        assert_eq!((offset_of!(RdpStatistics, frames), offset_of!(RdpStatistics, encoding), offset_of!(RdpStatistics, folder)), (8, 16, 20));
+        assert_eq!(size_of::<RdpStatistics>(), 24);
+    }
+
+    #[test]
+    fn statistics_without_a_session_are_zero() {
+        let mut statistics = RdpStatistics { received_bytes: 1, frames: 1, encoding: 1, folder: 1 };
+        // SAFETY: NULL místo relace je dovolený a struktura platná.
+        unsafe { rdp_statistics(std::ptr::null(), &mut statistics) };
+        assert_eq!((statistics.received_bytes, statistics.frames, statistics.encoding, statistics.folder), (0, 0, 0, 0));
+    }
 }

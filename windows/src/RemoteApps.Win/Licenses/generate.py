@@ -90,8 +90,7 @@ def linked_crates() -> list[dict]:
             continue
         found.add(key)
         waiting += [d["pkg"] for d in nodes[key]["deps"] if any(kind["kind"] is None for kind in d["dep_kinds"])]
-    own = {"remote-rdp", "ironrdp-egfx-native"}
-    return sorted((crates[key] for key in found if crates[key]["name"] not in own), key=lambda crate: crate["name"])
+    return sorted((crates[key] for key in found if crates[key]["name"] != "remote-rdp"), key=lambda crate: (crate["name"], crate["version"]))
 
 
 def without_mit(text: str) -> str | None:

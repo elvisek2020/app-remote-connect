@@ -43,6 +43,7 @@ struct SessionStatusView: View {
         case .ended(let reason):
             card {
                 Text(reason.title(for: session.profile.kind)).font(.headline)
+                if let text = reason.redirection { Text(text).foregroundStyle(.secondary) }
                 details(reason.detail)
             } actions: {
                 retry("Připojit znovu")

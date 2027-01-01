@@ -1,8 +1,29 @@
+import RdpBackend
 import RemoteDesktopCore
+
+extension UnavailableReason {
+    static let sessionText = "Jde to, jen když je relace připojená."
+
+    /// Proč něco v relaci k Macu teď nejde.
+    var text: String {
+        switch self {
+        case .notSupportedByBackend, .notSupportedByServer: "Tenhle Mac to v téhle relaci nenabízí."
+        case .tunnelled: "Přes SSH tunel to nejde."
+        case .requiresMode(.standard): "Jde to jen v režimu obrazu Standardní. Změníš ho v úpravě připojení."
+        case .requiresMode: "V tomhle režimu obrazu to nejde."
+        case .notPermitted: "Účet na Macu na to nemá právo."
+        case .notSupportedByDevice: "Tohle zařízení to neumí."
+        // U Macu se týká jen zakrytí obrazovky.
+        case .notConfigured: "Na Macu zapni Nastavení › Obecné › Sdílení › Vzdálená správa."
+        case .unreliableNetwork, .mediaBlocked, .lowBandwidth: "Síť na to není dost dobrá."
+        case .remoteScreenLocked: "Obrazovka Macu je zamčená. Nejdřív se přihlas."
+        }
+    }
+}
 
 extension ConnectionProfile.Kind {
     /// Pořadí v nabídkách.
-    public static let listed: [ConnectionProfile.Kind] = [.windows, .macScreenSharing, .ssh]
+    public static let listed: [ConnectionProfile.Kind] = [.windows, .macScreenSharing, .ssh, .web]
 
     /// Název druhu připojení, všude v aplikaci stejný.
     public var title: String {
@@ -10,8 +31,33 @@ extension ConnectionProfile.Kind {
         case .windows: "Remote Desktop"
         case .macScreenSharing: "VNC / Apple Sharing"
         case .ssh: "Terminal / SSH"
+        case .web: "Web"
         }
     }
+}
+
+extension SyncModel {
+    /// Upozornění do seznamu a okna synchronizace. Nil, když žádná položka z novější verze není.
+    public var newerItemsText: String? {
+        let count = newerItemCount
+        return count == 0 ? nil : Self.newerItemsText(count)
+    }
+
+    static func newerItemsText(_ count: Int) -> String {
+        let items = switch count {
+        case 1: "1 položka je"
+        case 2...4: "\(count) položky jsou"
+        default: "\(count) položek je"
+        }
+        return "\(items) z novější verze. Aktualizuj aplikaci."
+    }
+}
+
+/// Server Windows posílá klienta na jiný počítač. Aplikace za ním nejde a knihovna k tomu dává celé vysvětlení i s adresou.
+private enum Redirection {
+    static let title = "Server předává připojení jinému počítači"
+
+    static func text(_ detail: String) -> String? { RdpBackend.isRedirection(detail) ? detail : nil }
 }
 
 /// České texty ke stavům, které vrací knihovna.
@@ -32,7 +78,9 @@ extension ConnectionPhase {
 extension ConnectionFailure {
     /// Názvy a rady se liší podle toho, k čemu se aplikace připojovala.
     public func title(for kind: ConnectionProfile.Kind) -> String {
+        if redirection != nil { return Redirection.title }
         if kind == .ssh, case .permissionDenied = self { return "Server nespustil terminál" }
+        if kind == .ssh, case .unsupportedServer = self { return "Server neumí přenášet soubory" }
         guard kind == .windows else { return title }
         return switch self {
         case .hostKeyRejected: "Certifikát počítače nebyl schválen"
@@ -43,12 +91,14 @@ extension ConnectionFailure {
     }
 
     public func advice(for kind: ConnectionProfile.Kind) -> String {
+        if let redirection { return redirection }
         if ConnectionAccess.Obstacle.isBehind(self), case .tunnelFailed(let text) = self { return text }
         if kind == .ssh {
             switch self {
             case .unreachable: return "Zkontroluj adresu, port a jestli na počítači běží SSH server. Na Macu je to Nastavení › Obecné › Sdílení › Vzdálené přihlášení."
             case .authenticationFailed: return "Zkontroluj jméno a heslo. Pro přihlášení klíčem přidej veřejný klíč z Přístupových údajů na server do souboru ~/.ssh/authorized_keys."
             case .permissionDenied: return "Přihlášení prošlo, ale účet na serveru nemá povolený terminál."
+            case .unsupportedServer: return "Přihlášení prošlo, ale server nemá zapnutý SFTP. U OpenSSH je to řádek Subsystem sftp v souboru sshd_config."
             case .timedOut: return "Zkus to znovu a zkontroluj, jestli port neblokuje firewall."
             default: break
             }
@@ -65,6 +115,9 @@ extension ConnectionFailure {
         default: advice
         }
     }
+
+    /// Vysvětlení, když server posílá jinam.
+    var redirection: String? { if case .protocolViolation(let detail) = self { Redirection.text(detail) } else { nil } }
 
     var title: String {
         switch self {
@@ -110,7 +163,7 @@ extension ConnectionFailure {
     /// Text od knihovny nebo serveru, pokud nějaký je.
     public var detail: String? {
         // Celé vysvětlení je už v radě.
-        if ConnectionAccess.Obstacle.isBehind(self) { return nil }
+        if ConnectionAccess.Obstacle.isBehind(self) || redirection != nil { return nil }
         let text: String? = switch self {
         case .unreachable(_, let detail), .tunnelFailed(let detail), .unsupportedServer(let detail), .otherProtocol(let detail),
              .busy(let detail), .protocolViolation(let detail), .serverNotAuthenticated(let detail),
@@ -123,7 +176,11 @@ extension ConnectionFailure {
 }
 
 extension DisconnectReason {
+    /// Vysvětlení, když server posílá jinam.
+    public var redirection: String? { if case .protocolViolation(let detail) = self { Redirection.text(detail) } else { nil } }
+
     public func title(for kind: ConnectionProfile.Kind) -> String {
+        if redirection != nil { return Redirection.title }
         if case .remoteClosed = self {
             if kind == .windows { return "Windows relaci ukončily" }
             if kind == .ssh { return "Terminál skončil" }
@@ -133,7 +190,8 @@ extension DisconnectReason {
 
     /// Důvod od vzdáleného počítače, pokud ho uvedl.
     public var detail: String? {
-        switch self {
+        if redirection != nil { return nil }
+        return switch self {
         case .remoteClosed(let detail): detail
         case .connectionLost(let detail), .protocolViolation(let detail): detail.isEmpty ? nil : detail
         case .userInitiated, .mediaStalled: nil
