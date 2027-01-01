@@ -21,3 +21,7 @@ __pycache__/
 windows/out/
 windows/artifacts.nosync/
 windows/native/
+
+# Podklady a soukromé soubory. Dokumenty, které už v repozitáři jsou, git sleduje dál.
+/docs/
+*.rtsz
