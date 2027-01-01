@@ -11,7 +11,8 @@
                 <Button x:Name="MoreButton" DockPanel.Dock="Right" Click="OnMore" VerticalAlignment="Center" Margin="8,0,0,0" ToolTip="Možnosti klíče"
                         Background="Transparent" BorderBrush="Transparent" Content="&#xE712;" FontFamily="{StaticResource Icons}">
                     <Button.ContextMenu>
-                        <ContextMenu Placement="Bottom">
+                        <!-- Nabídka by jinak zdědila písmo ikon a místo textu by byly čtverečky. -->
+                        <ContextMenu FontFamily="{DynamicResource {x:Static SystemFonts.MessageFontFamilyKey}}" Placement="Bottom">
                             <MenuItem Header="_Zkopírovat veřejný klíč" Click="OnCopy" />
                             <MenuItem x:Name="FingerprintItem" Click="OnFingerprint" />
                             <Separator x:Name="DeleteSeparator" />
