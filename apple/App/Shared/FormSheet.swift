@@ -138,6 +138,24 @@ extension View {
         autocorrectionDisabled()
         #endif
     }
+
+    /// Pole s heslem. Mac by k němu jinak sám otevřel bublinu „Hesla…“, i bez určení obsahu; u nového hesla ji nenabízí.
+    func passwordInput() -> some View {
+        #if os(macOS)
+        textContentType(.newPassword)
+        #else
+        self
+        #endif
+    }
+
+    /// Jméno nebo heslo k serveru, které může na iPhonu a iPadu vyplnit správce hesel. Na Macu se nic nenabízí.
+    func filledLogin(isPassword: Bool) -> some View {
+        #if os(macOS)
+        textContentType(isPassword ? .newPassword : nil)
+        #else
+        textContentType(isPassword ? .password : .username)
+        #endif
+    }
 }
 
 /// Pole s popiskem vlevo na všech platformách; samotné `TextField` ho na iOS nezobrazí.

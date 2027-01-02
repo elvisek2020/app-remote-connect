@@ -95,6 +95,10 @@ public partial class FilesContent : ConnectionContent
     internal string Unfinished =>
         "Některé soubory se ještě nepřenesly." + string.Concat(_controller.Queue.Items.Select(item => item.Backup).OfType<RemoteBackup>().Select(backup => $"\n\n{backup.Text()}"));
 
+    /// <summary>Totéž pro otázku, která se týká víc připojení najednou.</summary>
+    internal static string UnfinishedIn(IEnumerable<ConnectionContent> contents) =>
+        string.Concat(contents.OfType<FilesContent>().Where(files => files.IsTransferring).Select(files => $"\n\n{files.Profile.DisplayName}: {files.Unfinished}"));
+
     // V zamčené aplikaci se na ukončení ptá zamčené okno.
     internal override bool AsksToClose => IsTransferring && !App.Current.IsEnding && !App.Current.Lock.IsLocked;
 

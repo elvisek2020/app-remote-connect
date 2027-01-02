@@ -308,8 +308,7 @@ public partial class LibraryWindow : IConnectionHost
 
     protected override bool ConfirmsClosing()
     {
-        var transfers = string.Concat(Opened.OfType<FilesContent>().Where(files => files.IsTransferring).Select(files => $"\n\n{files.Profile.DisplayName}: {files.Unfinished}"));
-        var question = new ConfirmWindow($"Odpojit {RunningTabs} připojení?", $"Zavřením okna se zavřou i jeho záložky. Samostatná okna běží dál.{transfers}", "Odpojit") { Owner = this };
+        var question = new ConfirmWindow($"Odpojit {RunningTabs} připojení?", $"Zavřením okna se zavřou i jeho záložky. Samostatná okna běží dál.{FilesContent.UnfinishedIn(Opened)}", "Odpojit") { Owner = this };
         return question.ShowDialog() == true;
     }
 

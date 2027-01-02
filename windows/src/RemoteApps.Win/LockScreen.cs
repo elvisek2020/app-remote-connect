@@ -123,6 +123,15 @@ internal sealed class LockScreen
         window.CloseUnlocked();
     }
 
+    /// <summary>Aplikace končí a místo ní se spustí nová verze, která se zamkne sama.</summary>
+    public void Stop()
+    {
+        _lock.Changed -= OnChanged;
+        _checks.Stop();
+        _guard.Stop();
+        _window?.CloseUnlocked();
+    }
+
     /// <summary>Druhé spuštění zamčené aplikace.</summary>
     public void BringForward()
     {

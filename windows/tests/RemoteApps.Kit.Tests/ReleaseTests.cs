@@ -35,6 +35,7 @@ public sealed class ReleaseTests
     [InlineData("20261231.")]
     [InlineData("20261231. 2350")]
     [InlineData("20261231.2350\n")]
+    [InlineData("20261231.2350\0")]
     [InlineData("2026-12-31")]
     [InlineData("٢٠٢٦")]
     [InlineData("99999999999999999999")]
@@ -48,6 +49,23 @@ public sealed class ReleaseTests
         var release = Parse(Answer("v20270103.1205", Mac + """, {"name": "RemoteApps-Windows.exe", "label": "RemoteApps-Windows.exe 20270102.0830"}"""));
         Assert.Equal("20270102.0830", release.Version.ToString());
         Assert.Equal("https://github.com/elvisek2020/app-remote-connect/releases/tag/v20270103.1205", release.Page.AbsoluteUri);
+    }
+
+    /// <summary>Bez podpisu jde vydání jen otevřít v prohlížeči. Adresy se skládají tady, z odpovědi se neberou.</summary>
+    [Fact]
+    public void KnowsWhetherTheProgramIsSigned()
+    {
+        const string program = """{"name": "RemoteApps-Windows.exe", "browser_download_url": "https://example.com/a"}""";
+        const string signature = """{"name": "RemoteApps-Windows.exe.sig", "browser_download_url": "https://example.com/b"}""";
+        Assert.False(Parse(Answer("v20270103.1205", program + ", " + Mac)).IsSigned);
+        foreach (var assets in new[] { program + ", " + signature, signature + ", " + program })
+        {
+            var release = Parse(Answer("v20270103.1205", assets));
+            Assert.True(release.IsSigned);
+            Assert.Equal("https://github.com/elvisek2020/app-remote-connect/releases/download/v20270103.1205/RemoteApps-Windows.exe", release.Program.AbsoluteUri);
+            Assert.Equal("https://github.com/elvisek2020/app-remote-connect/releases/download/v20270103.1205/RemoteApps-Windows.exe.sig", release.Signature.AbsoluteUri);
+        }
+        Assert.Contains("chybí aplikace pro Windows", Assert.Throws<UpdateException>(() => Parse(Answer("v20270103.1205", signature))).Message);
     }
 
     [Theory]

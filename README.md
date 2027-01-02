@@ -76,15 +76,19 @@ apple/install.sh
 
 Verze je čas sestavení ve tvaru `RRRRMMDD.HHMM`. Dosazují ji skripty, sestavení z Xcode má nulu.
 
-### Aktualizace a vydání pro Mac
+### Aktualizace a vydání
 
 Aplikace pro Mac hledá novou verzi na stránce vydání na GitHubu, nejvýš jednou denně, a nainstaluje ji až po potvrzení. Dá se to vypnout v nastavení (⌘,) a spustit ručně z nabídky **RemoteApps → Zkontrolovat aktualizace…** Před výměnou ověří podpis, tým, oprávnění i profil. Když nová verze nenaskočí, vrátí se původní.
 
-Nové vydání sestaví, ověří a po napsání „ano“ zveřejní tenhle skript. S `--dry-run` nic nezveřejní:
+Aplikace pro Windows to dělá stejně, jen podpis je vlastní: soubor `RemoteApps-Windows.exe.sig` vedle programu. Podrobnosti jsou v [jejím návodu](windows/README.md).
+
+Nové vydání pro Mac i Windows sestaví, podepíše, ověří a po napsání „ano“ zveřejní tenhle skript. Program pro Windows předtím sestav skriptem `windows/build.sh`. S `--dry-run` nic nezveřejní a program pro Windows nepodepíše:
 
 ```bash
 apple/publish.sh --dry-run
 ```
+
+Klíč, kterým `windows/sign.sh` podepisuje program pro Windows, je jen v Klíčence Macu, na kterém se vydává (`cz.elvisek.remoteapps.windows-signing`). Zálohuj ho: bez něj nainstalované aplikace další verzi nepřijmou a každý si ji musí stáhnout ručně. V aplikaci Klíčenka u něj v Řízení přístupu zkontroluj, že mezi povolenými programy není `security` a macOS se na přístup ptá. Jinak ho bez ptaní přečte každý program, který u tebe běží.
 
 Po změně závislostí obnov [licence použitých součástí](apple/THIRD_PARTY_LICENSES.md), na které odkazuje okno O aplikaci:
 
@@ -182,6 +186,7 @@ Testy převzatých balíčků spustí `vendor/test.sh`.
 - Ve sdílené složce vzdálené Windows uvidí a můžou měnit všechno, mimo ni se nedostanou. Složka je v předvolbách zařízení u adresy, pro kterou jsi ji zapnul. Import ani synchronizace ji nezapne, a když připojení změní adresu, přestane se sdílet.
 - Výstup SSH serveru je nedůvěryhodný: smí vložit text do schránky, ale ne z ní číst, a otevřít se z něj dá jen odkaz na web.
 - Aktualizace na Macu se bere jen ze stránky vydání projektu a nainstaluje se, jen když má stejný podpis jako běžící aplikace. Odesílá se při tom jen název a verze aplikace.
+- Aktualizace ve Windows se bere odtamtud a nainstaluje se, jen když ji podepsal autor klíčem, jehož veřejná část je v aplikaci. Podepsaná je i verze a velikost, takže nejde podstrčit starší. První stažený soubor takhle ověřit nejde, program nemá certifikát, který by Windows znaly.
 - Porty 5900 a 3389 nevystavuj do internetu. Používej místní síť, VPN nebo SSH tunel.
 
 ## Licence

@@ -4,6 +4,8 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Rfb.Core/Rfb.Core.csproj" />
+    <!-- Klíč, kterým aplikace ověřuje nové verze. Patří k windows/sign.sh. -->
+    <EmbeddedResource Include="../../signing-key.pub" LogicalName="signing-key.pub" />
     <InternalsVisibleTo Include="RemoteApps.Kit.Tests" />
     <InternalsVisibleTo Include="RemoteApps" />
   </ItemGroup>

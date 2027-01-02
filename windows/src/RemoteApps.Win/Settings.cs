@@ -44,6 +44,9 @@ internal sealed record Settings
     /// <summary>V minutách, null znamená nikdy.</summary>
     public int? LocksWhenIdle { get; init; }
 
+    /// <summary>Uživatel vybral Spustit bez instalace, takže se na ni aplikace po spuštění neptá.</summary>
+    public bool RunsWithoutInstall { get; init; }
+
     public bool ChecksForUpdates { get; init; } = true;
     /// <summary>Poslední kontrola nové verze, na kterou GitHub odpověděl.</summary>
     public DateTimeOffset? LastUpdateCheck { get; init; }
@@ -66,7 +69,9 @@ internal sealed record Settings
     }
 
     public static Settings Load() => Store.Load<Settings>();
-    /// <summary>Co se při posledním <see cref="Load"/> nepodařilo přečíst.</summary>
+    /// <summary>Jen přečte, poškozený soubor neopraví. Pro instalaci a odinstalaci, po kterých tenhle proces skončí.</summary>
+    public static Settings Peek() => Store.Peek<Settings>();
+    /// <summary>Co se při posledním čtení nepodařilo přečíst.</summary>
     public static SettingsProblem Problem => Store.Problem;
     /// <inheritdoc cref="SettingsFile.Save"/>
     public bool Save() => Store.Save(this);

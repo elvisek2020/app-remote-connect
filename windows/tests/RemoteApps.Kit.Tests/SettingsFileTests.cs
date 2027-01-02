@@ -69,6 +69,22 @@ public sealed class SettingsFileTests : IDisposable
         Assert.Equal((Saved, SettingsProblem.None), (_file.Load<Options>(), _file.Problem));
     }
 
+    /// <summary>Instalace a odinstalace o poškozeném souboru nic neřeknou, takže ho musí nechat aplikaci, která to udělá.</summary>
+    [Theory, InlineData("{\"LocksApplication\": tr", SettingsProblem.Damaged), InlineData("{\"LocksApplication\": \"ano\", \"TextSize\": 18}", SettingsProblem.Partial)]
+    public void PeekingLeavesADamagedFileAlone(string content, SettingsProblem problem)
+    {
+        Put(content);
+        for (var attempt = 0; attempt < 2; attempt++) Assert.Equal((false, problem), (_file.Peek<Options>().LocksApplication, _file.Problem));
+        Assert.False(_file.Save(Saved));
+        Assert.Equal((content, 0), (File.ReadAllText(_path), Copies.Length));
+        _file.Load<Options>();
+        Assert.Equal(problem, _file.Problem);
+        Assert.Single(Copies);
+        Assert.True(_file.Save(Saved));
+        Assert.Equal((Saved, SettingsProblem.None), (_file.Peek<Options>(), _file.Problem));
+        Assert.True(_file.Save(new Options()));
+    }
+
     /// <summary>Soubor, který jen nejde otevřít, je nejspíš v pořádku. Výchozí volby ho nesmějí přepsat.</summary>
     [Fact]
     public void AFileThatCannotBeOpenedIsNotOverwritten()

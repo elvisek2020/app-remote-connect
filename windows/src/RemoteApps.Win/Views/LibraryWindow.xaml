@@ -110,8 +110,14 @@
                         BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}" BorderThickness="1" Visibility="Collapsed">
                     <StackPanel>
                         <TextBlock x:Name="UpdateText" FontSize="13" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+                        <DockPanel x:Name="UpdateWork" Margin="0,8,0,0">
+                            <TextBlock x:Name="UpdatePercent" DockPanel.Dock="Right" FontSize="12" Margin="8,0,0,0" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                            <ProgressBar x:Name="UpdateProgress" VerticalAlignment="Center" AutomationProperties.LabeledBy="{Binding ElementName=UpdateText}" />
+                        </DockPanel>
                         <WrapPanel>
-                            <Button x:Name="UpdateDownload" Content="_Stáhnout" Click="OnUpdateDownload" Margin="0,8,8,0" Style="{DynamicResource AccentButtonStyle}" />
+                            <Button x:Name="UpdateMain" Click="OnUpdateMain" Margin="0,8,8,0" Style="{DynamicResource AccentButtonStyle}">
+                                <TextBlock x:Name="UpdateMainText" TextWrapping="Wrap" />
+                            </Button>
                             <Button x:Name="UpdateLater" Click="OnUpdateLater" Margin="0,8,0,0" />
                         </WrapPanel>
                     </StackPanel>

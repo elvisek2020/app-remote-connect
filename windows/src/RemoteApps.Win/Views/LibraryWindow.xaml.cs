@@ -699,18 +699,56 @@ public partial class LibraryWindow : HostWindow
     // Nová verze
 
     private void OnCheckUpdates(object sender, RoutedEventArgs e) => _ = App.Current.Updates.CheckAsync(isAutomatic: false);
-    private void OnUpdateDownload(object sender, RoutedEventArgs e) => App.Current.Updates.Download();
-    private void OnUpdateLater(object sender, RoutedEventArgs e) => App.Current.Updates.Dismiss();
+
+    private void OnUpdateMain(object sender, RoutedEventArgs e)
+    {
+        var updates = App.Current.Updates;
+        switch (updates.News?.Step)
+        {
+            case UpdateStep.Browser: updates.OpenPage(); break;
+            case UpdateStep.Offer: updates.Download(); break;
+            case UpdateStep.Ready: updates.Restart(this); break;
+        }
+    }
+
+    private void OnUpdateLater(object sender, RoutedEventArgs e)
+    {
+        if (App.Current.Updates.News?.Step == UpdateStep.Downloading) App.Current.Updates.CancelDownload(); else App.Current.Updates.Dismiss();
+    }
 
     private void ShowUpdate()
     {
         var news = App.Current.Updates.News;
         Show(UpdateBar, news is not null);
-        if (news is null) return;
+        if (news is null)
+        {
+            UpdateText.Text = "";
+            return;
+        }
+        // Procenta by čtečka obrazovky hlásila pořád dokola.
+        var isNew = UpdateText.Text != news.Text;
+        var (main, later) = news.Step switch
+        {
+            UpdateStep.Browser => ("Stáhnout", "Později"),
+            UpdateStep.Offer => ("Aktualizovat", "Později"),
+            UpdateStep.Downloading => (null, "Zrušit"),
+            UpdateStep.Ready => ("Restartovat a aktualizovat", "Později"),
+            UpdateStep.Replacing => (null, null),
+            _ => ((string?)null, "Zavřít"),
+        };
+        var losesFocus = main is null && UpdateMain.IsKeyboardFocused;
         UpdateText.Text = news.Text;
-        Show(UpdateDownload, news.Release is not null);
-        UpdateLater.Content = news.Release is null ? "Zavřít" : "Později";
-        ConnectionWindow.Announce(UpdateText);
+        UpdateMainText.Text = main ?? "";
+        Show(UpdateMain, main is not null);
+        UpdateLater.Content = later;
+        Show(UpdateLater, later is not null);
+        Show(UpdateWork, news.Step is UpdateStep.Downloading or UpdateStep.Replacing);
+        Show(UpdatePercent, news.Step == UpdateStep.Downloading);
+        UpdatePercent.Text = $"{news.Percent} %";
+        UpdateProgress.Value = news.Percent;
+        UpdateProgress.IsIndeterminate = news.Step == UpdateStep.Replacing;
+        if (losesFocus && later is not null) UpdateLater.Focus();
+        if (isNew) ConnectionWindow.Announce(UpdateText);
     }
 
     private void OnAbout(object sender, RoutedEventArgs e) => new AboutWindow { Owner = this }.ShowDialog();

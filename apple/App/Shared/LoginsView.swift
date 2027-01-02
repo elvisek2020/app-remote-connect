@@ -215,6 +215,7 @@ struct LoginEditor: View {
                     // Jinak systém po uložení nabídne uložit heslo k serveru i do Hesel.
                     .textContentType(.oneTimeCode)
                     #endif
+                    .passwordInput()
             }
         case .saved:
             savedPassword("uložené") {

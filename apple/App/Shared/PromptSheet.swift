@@ -91,11 +91,11 @@ private struct CredentialsForm: View {
         Form {
             Section {
                 if asksForName {
-                    TextField("Uživatel", text: $username).plainInput().textContentType(.username)
+                    TextField("Uživatel", text: $username).plainInput().filledLogin(isPassword: false)
                 } else if !username.isEmpty {
                     LabeledContent("Uživatel", value: username)
                 }
-                SecureField("Heslo", text: $password).focused($isPasswordFocused).textContentType(.password).onSubmit(submit)
+                SecureField("Heslo", text: $password).focused($isPasswordFocused).filledLogin(isPassword: true).onSubmit(submit)
                 if !session.isTemporary { Toggle(login == nil ? "Uložit do Klíčenky" : "Uložit k přístupovým údajům", isOn: $remember) }
             } header: {
                 Text(request.context.isSSH ? "Účet na SSH serveru" : session.profile.kind == .windows ? "Účet ve Windows" : "Účet na vzdáleném Macu")
@@ -154,7 +154,7 @@ private struct PassphraseForm: View {
     var body: some View {
         Form {
             Section {
-                SecureField("Heslo ke klíči", text: $passphrase).focused($isFocused).onSubmit(submit)
+                SecureField("Heslo ke klíči", text: $passphrase).passwordInput().focused($isFocused).onSubmit(submit)
             } header: {
                 Text("Klíč \(request.keyName)")
             } footer: {
@@ -242,7 +242,7 @@ private struct QuestionsForm: View {
             Section {
                 ForEach(Array(request.questions.enumerated()), id: \.offset) { index, question in
                     let text = Binding { answers[index] ?? "" } set: { answers[index] = $0 }
-                    if question.echoesInput { TextField(question.text, text: text) } else { SecureField(question.text, text: text) }
+                    if question.echoesInput { TextField(question.text, text: text) } else { SecureField(question.text, text: text).passwordInput() }
                 }
             } footer: {
                 Text(request.instruction)

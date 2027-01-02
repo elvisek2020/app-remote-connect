@@ -1,0 +1,38 @@
+<views:Dialog x:Class="RemoteApps.Win.Views.InstallWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:views="clr-namespace:RemoteApps.Win.Views"
+        Title="Instalace RemoteApps" Width="500" ShowInTaskbar="True" WindowStartupLocation="CenterScreen">
+    <StackPanel Margin="24,16,24,20">
+        <DockPanel>
+            <Image x:Name="Logo" Width="56" Height="56" Margin="0,0,16,0" VerticalAlignment="Top" />
+            <StackPanel VerticalAlignment="Center">
+                <TextBlock x:Name="Heading" FontSize="20" FontWeight="SemiBold" TextWrapping="Wrap" AutomationProperties.HeadingLevel="Level1" />
+                <TextBlock x:Name="VersionText" Margin="0,2,0,0" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+            </StackPanel>
+        </DockPanel>
+        <TextBlock x:Name="Message" TextWrapping="Wrap" Margin="0,16,0,0" />
+        <TextBlock x:Name="DataNote" TextWrapping="Wrap" Margin="0,8,0,0" Text="Připojení, hesla i nastavení, která tu už máš, zůstanou beze změny." />
+        <TextBlock x:Name="OldFileNote" TextWrapping="Wrap" Margin="0,8,0,0" Text="Starší soubor RemoteApps a jeho zástupce pak taky smaž, jinak by se přes ně dál otevírala stará verze." />
+        <TextBlock x:Name="ElevatedNote" TextWrapping="Wrap" Margin="0,8,0,0" Foreground="{DynamicResource SystemFillColorCriticalBrush}"
+                   Text="Tenhle soubor běží jako správce a to RemoteApps nepotřebuje. Radši ho zavři a spusť dvojklikem, jinak se může nainstalovat do cizího účtu." />
+        <StackPanel x:Name="Wishes" Margin="0,12,0,0">
+            <CheckBox x:Name="OnDesktop" Content="_Zástupce na ploše" />
+            <CheckBox x:Name="OpensFiles" Content="_Otevírat soubory .remoteapps dvojklikem" />
+        </StackPanel>
+
+        <StackPanel x:Name="Work" Margin="0,16,0,0" Visibility="Collapsed">
+            <TextBlock x:Name="Status" TextWrapping="Wrap" AutomationProperties.LiveSetting="Assertive" />
+            <ProgressBar IsIndeterminate="True" Margin="0,12,0,0" AutomationProperties.Name="Průběh" />
+        </StackPanel>
+        <TextBlock x:Name="Problem" TextWrapping="Wrap" Margin="0,16,0,0" Visibility="Collapsed" Foreground="{DynamicResource SystemFillColorCriticalBrush}"
+                   AutomationProperties.LiveSetting="Assertive" />
+
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,24,0,0">
+            <Button x:Name="OpenButton" Content="Otevřít nainstalovanou" Click="OnOpen" MinWidth="96" Margin="0,0,8,0" Style="{DynamicResource AccentButtonStyle}" />
+            <Button x:Name="InstallButton" Click="OnInstall" MinWidth="96" Margin="0,0,8,0" />
+            <Button x:Name="PortableButton" Content="_Spustit bez instalace" Click="OnPortable" MinWidth="96" Margin="0,0,8,0" />
+            <Button x:Name="CancelButton" Content="Zrušit" IsCancel="True" Click="OnCancel" MinWidth="96" />
+        </StackPanel>
+    </StackPanel>
+</views:Dialog>

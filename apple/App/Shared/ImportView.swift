@@ -44,7 +44,7 @@ struct ImportView: View {
     private var unlock: some View {
         Section {
             LabeledContent("Soubor") { Text(file.name).lineLimit(1).truncationMode(.middle) }
-            SecureField("Heslo k souboru", text: $password).focused($isPasswordFocused).onSubmit(open)
+            SecureField("Heslo k souboru", text: $password).passwordInput().focused($isPasswordFocused).onSubmit(open)
         } footer: {
             Text("Heslo zvolené při exportu.")
         }

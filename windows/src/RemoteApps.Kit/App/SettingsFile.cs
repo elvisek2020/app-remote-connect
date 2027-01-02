@@ -28,7 +28,14 @@ public sealed class SettingsFile(string path)
 
     public SettingsProblem Problem { get; private set; }
 
-    public T Load<T>() where T : class, new()
+    /// <summary>Poškozený soubor odloží do kopie a zapíše, co z něj přečíst šlo. Další čtení už nic nepozná, takže to smí volat jen ten,
+    /// kdo o <see cref="Problem"/> uživateli řekne.</summary>
+    public T Load<T>() where T : class, new() => Load<T>(repairs: true);
+
+    /// <summary>Jen přečte a poškozený soubor nechá, jak je. Zapsat se přes něj pak nedá.</summary>
+    public T Peek<T>() where T : class, new() => Load<T>(repairs: false);
+
+    private T Load<T>(bool repairs) where T : class, new()
     {
         (Problem, _isProtected) = (SettingsProblem.None, false);
         byte[]? data;
@@ -47,6 +54,11 @@ public sealed class SettingsFile(string path)
 
         var (value, problem) = Salvage<T>(data);
         Problem = problem;
+        if (!repairs)
+        {
+            _isProtected = true;
+            return value;
+        }
         try
         {
             File.Copy(path, Path.ChangeExtension(path, $"damaged-{Guid.NewGuid():D}.json"));

@@ -68,9 +68,16 @@
                 <CheckBox x:Name="Measurement" Content="Ukazovat _měření obrazu" Click="OnMeasurement" Margin="0,8,0,0" />
                 <TextBlock Style="{StaticResource Explanation}" Text="V rohu relace s Windows i s Macem uvidíš snímky a přijatá data za sekundu, způsob přenosu a rozměr obrazu." />
 
+                <StackPanel x:Name="InstallSection" Margin="0,24,0,0">
+                    <TextBlock Text="Instalace" Style="{StaticResource Heading}" />
+                    <TextBlock x:Name="InstallExplanation" Style="{StaticResource Explanation}" />
+                    <TextBlock x:Name="InstallProblem" Style="{StaticResource Problem}" />
+                    <Button x:Name="InstallButton" Click="OnInstall" Margin="0,8,0,0" />
+                </StackPanel>
+
                 <TextBlock Text="Aktualizace" Style="{StaticResource Heading}" Margin="0,24,0,0" />
                 <CheckBox x:Name="Updates" Content="_Hledat novou verzi jednou denně" Click="OnUpdates" Margin="0,8,0,0" />
-                <TextBlock Style="{StaticResource Explanation}" Text="Aplikace se zeptá GitHubu a pošle mu jen svůj název a verzi. Když je nová, napíše to nad seznamem. Sama nic nestahuje." />
+                <TextBlock Style="{StaticResource Explanation}" Text="Aplikace se zeptá GitHubu a pošle mu jen svůj název a verzi. Když je nová, napíše to nad seznamem. Stáhne ji, až když na to klikneš." />
 
                 <TextBlock Text="Soubory .remoteapps" Style="{StaticResource Heading}" Margin="0,24,0,0" />
                 <TextBlock x:Name="FilesExplanation" Style="{StaticResource Explanation}" AutomationProperties.LiveSetting="Polite" />

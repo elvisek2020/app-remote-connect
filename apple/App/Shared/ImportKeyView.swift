@@ -67,7 +67,7 @@ struct ImportKeyView: View {
                 TextField("Název", text: $name, prompt: Text("Třeba Domácí servery")).labelsHidden().multilineTextAlignment(.trailing)
             }
             if file.isEncrypted {
-                SecureField("Heslo ke klíči", text: $passphrase).onSubmit { if canImport { importKey() } }
+                SecureField("Heslo ke klíči", text: $passphrase).passwordInput().onSubmit { if canImport { importKey() } }
                 Toggle("Uložit heslo do Klíčenky", isOn: $savesPassphrase)
             }
         } footer: {

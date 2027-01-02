@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.ComTypes;
+using Microsoft.Win32.SafeHandles;
 
 [assembly: DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
 
@@ -45,8 +46,22 @@ internal static unsafe partial class Native
     [return: MarshalAs(UnmanagedType.Bool)]
     public static partial bool CredDelete(string targetName, uint type, uint flags);
 
+    /// <param name="filter">Začátek jména a za ním hvězdička.</param>
+    [LibraryImport("advapi32.dll", EntryPoint = "CredEnumerateW", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool CredEnumerate(string filter, uint flags, uint* count, Credential*** credentials);
+
     [LibraryImport("advapi32.dll")]
     public static partial void CredFree(void* buffer);
+
+    // Práva programu
+
+    /// <summary>`TokenElevationTypeFull`: práva správce získaná potvrzením Řízení uživatelských účtů.</summary>
+    public const int TokenElevationType = 18, TokenElevationTypeFull = 2;
+
+    [LibraryImport("advapi32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool GetTokenInformation(SafeAccessTokenHandle token, int kind, void* data, uint size, out uint needed);
 
     // Klávesnice
 
@@ -313,6 +328,13 @@ internal static unsafe partial class Native
 
     [LibraryImport("shell32.dll")]
     public static partial void SHChangeNotify(int change, uint flags, nint first, nint second);
+
+    // Instalace
+
+    /// <summary>Skutečná cesta otevřeného souboru: bez krátkých jmen 8.3, přesměrování a odkazů.</summary>
+    /// <returns>Délka i s místem, které by chybělo; nula při chybě.</returns>
+    [LibraryImport("kernel32.dll", EntryPoint = "GetFinalPathNameByHandleW")]
+    public static partial uint GetFinalPathNameByHandle(SafeHandle file, char* path, uint length, uint flags);
 
     // Čas a nečinnost
 

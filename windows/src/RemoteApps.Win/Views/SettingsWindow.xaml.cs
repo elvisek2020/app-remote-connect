@@ -19,6 +19,7 @@ public partial class SettingsWindow : Dialog
         ShowOpening();
         ShowLock();
         ShowPicture();
+        ShowInstallation();
         Updates.IsChecked = App.Current.Settings.ChecksForUpdates;
         ShowFiles();
         Loaded += (_, _) => Opening.Focus();
@@ -111,6 +112,25 @@ public partial class SettingsWindow : Dialog
 
     private void OnMeasurement(object sender, RoutedEventArgs e) => App.Current.Settings = App.Current.Settings with { ShowsMeasurement = Measurement.IsChecked == true };
 
+    // Instalace
+
+    private void ShowInstallation()
+    {
+        // Kopie z vývoje se neinstaluje.
+        Show(InstallSection, Installation.IsInstalled || ReleaseVersion.Parse(App.Version) is not null);
+        (InstallExplanation.Text, InstallButton.Content) = Installation.IsInstalled
+            ? ("RemoteApps je nainstalovaná ve tvém účtu. Při odinstalaci si vybereš, jestli mají připojení a hesla v počítači zůstat.", "Od_instalovat…")
+            : ("Tahle kopie běží bez instalace. Nainstalovaná bude v nabídce Start a připojení i nastavení jí zůstanou.", "Na_instalovat…");
+    }
+
+    /// <summary>Okno je v dalším procesu a samo požádá o zavření aplikace.</summary>
+    private void OnInstall(object sender, RoutedEventArgs e)
+    {
+        ShowProblem(InstallProblem, null);
+        try { Installation.Start(Installation.Own, new LaunchArguments(Installation.IsInstalled ? LaunchKind.Uninstall : LaunchKind.Install).ToArguments()); }
+        catch (UpdateException error) { ShowProblem(InstallProblem, error.Message); }
+    }
+
     // Aktualizace
 
     private void OnUpdates(object sender, RoutedEventArgs e) => App.Current.Settings = App.Current.Settings with { ChecksForUpdates = Updates.IsChecked == true };
@@ -121,7 +141,7 @@ public partial class SettingsWindow : Dialog
     {
         var state = FileAssociation.State.Off;
         string? problem = null;
-        try { state = FileAssociation.Current; }
+        try { state = FileAssociation.Of(Installation.Own); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { problem = error.Message; }
         FilesExplanation.Text = state switch
         {
@@ -134,7 +154,7 @@ public partial class SettingsWindow : Dialog
         ShowProblem(FilesProblem, problem);
     }
 
-    private void OnRegister(object sender, RoutedEventArgs e) => ChangeFiles(FileAssociation.Register, RemoveButton);
+    private void OnRegister(object sender, RoutedEventArgs e) => ChangeFiles(() => FileAssociation.Register(Installation.Own), RemoveButton);
     private void OnRemove(object sender, RoutedEventArgs e) => ChangeFiles(FileAssociation.Remove, RegisterButton);
 
     private void ChangeFiles(Action change, Button next)

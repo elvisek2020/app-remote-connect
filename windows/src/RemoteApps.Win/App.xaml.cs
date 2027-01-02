@@ -21,6 +21,8 @@ public partial class App : Application
     private readonly KeyTranslator _keyText = new();
     private WindowsClipboard? _clipboard;
     private bool _isShowingError;
+    /// <summary>Stará verze už ví, že tahle po aktualizaci naběhla.</summary>
+    private bool _isUp;
     private SingleInstance? _instance;
     private LockScreen? _lockScreen;
     /// <summary>Soubor z druhého spuštění, který se zatím nedá otevřít.</summary>
@@ -37,19 +39,26 @@ public partial class App : Application
     internal LoginStore Logins => Library.Logins;
     internal DpapiSshKeyStore Keys { get; } = new(DpapiSshKeyStore.DefaultDirectory);
 
+    private Settings _settings = Settings.Peek();
+    private SettingsProblem _settingsProblem;
     internal Settings Settings
     {
-        get;
+        get => _settings;
         set
         {
-            if (field == value) return;
-            field = value;
+            if (_settings == value) return;
+            _settings = value;
             IsSettingsSaved = value.Save();
         }
-    } = Settings.Load();
-    private string? _settingsProblem = Settings.Problem.Text();
+    }
     /// <summary>Poslední změna nastavení se zapsala na disk.</summary>
     internal bool IsSettingsSaved { get; private set; } = true;
+
+    /// <summary>Uživatel v nabídce instalace vybral, že se na ni aplikace nemá ptát.</summary>
+    private bool _isPortableForGood;
+
+    /// <summary>S jakým pokynem se tenhle proces spustil.</summary>
+    internal LaunchArguments Launch { get; private set; } = new(LaunchKind.Normal);
 
     internal AppLock Lock { get; private set; } = null!;
     internal Updates Updates { get; private set; } = null!;
@@ -76,14 +85,27 @@ public partial class App : Application
             ErrorLog.Write(failure.Exception);
             failure.SetObserved();
         };
+        Launch = LaunchArguments.Parse(e.Args);
         var file = OpenRequest.FindFile(e.Args);
-        // Dřív než se sáhne na data.
-        _instance = SingleInstance.Start(file);
-        if (_instance is null)
+        // Obojí dřív, než se druhé spuštění předá té kopii, která už běží: jinak by stažená nová verze jen ukázala okno staré.
+        if (Launch.Kind == LaunchKind.Uninstall ? Uninstalls() : Installs(file))
         {
             Shutdown();
             return;
         }
+        // Dřív než se sáhne na data.
+        _instance = SingleInstance.Start(file);
+        if (_instance is null)
+        {
+            // Uživatel mezitím spustil novou verzi sám, takže není co vracet.
+            TellUp();
+            Shutdown();
+            return;
+        }
+        // Až teď: nabídka instalace mohla být otevřená dlouho a jiná kopie mezitím nastavení změnila, třeba zapnula zámek.
+        (_settings, _settingsProblem) = (Settings.Load(), Settings.Problem);
+        // Kdo si ji nakonec nainstaloval, toho se má po odinstalaci zase zeptat.
+        if (Installation.IsInstalled || _isPortableForGood) Settings = Settings with { RunsWithoutInstall = !Installation.IsInstalled };
         Theme.Follow(Resources);
         Library = new(Library.DefaultDirectory, _secrets, Keys);
         _clipboard = new();
@@ -95,6 +117,50 @@ public partial class App : Application
         if (Lock.IsLocked) _lockScreen.Cover(); else ShowLibrary();
         WaitFor(file);
         _instance.Listen(OnAnotherStart);
+        Updates.Start();
+        // Až je okno vykreslené. Do té doby se ještě může ukázat, že nová verze tady nefunguje.
+        Dispatcher.BeginInvoke(DispatcherPriority.Background, TellUp);
+    }
+
+    /// <summary>Po aktualizaci ohlásí staré verzi, že tahle naběhla.</summary>
+    private void TellUp()
+    {
+        if (Launch.Signal is not { } signal || _isUp) return;
+        _isUp = true;
+        Updates.TellUp(signal);
+    }
+
+    /// <summary>Nabídne instalaci, když je co nabídnout.</summary>
+    /// <returns>True, když tahle kopie běžet nemá: nainstalovala se, otevřela nainstalovanou, nebo uživatel okno zavřel.</returns>
+    private bool Installs(string? file)
+    {
+        // Po aktualizaci čeká stará verze, až tahle naběhne.
+        if (Launch.Kind is LaunchKind.AfterUpdate or LaunchKind.UpdateFailed) return false;
+        var isRequested = Launch.Kind == LaunchKind.Install;
+        if (Installation.Offer(Settings.RunsWithoutInstall, isRequested) == InstallOffer.None) return false;
+        var window = new InstallWindow(file, isRequested);
+        ShowAlone(window);
+        _isPortableForGood = window.IsPortableForGood;
+        return !window.IsPortable;
+    }
+
+    private bool Uninstalls()
+    {
+        // Ze složky programu se Windows spouštějí rády a pracovní složka smazat nejde.
+        Environment.CurrentDirectory = Environment.SystemDirectory;
+        var window = new UninstallWindow();
+        ShowAlone(window);
+        if (window.Aside is { } aside) Installation.FinishRemoval(aside);
+        return true;
+    }
+
+    /// <summary>Ukáže okno dřív, než běží aplikace. Jeho zavření ji nesmí ukončit.</summary>
+    private void ShowAlone(Window window)
+    {
+        ShutdownMode = ShutdownMode.OnExplicitShutdown;
+        window.ShowDialog();
+        // Okno zavřely Windows, které se vypínají. Aplikace už končí a změnit tohle by byla chyba.
+        if (!IsEnding) ShutdownMode = ShutdownMode.OnLastWindowClose;
     }
 
     /// <summary>Windows se vypínají nebo odhlašují a okna už se nemají na nic ptát.</summary>
@@ -110,6 +176,8 @@ public partial class App : Application
     {
         KeyboardHook.RemoveCurrent();
         _instance?.Dispose();
+        Updates?.End();
+        Installation.End();
         // Obsah končí se svým oknem; tohle je pojistka, aby po aplikaci nezůstaly běžet procesy prohlížeče.
         foreach (var content in Contents(_ => true)) End(content);
         // Druhá strana se má o konci dozvědět, ale zaseknutá síť nesmí držet zavřenou aplikaci.
@@ -123,6 +191,8 @@ public partial class App : Application
     {
         KeyboardHook.RemoveCurrent();
         ErrorLog.Write(error);
+        // Stará verze čeká a vrátí se sama. Hlášení by ji jen zdrželo.
+        if (Launch.Kind == LaunchKind.AfterUpdate && !_isUp) Environment.Exit(1);
         // Chyba v kreslení by se jinak hlásila s každým snímkem.
         if (_isShowingError) return;
         _isShowingError = true;
@@ -130,6 +200,16 @@ public partial class App : Application
         _isShowingError = false;
         // Chyba při startu, kdy ještě není co ukázat. Relaci vrátí klávesnici aktivace okna po zavření hlášení.
         if (Windows.Count == 0) Shutdown(1);
+    }
+
+    /// <summary>Zavře okna, odpojí relace a uvolní místo nové verzi. Proces běží dál, dokud nezavolá <see cref="Application.Shutdown()"/>.</summary>
+    internal void MakeWay()
+    {
+        ShutdownMode = ShutdownMode.OnExplicitShutdown;
+        _fileTimer.Stop();
+        _lockScreen!.Stop();
+        foreach (var window in Windows.OfType<HostWindow>().ToList()) window.CloseWithoutAsking();
+        _instance?.Dispose();
     }
 
     // Okna a druhé spuštění
@@ -148,8 +228,8 @@ public partial class App : Application
     /// počká na odemčení.</summary>
     internal void TellAboutSettings(Window owner)
     {
-        if (_settingsProblem is not { } problem) return;
-        _settingsProblem = null;
+        if (_settingsProblem.Text() is not { } problem) return;
+        _settingsProblem = SettingsProblem.None;
         MessageBox.Show(owner, problem, "Nastavení se nenačetlo", MessageBoxButton.OK, MessageBoxImage.Warning);
     }
 

@@ -2,8 +2,9 @@
 # Sestaví podepsanou aplikaci pro Mac a vydá ji na GitHubu jako v<čas sestavení>. Odtud ji berou aktualizace v aplikaci.
 #   publish.sh              sestaví, ověří, ukáže, co se zveřejní, a po potvrzení vydá
 #   publish.sh --windows    totéž, ale bez aplikace pro Windows se nevydá
-#   publish.sh --dry-run    totéž bez zveřejnění; na GitHub ani do Apple účtu nic neposílá a balíček nechá v dočasné složce
+#   publish.sh --dry-run    totéž bez zveřejnění; na GitHub ani do Apple účtu nic neposílá, aplikaci pro Windows nepodepíše a balíček nechá v dočasné složce
 # Vydává se jen commit, který už je na GitHubu. Přidá se i windows/out/RemoteApps.exe (windows/build.sh), když je novější než poslední změna.
+# K němu patří podpis z windows/sign.sh: bez něj aplikace pro Windows novou verzi nenabídne, jen před ní varuje.
 set -euo pipefail
 cd "$(dirname "$0")"
 REPO=elvisek2020/app-remote-connect
@@ -27,10 +28,8 @@ COMMIT="$(git rev-parse HEAD)"
 [[ "$COMMIT" == "$(git rev-parse origin/main)" ]] || problem "Poslední commit není na GitHubu (origin/main), nejdřív ho pošli."
 [[ -n "$dry" ]] || gh auth status >/dev/null 2>&1 || problem "GitHub nezná tvoje přihlášení, spusť: gh auth login"
 # Verze uvnitř programu: od verze vydání se liší, protože vznikl dřív. Aplikace pro Windows porovnává jen ji.
-exe_version= missing=
-if [[ ! -f "$EXE" ]]; then missing="Chybí windows/out/RemoteApps.exe, sestav ho skriptem windows/build.sh."
-elif [[ "$(stat -f %m "$EXE")" -le "$(git log -1 --format=%ct -- ../windows ../rdp)" ]]; then missing="RemoteApps.exe je starší než poslední změna ve windows nebo rdp, sestav ho znovu."
-elif ! exe_version="$(python3 -I - "$EXE" <<'PYTHON'
+read_version() {
+    python3 -I - "$1" <<'PYTHON'
 import re, sys
 program = "RemoteApps\0".encode("utf-16-le")
 found = set(re.findall("ProductName\0".encode("utf-16-le") + rb"(?:\0\0)*" + re.escape(program) + rb".{0,16}?" + re.escape("ProductVersion\0".encode("utf-16-le"))
@@ -38,7 +37,11 @@ found = set(re.findall("ProductName\0".encode("utf-16-le") + rb"(?:\0\0)*" + re.
 if len(found) != 1: sys.exit(1)
 print(found.pop().decode("utf-16-le"))
 PYTHON
-)"; then missing="Z RemoteApps.exe nejde přečíst verze, sestav ho skriptem windows/build.sh."
+}
+exe_version= missing=
+if [[ ! -f "$EXE" ]]; then missing="Chybí windows/out/RemoteApps.exe, sestav ho skriptem windows/build.sh."
+elif [[ "$(stat -f %m "$EXE")" -le "$(git log -1 --format=%ct -- ../windows ../rdp)" ]]; then missing="RemoteApps.exe je starší než poslední změna ve windows nebo rdp, sestav ho znovu."
+elif ! exe_version="$(read_version "$EXE")"; then missing="Z RemoteApps.exe nejde přečíst verze, sestav ho skriptem windows/build.sh."
 fi
 if [[ -z "$missing" ]]; then windows=1
 elif [[ -n "$windows" ]]; then problem "$missing"; windows=
@@ -98,9 +101,16 @@ rm -rf "$OUT/kontrola" "$OUT/opravneni.plist" "$OUT/profil.plist"
 
 files=("$ZIP") uploads=("$ZIP")
 if [[ -n "$windows" ]]; then
-    cp "$EXE" "$OUT/RemoteApps-Windows.exe"; files+=("$OUT/RemoteApps-Windows.exe")
+    PROGRAM="$OUT/RemoteApps-Windows.exe"; cp "$EXE" "$PROGRAM"; files+=("$PROGRAM")
+    # Podpis platí pro verzi a obsah dohromady. Sestavení pro Mac chvíli trvá a program mezitím mohl někdo vyměnit.
+    [[ "$(read_version "$PROGRAM")" == "$exe_version" ]] || { echo "RemoteApps.exe se během vydání změnil, spusť ho znovu." >&2; exit 1; }
     # Popisek za # čte aplikace pro Windows (Release.cs), název souboru zůstává.
-    uploads+=("$OUT/RemoteApps-Windows.exe#RemoteApps-Windows.exe $exe_version")
+    uploads+=("$PROGRAM#RemoteApps-Windows.exe $exe_version")
+    if [[ -n "$dry" ]]; then echo "Zkouška nesahá na Klíčenku, takže RemoteApps-Windows.exe zůstal bez podpisu."
+    else
+        ../windows/sign.sh "$PROGRAM" "$exe_version" "$PROGRAM.sig"
+        files+=("$PROGRAM.sig"); uploads+=("$PROGRAM.sig")
+    fi
 fi
 previous=
 [[ -n "$dry" ]] || previous="$(gh release list --repo "$REPO" --limit 1 --json tagName --jq '.[0].tagName // empty')"
@@ -112,7 +122,12 @@ Aplikace je podepsaná, ale není ověřená u Applu. Když ji macOS napoprvé o
 
 Kdo už RemoteApps na Macu má, najde novou verzi v nabídce RemoteApps → **Zkontrolovat aktualizace…**
 EOF
-    [[ -z "$windows" ]] || printf '\n**Windows** 10 a 11 (x64): `RemoteApps-Windows.exe`, nic se neinstaluje. Program není podepsaný, takže Windows při prvním spuštění nejspíš varují. Kdo už ho má, zavře RemoteApps a spustí nový soubor místo starého.\n'
+    [[ -z "$windows" ]] || cat <<'EOF'
+
+**Windows** 10 a 11 (x64): stáhni `RemoteApps-Windows.exe`, spusť ho a klikni na **Nainstalovat**. Práva správce nepotřebuje. Windows před ním nejspíš varují jako před programem od neznámého vydavatele, protože nemá placený certifikát.
+
+Kdo už RemoteApps ve Windows má, najde novou verzi v ⋯ → **Zkontrolovat aktualizace**. Starší verze, která ji neumí nainstalovat sama: zavři ji, spusť nový soubor a nech ho nainstalovat. Připojení i hesla zůstanou a příště už se aktualizuje sama. Starý soubor a jeho zástupce pak smaž, jinak by se přes ně dál otevírala stará verze. Soubor s koncovkou `.sig` nestahuj, aplikace podle něj novou verzi ověřuje.
+EOF
     printf '\nVerzi pro iPhone a iPad si [sestav](https://github.com/%s#sestavení).\n' "$REPO"
     [[ -z "$previous" ]] || printf '\nZměny: https://github.com/%s/compare/%s...v%s\n' "$REPO" "$previous" "$VERSION"
 } >"$OUT/popis.md"

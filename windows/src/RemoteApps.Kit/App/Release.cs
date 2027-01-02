@@ -17,7 +17,8 @@ public sealed class ReleaseVersion : IComparable<ReleaseVersion>
     public static ReleaseVersion? Parse(string? text)
     {
         var digits = text?.StartsWith('v') == true ? text[1..] : text;
-        if (digits is null || digits.Length > 32) return null;
+        // Značka vydání je i v adrese, ze které se stahuje. TryParse by na konci pustil i znak NUL.
+        if (digits is null || digits.Length > 32 || digits.Any(character => !char.IsAsciiDigit(character) && character != '.')) return null;
         List<int> parts = [];
         foreach (var part in digits.Split('.'))
         {
@@ -41,7 +42,7 @@ public sealed class ReleaseVersion : IComparable<ReleaseVersion>
     public override string ToString() => _text;
 }
 
-/// <summary>Proč nejde zjistit nová verze. Text je pro uživatele.</summary>
+/// <summary>Proč nejde zjistit, stáhnout nebo nasadit nová verze. Text je pro uživatele.</summary>
 /// <param name="isAnswer">GitHub odpověděl, jen nemá co nabídnout. Kontrola tedy proběhla a ptát se znovu hned nemá smysl.</param>
 public sealed class UpdateException(string message, bool isAnswer = false) : Exception(message)
 {
@@ -49,17 +50,26 @@ public sealed class UpdateException(string message, bool isAnswer = false) : Exc
     public bool IsAnswer { get; } = isAnswer;
 }
 
-/// <summary>Poslední vydání na GitHubu. Aplikace z odpovědi bere jen čísla verzí, stránku si složí sama.</summary>
+/// <summary>Poslední vydání na GitHubu. Aplikace z odpovědi bere jen čísla verzí, adresy si složí sama.</summary>
 /// <param name="Version">Verze programu pro Windows. Od verze vydání se může lišit: přikládá se i dřív sestavený.</param>
-/// <param name="Page">Stránka vydání, kterou otevře prohlížeč.</param>
-public sealed record Release(ReleaseVersion Version, Uri Page)
+/// <param name="Tag">Značka vydání, třeba `v20261231.2350`. Jen číslice a tečky, takže patří do adresy tak, jak je.</param>
+/// <param name="IsSigned">Je u něj podpis, takže ho aplikace umí stáhnout a nasadit sama (<see cref="UpdateDownload"/>). Vydání bez něj
+/// se nesmí nabízet vůbec: autor je podepisuje všechna. Jestli podpis platí, se pozná až při stahování.</param>
+public sealed record Release(ReleaseVersion Version, string Tag, bool IsSigned = false)
 {
     /// <summary>Stejný název v každém vydání, dává ho apple/publish.sh.</summary>
     public const string ProgramName = "RemoteApps-Windows.exe";
+    public const string SignatureName = ProgramName + ".sig";
     private const string Repository = "elvisek2020/app-remote-connect";
     private const int LargestAnswer = 1024 * 1024;
 
     public static Uri Latest { get; } = new($"https://api.github.com/repos/{Repository}/releases/latest");
+
+    /// <summary>Stránka vydání, kterou otevře prohlížeč.</summary>
+    public Uri Page => new($"https://github.com/{Repository}/releases/tag/{Tag}");
+    internal Uri Program => File(ProgramName);
+    internal Uri Signature => File(SignatureName);
+    private Uri File(string name) => new($"https://github.com/{Repository}/releases/download/{Tag}/{name}");
 
     /// <summary>Automaticky nejvýš jednou denně.</summary>
     /// <param name="last">Poslední kontrola, na kterou GitHub odpověděl. Datum v budoucnosti zbylo po změně hodin.</param>
@@ -97,13 +107,14 @@ public sealed record Release(ReleaseVersion Version, Uri Page)
         {
             using var document = JsonDocument.Parse(answer);
             var tag = document.RootElement.GetProperty("tag_name").GetString();
-            if (ReleaseVersion.Parse(tag) is not { } released) throw Unreadable();
-            foreach (var asset in document.RootElement.GetProperty("assets").EnumerateArray())
+            if (tag is null || ReleaseVersion.Parse(tag) is not { } released) throw Unreadable();
+            var assets = document.RootElement.GetProperty("assets").EnumerateArray().ToList();
+            foreach (var asset in assets)
             {
                 if (asset.GetProperty("name").GetString() != ProgramName) continue;
                 // Popisek souboru má tvar „RemoteApps-Windows.exe 20261231.2350“.
                 var label = asset.TryGetProperty("label", out var value) ? value.GetString() : null;
-                return new(ReleaseVersion.Parse(label?.Split(' ')[^1]) ?? released, new($"https://github.com/{Repository}/releases/tag/{tag}"));
+                return new(ReleaseVersion.Parse(label?.Split(' ')[^1]) ?? released, tag, assets.Any(other => other.GetProperty("name").GetString() == SignatureName));
             }
             throw new UpdateException($"Ve vydání {released} chybí aplikace pro Windows.", isAnswer: true);
         }

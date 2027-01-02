@@ -50,8 +50,8 @@ struct ExportView: View {
         }
         .disabled(work != nil)
         Section {
-            SecureField("Heslo k souboru", text: $password).focused($focus, equals: .password).onSubmit { focus = .repeated }
-            SecureField("Heslo znovu", text: $repeated).focused($focus, equals: .repeated).onSubmit { if canExport { export() } }
+            SecureField("Heslo k souboru", text: $password).passwordInput().focused($focus, equals: .password).onSubmit { focus = .repeated }
+            SecureField("Heslo znovu", text: $repeated).passwordInput().focused($focus, equals: .repeated).onSubmit { if canExport { export() } }
         } footer: {
             VStack(alignment: .leading, spacing: 8) {
                 if let hint { Text(hint).foregroundStyle(.red) } else if password.isEmpty { Text("Aspoň \(ArchiveFile.shortestPassword) znaků.") }

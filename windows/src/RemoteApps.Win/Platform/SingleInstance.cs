@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.IO.Pipes;
@@ -48,6 +49,53 @@ internal sealed class SingleInstance : IDisposable
         MessageBox.Show("RemoteApps už běží, ale neodpovídá. Možná ji někdo spustil jako správce.\n\nZavři ji, případně ji ukonči ve Správci úloh, a zkus to znovu.",
             "RemoteApps", MessageBoxButton.OK, MessageBoxImage.Warning);
         return null;
+    }
+
+    /// <summary>Počká, až uživatel běžící aplikaci zavře, a zabere její místo, aby se nespustila, dokud se mění nebo maže program.
+    /// Násilím se neukončuje, mohla by mít otevřená připojení.</summary>
+    /// <param name="waiting">Volá se, když aplikace běží a je potřeba o zavření požádat.</param>
+    /// <exception cref="OperationCanceledException"/>
+    public static async Task<SingleInstance> HoldAsync(Action waiting, CancellationToken cancellation)
+    {
+        for (; ; await Task.Delay(500, cancellation))
+        {
+            if (TryHold() is { } hold) return hold;
+            waiting();
+        }
+    }
+
+    private static SingleInstance? TryHold()
+    {
+        if (TryAcquire(Name) is not { } mutex) return null;
+        if (!IsFirstVersionRunning()) return new(mutex);
+        mutex.Dispose();
+        return null;
+    }
+
+    /// <summary>Instalovat nebo odinstalovat smí jen jeden proces.</summary>
+    /// <returns>Null, když to právě dělá jiný.</returns>
+    public static IDisposable? TryHoldInstallation() => TryAcquire($"{Name}-install");
+
+    /// <summary>Verze, která první poznala, že už běží. Starší se musí hledat mezi procesy.</summary>
+    private static readonly ReleaseVersion FirstSingle = ReleaseVersion.Parse("20270101.1652")!;
+
+    private static bool IsFirstVersionRunning()
+    {
+        using var own = Process.GetCurrentProcess();
+        var isRunning = false;
+        foreach (var process in Process.GetProcesses())
+        {
+            using (process)
+            {
+                try
+                {
+                    isRunning |= process.SessionId == own.SessionId && process.ProcessName.StartsWith("RemoteApps", StringComparison.OrdinalIgnoreCase)
+                        && ReleaseVersion.Parse(process.MainModule?.FileVersionInfo.ProductVersion) is { } version && version.CompareTo(FirstSingle) < 0;
+                }
+                catch (Exception error) when (error is Win32Exception or InvalidOperationException or IOException) { /* Proces mezitím skončil, nebo patří někomu jinému. */ }
+            }
+        }
+        return isRunning;
     }
 
     private static Mutex? TryAcquire(string name)

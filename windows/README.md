@@ -47,10 +47,25 @@ V ⋯ › Nastavení (Ctrl+,) jsou volby, které platí jen v tomhle počítači
 - **Zámek:** aplikace se zamkne po odchodu z ní, při nečinnosti nebo hned (Ctrl+Alt+L) a po každém spuštění. Zamčená schová všechna okna včetně rozepsaných a odemyká se přes Windows Hello, takže potřebuješ aspoň PIN. Připojení běží dál, ale nedostane klávesy, myš ani schránku. Je to zámek obrazovky, ne šifrování.
 - **Obraz vzdálené plochy:** *Běžný* je výchozí. *Plynulejší* přenáší obraz grafickým kanálem RDP, *Plynulejší s H.264* v něm navíc nabídne video. Kde Windows H.264 neumí (edice N), použije se bez něj, a když video během relace přestane jít rozbalit, relace se připojí znovu bez něj. Platí od příštího připojení.
 - **Měření obrazu:** malý popisek v rohu relace s Windows i s Macem ukazuje snímky a přijatá data za sekundu, data celkem, způsob přenosu a rozměr obrazu.
-- **Aktualizace:** aplikace nejvýš jednou denně zjistí na GitHubu, jestli není novější verze, a napíše to nad seznam, bez něj do přehledu. Posílá jen svůj název a verzi a sama nic nestahuje. Hned to zjistíš v ⋯ › Zkontrolovat aktualizace.
+- **Instalace:** nainstaluje kopii, která běží bez instalace, nebo odinstaluje nainstalovanou.
+- **Aktualizace:** aplikace nejvýš jednou denně zjistí na GitHubu, jestli není novější verze, a napíše to nad seznam, bez něj do přehledu. Posílá jen svůj název a verzi a stahuje, až když na to klikneš. Hned to zjistíš v ⋯ › Zkontrolovat aktualizace.
 - **Soubory `.remoteapps`:** tlačítkem nastavíš, že je otevře dvojklik.
 
 Aplikace běží u každého uživatele jen jednou. Další spuštění ukáže tu, která už běží, a předá jí soubor k otevření.
+
+## Instalace, aktualizace a odinstalace
+
+Jeden soubor `RemoteApps-Windows.exe` z [vydání na GitHubu](https://github.com/elvisek2020/app-remote-connect/releases/latest) je instalátor i aplikace. Práva správce nepotřebuje.
+
+- **Instalace:** po spuštění nabídne, že se nainstaluje do `%LOCALAPPDATA%\Programs\RemoteApps`, přidá se do nabídky Start a na přání i na plochu. Kdo vybere „Spustit bez instalace“, toho se už neptá a nainstalovat ji může později v Nastavení. Data jsou jinde, takže připojení, hesla i nastavení zůstanou oběma způsobům společné. Spouštěj ji normálně, ne jako správce: okno instalace na to upozorní a aplikaci pak samo neotevře.
+- **Přechod ze starší verze bez instalace:** po instalaci smaž i starý soubor a jeho zástupce nebo připnutou ikonu. Jinak by se přes ně dál otevírala stará verze, hlásila novou a při ukládání by zahodila volby, které ještě nezná.
+- **Novější soubor** nainstalovanou verzi aktualizuje, starší ji nepřepíše. Když aplikace běží, instalace i „Spustit bez instalace“ počkají, až ji zavřeš. Samy ji neukončí.
+- **Aktualizace z aplikace:** v pruhu nad seznamem **Aktualizovat** novou verzi stáhne a ověří, **Restartovat a aktualizovat** ji vymění a znovu otevře. Na otevřená připojení a rozdělané přenosy se předtím zeptá. Když nová verze do minuty nenaběhne, vrátí se a spustí ta původní a řekne to. Funguje to i bez instalace, na místě, kde program leží. Kam se nedá zapisovat, tam jen ověří podpis vydání a otevře jeho stránku.
+- **Odinstalace:** v Nastavení Windows › Aplikace nebo v Nastavení aplikace. Připojení, hesla a SSH klíče v počítači nechá, pokud nezaškrtneš, že se mají smazat taky. Se zapnutým zámkem k tomu potřebuje ověření přes Windows Hello.
+
+**Podpis:** vedle programu je ve vydání soubor `RemoteApps-Windows.exe.sig` s jeho verzí, velikostí a otiskem SHA-256, podepsaný klíčem autora (ECDSA P-256). Veřejná část klíče `signing-key.pub` je uvnitř programu a nejde změnit nastavením ani parametrem. Aplikace nainstaluje jen soubor, který podpisu přesně odpovídá a je novější než ona. Vydání bez podpisu nenabídne ani ke stažení, jen před ním varuje. Podpis dělá [`sign.sh`](sign.sh), při vydání ho spouští `apple/publish.sh`. Windows tenhle podpis neznají, takže před prvním spuštěním nejspíš varují. První soubor stažený v prohlížeči tedy ověřený není, kontrolují se až aktualizace z aplikace.
+
+Parametry příkazové řádky: `--install` ukáže instalaci, `--uninstall` odinstalaci. `--after-update` a `--update-failed` si aplikace předává sama při aktualizaci.
 
 ## Sestavení
 
@@ -104,10 +119,10 @@ node testing/terminal/test.mjs
 |---|---|
 | `src/Rfb.Core` | Protokol Sdílení obrazovky, přepis z Marionette (Apache-2.0) |
 | `src/Rfb.Cli` | `rfb-cli`: snímek obrazovky, opakovaná přihlášení, měření rychlosti, fuzzing |
-| `src/RemoteApps.Kit` | Připojení, složky, přístupové údaje, export a import, hesla, relace, klávesnice, schránka, soubory na serveru a fronta přenosů, zámek, hledání nové verze; bez závislosti na Windows |
+| `src/RemoteApps.Kit` | Připojení, složky, přístupové údaje, export a import, hesla, relace, klávesnice, schránka, soubory na serveru a fronta přenosů, zámek, hledání, ověření a výměna nové verze; bez závislosti na Windows |
 | `src/RemoteApps.Ssh` | SSH spojení, terminál, soubory (SFTP) a klíče nad SSH.NET |
 | `src/RemoteApps.Rdp` | RDP relace nad knihovnou `remote_rdp.dll` ze složky `rdp` |
-| `src/RemoteApps.Win` | Okna (WPF), terminál (xterm.js) a volání Windows |
+| `src/RemoteApps.Win` | Okna (WPF), terminál (xterm.js), instalace a volání Windows |
 
 Výstupy sestavení jsou v `windows/artifacts.nosync`, protože složky s příponou `.nosync` iCloud vynechává.
 
@@ -117,11 +132,11 @@ Vzorové soubory `testing/export/sample.remoteapps`, `sample-2.remoteapps` a `sa
 
 ### Okna ve Wine
 
-Okna jde vyfotit i bez Windows, ve Wine v Dockeru (postup je v [testing/windows/Dockerfile](../testing/windows/Dockerfile)). Písma ikon tam chybí, takže se místo ikon ukazují čtverečky, a nově otevřené okno je někdy černé, dokud se nad ním nepohne myš. Skutečné Windows to nenahrazuje.
+Okna jde vyfotit i bez Windows, ve Wine v Dockeru (postup je v [testing/windows/Dockerfile](../testing/windows/Dockerfile)). Ověření podpisu (ECDSA) tam nefunguje, takže aktualizaci jde vyzkoušet jen s upravenou kopií zdrojáků. Písma ikon tam chybí, takže se místo ikon ukazují čtverečky, a nově otevřené okno je někdy černé, dokud se nad ním nepohne myš. Skutečné Windows to nenahrazuje.
 
 ## Zkouška na skutečných Windows
 
-Na skutečných Windows funguje připojení ke skutečnému Macu i SSH terminál včetně české diakritiky (31. 12. 2026). Připojení RDP z aplikace ke skutečným Windows funguje (1. 1. 2027); nové režimy obrazu a sdílená složka jsou zatím vyzkoušené jen proti zkušebním serverům. Aplikace není podepsaná, takže Windows při prvním spuštění nejspíš varují.
+Na skutečných Windows funguje připojení ke skutečnému Macu i SSH terminál včetně české diakritiky (31. 12. 2026). Připojení RDP z aplikace ke skutečným Windows funguje (1. 1. 2027); nové režimy obrazu a sdílená složka jsou zatím vyzkoušené jen proti zkušebním serverům. Instalace, aktualizace a odinstalace jsou zatím vyzkoušené jen ve Wine. Aplikace nemá certifikát, který by Windows znaly, takže při prvním spuštění nejspíš varují.
 
 **Hlavní okno, složky a přenos**
 
@@ -141,9 +156,27 @@ Na skutečných Windows funguje připojení ke skutečnému Macu i SSH terminál
 14. **Zámek:** zapnout, vypnout i prodloužit čas chce Windows Hello, po zrušení zůstane, co bylo. Zamknout s otevřenou relací RDP, terminálem, rozepsaným oknem, hlášením i výběrem souboru: všechno zmizí, i z hlavního panelu a Alt+Tab, a po odemčení je to zpátky na svém místě, i na celé obrazovce a na druhém monitoru. Zamčená relace běží dál a nepřenáší schránku. Na pozadí se zamkne potichu a po návratu se na Windows Hello zeptá sama. Vyzkoušet i obličejem, po Win+L a po probuzení počítače. Vyzkoušet ve Windows 10 i 11.
 15. **Nečinnost:** s nastavenými 5 minutami se aplikace nezamkne, když se v relaci celou dobu jen píše.
 16. **Druhé spuštění:** ukáže běžící aplikaci, i minimalizovanou a zamčenou. Dvojklik na soubor `.remoteapps` otevře import, při rozepsaném okně až po jeho zavření. Když první kopie stojí (třeba pozastavená ve Sledování prostředků), druhá to do několika sekund napíše.
-17. **Nová verze:** starší program ukáže pruh, Stáhnout otevře stránku vydání. Stažený program pak žádnou novou verzi nenabízí.
+17. **Nová verze:** starší program ukáže pruh s tlačítkem Aktualizovat. Podrobně to zkouší další oddíl.
 18. **Vzhled připojení:** v úpravě vybrat ikonu a barvu, pak zpátky „Podle druhu“. Změní se v seznamu, v oblíbených i v hledání.
 19. **Úchyt:** ukáže se na řádku pod myší a na vybraném, kurzor nad ním je ruka a jde za něj táhnout. V oblíbených a ve výsledcích hledání úchyt není.
+
+**Instalace, aktualizace a odinstalace**
+
+Vyzkoušet ve Windows 10 i 11, pokud možno i s účtem, který má ve jméně mezeru a diakritiku.
+
+1. **První spuštění:** soubor stažený prohlížečem. Windows varují, po potvrzení se ukáže instalace. Nainstalovaná kopie se pak spouští bez varování.
+2. **Po instalaci:** aplikace je v nabídce Start, na přání na ploše, a v Nastavení › Aplikace s verzí, velikostí a ikonou. Dvojklik na `.remoteapps` otevře nainstalovanou.
+3. **Spustit bez instalace:** příště se už neptá. Z Nastavení jde nainstalovat a připojení zůstanou.
+4. **Přechod ze starší verze:** nechat ji běžet a spustit nový soubor. Instalace požádá o zavření a pak sama pokračuje. Vyzkoušet i s verzí 20270101.0919, která ještě nepozná, že už běží. Okno připomene, že starý soubor a zástupce se mají smazat.
+5. **Aktualizace:** stáhnout, zrušit, stáhnout znovu a restartovat. Nová verze se otevře v popředí a řekne, že je aktualizovaná. Ve složce nezůstane `RemoteApps.exe.old` ani `.tmp` a v Nastavení › Aplikace je nové číslo.
+6. **Aktualizace s otevřeným připojením:** zeptá se, po Zrušit připojení běží dál. Po potvrzení se druhá strana o odpojení dozví hned. Vyzkoušet s RDP, terminálem i přenosem souborů.
+7. **Aktualizace se zámkem:** po restartu je aplikace zamčená.
+8. **Antivirus:** se zapnutým Defenderem i jiným antivirem výměna projde. Když nový soubor zablokuje, zůstane původní verze.
+9. **Odinstalace:** z Nastavení Windows i z aplikace, i když běží. Zmizí zástupci, položka v Nastavení i složka programu. Bez zaškrtnutí zůstanou připojení a hesla, se zaškrtnutím zmizí i ze Správce přihlašovacích údajů.
+10. **Odinstalace s daty a zámkem:** chce Windows Hello, po zrušení se nesmaže nic.
+11. **Správa počítače:** kde je zakázané spouštět programy z profilu, instalace to napíše a nic po sobě nenechá.
+12. **Spuštění jako správce:** instalace na to upozorní a po ní se aplikace sama neotevře. Z nabídky Start pak běží s běžnými právy a jde do ní přetáhnout soubor z Průzkumníka.
+13. **Vypnutí Windows** s otevřeným oknem instalace i odinstalace: žádné hlášení o chybě.
 
 **Záložky a okna**
 

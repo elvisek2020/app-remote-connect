@@ -19,24 +19,25 @@ internal static class FileAssociation
         OtherCopy,
     }
 
-    private static string Command => $"\"{Environment.ProcessPath}\" \"%1\"";
+    private static string Command(string program) => $"\"{program}\" \"%1\"";
 
+    /// <param name="program">Cesta k programu, o který jde. Instalace se ptá na jiný než právě běžící.</param>
     /// <exception cref="IOException"/>
     /// <exception cref="UnauthorizedAccessException"/>
-    public static State Current => Guarded(() =>
+    public static State Of(string program) => Guarded(() =>
     {
         using var extension = Registry.CurrentUser.OpenSubKey(ExtensionKey);
         if (extension?.GetValue(null) as string != Kind) return State.Off;
         using var command = Registry.CurrentUser.OpenSubKey(CommandKey);
-        return command?.GetValue(null) as string is not { } text ? State.Off : string.Equals(text, Command, StringComparison.OrdinalIgnoreCase) ? State.On : State.OtherCopy;
+        return command?.GetValue(null) as string is not { } text ? State.Off : string.Equals(text, Command(program), StringComparison.OrdinalIgnoreCase) ? State.On : State.OtherCopy;
     });
 
-    /// <inheritdoc cref="Current"/>
-    public static void Register() => Guarded(() =>
+    /// <inheritdoc cref="Of"/>
+    public static void Register(string program) => Guarded(() =>
     {
         Write(KindKey, null, "Připojení RemoteApps");
-        Write($@"{KindKey}\DefaultIcon", null, $"\"{Environment.ProcessPath}\",0");
-        Write(CommandKey, null, Command);
+        Write($@"{KindKey}\DefaultIcon", null, $"\"{program}\",0");
+        Write(CommandKey, null, Command(program));
         Write($@"{ExtensionKey}\{OpenWith}", Kind, "");
         // Až nakonec, aby přípona nikdy neukazovala na nedopsaný zápis.
         Write(ExtensionKey, null, Kind);
@@ -45,7 +46,7 @@ internal static class FileAssociation
     });
 
     /// <summary>Smaže jen to, co zapsal <see cref="Register"/>; příponu, kterou si mezitím vzal jiný program, nechá.</summary>
-    /// <inheritdoc cref="Current"/>
+    /// <inheritdoc cref="Of"/>
     public static void Remove() => Guarded(() =>
     {
         using (var extension = Registry.CurrentUser.OpenSubKey(ExtensionKey, writable: true))

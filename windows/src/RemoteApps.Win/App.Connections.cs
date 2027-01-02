@@ -22,6 +22,16 @@ public partial class App
     /// <summary>Kolik práce by skončilo s aplikací: otevřené relace a soubory, které se ještě přenášejí.</summary>
     internal int RunningSessions => _contents.Values.Count(content => content.HasWork);
 
+    /// <summary>Před restartem kvůli aktualizaci se zeptá, když by něco odpojil.</summary>
+    internal bool ConfirmsRestart(Window owner)
+    {
+        var running = Contents(_ => true).Where(content => content.IsRunning || content.HasWork).ToList();
+        if (running.Count == 0) return true;
+        var question = new ConfirmWindow($"Odpojit {running.DistinctBy(content => content.Profile.Id).Count()} připojení?",
+            $"RemoteApps se zavře se všemi okny a nová verze je sama znovu nepřipojí.{FilesContent.UnfinishedIn(running)}", "Odpojit a aktualizovat") { Owner = owner };
+        return question.ShowDialog() == true;
+    }
+
     /// <summary>Stav připojení, i když má otevřené jen soubory. Null, když nemá otevřené nic.</summary>
     internal TabStatus? StatusOf(Guid id) => TabStatuses.Of(Content(new(id, TabKind.Session))?.Status, Content(new(id, TabKind.Files))?.Status);
 
