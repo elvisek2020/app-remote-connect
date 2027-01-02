@@ -16,7 +16,21 @@ public partial class StatusCard : UserControl
     /// <summary>Otázka, která je právě vidět.</summary>
     private SessionPrompt? _prompt;
 
-    public StatusCard() => InitializeComponent();
+    public StatusCard()
+    {
+        InitializeComponent();
+        IsVisibleChanged += (_, _) => Animate();
+    }
+
+    /// <summary>Vedle stromu může být na kartu málo místa. Formuláře mají šířku danou, aby se neměnila s textem, takže se v něm zúží.</summary>
+    protected override Size MeasureOverride(Size constraint)
+    {
+        // Okraje a rámeček karty.
+        var available = Math.Max(200, constraint.Width - 50);
+        foreach (var form in new[] { Status, LoginForm, PassphraseForm }) form.Width = Math.Min(332, available);
+        TrustForm.Width = Math.Min(460, available);
+        return base.MeasureOverride(constraint);
+    }
 
     /// <summary>Připojit znovu.</summary>
     public event Action? RetryRequested;
@@ -113,8 +127,7 @@ public partial class StatusCard : UserControl
         var isNew = StatusTitle.Text != title;
         StatusIcon.Visibility = Visible(isWarning);
         StatusProgress.Visibility = Visible(retry is null);
-        // Neurčitý průběh se animuje, i když není vidět.
-        StatusProgress.IsIndeterminate = retry is null;
+        Animate();
         StatusTitle.Text = title;
         StatusAdvice.Text = advice ?? "";
         StatusAdvice.Visibility = Visible(!string.IsNullOrEmpty(advice));
@@ -129,6 +142,9 @@ public partial class StatusCard : UserControl
         if (retry is not null) FocusRequested?.Invoke(RetryButton);
         else if (!interrupts || !IsBesideOutput) FocusRequested?.Invoke(this);
     }
+
+    /// <summary>Neurčitý průběh se animuje, i když není vidět, třeba ve skryté záložce.</summary>
+    private void Animate() => StatusProgress.IsIndeterminate = IsVisible && StatusProgress.Visibility == Visibility.Visible;
 
     private void OnRetry(object sender, RoutedEventArgs e) => RetryRequested?.Invoke();
     private void OnClose(object sender, RoutedEventArgs e) => CloseRequested?.Invoke();

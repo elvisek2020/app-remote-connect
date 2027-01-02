@@ -341,8 +341,18 @@ struct FolderOptions: View {
 
     var body: some View {
         ForEach(tree.allFolders.filter(isOffered)) { folder in
-            let title = String(repeating: "\u{2003}", count: tree.level(of: folder.id) - 1) + folder.name
+            let title = Self.indent(tree.level(of: folder.id)) + folder.name
             Group { if showsIcons { Label(title, systemImage: folder.knownIcon.symbol) } else { Text(title) } }.tag(UUID?.some(folder.id))
         }
+    }
+
+    /// Nabídka má na iOS pevnou šířku, takže se od páté úrovně odsazuje už jen po čtvrtinách.
+    private static func indent(_ level: Int) -> String {
+        #if os(iOS)
+        let wide = min(level - 1, 3)
+        return String(repeating: "\u{2003}", count: wide) + String(repeating: "\u{2005}", count: level - 1 - wide)
+        #else
+        String(repeating: "\u{2003}", count: level - 1)
+        #endif
     }
 }

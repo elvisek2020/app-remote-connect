@@ -41,13 +41,32 @@ struct FilesModelTests {
 
     @Test func startsInTheHomeFolderWithFoldersFirst() async {
         let model = await connected(MemoryFileServer(Self.home))
-        #expect(model.folder == "/home/jana")
+        #expect(model.folder == "/home/jana" && model.status == .connected)
         #expect(model.files.map(\.name) == ["prázdná", "složka", "A.txt", "b.txt", "odkaz"])
         #expect(model.files[2].size == 1)
         await model.visit("/home")
         #expect(model.files.map(\.name) == ["jana"])
         await model.visitHome()
         #expect(model.folder == "/home/jana")
+        model.notice = "Zkouška"
+        #expect(model.status == .asking)
+        model.notice = nil
+        await model.close()
+        #expect(model.status == .idle)
+    }
+
+    /// Výběr patří relaci, aby přežil přepnutí záložky. Jinde a po zmizení souboru neplatí.
+    @Test func theSelectionFollowsTheFolder() async throws {
+        let model = await connected(MemoryFileServer(Self.home))
+        func id(_ name: String) throws -> RemoteFile.ID { try #require(model.files.first { $0.name == name }).id }
+        model.selection = [try id("A.txt"), try id("b.txt")]
+        await model.refresh()
+        #expect(model.selection.count == 2)
+        let removed = try #require(await model.deletion(of: model.files.filter { $0.name == "b.txt" }))
+        await model.delete(removed)
+        #expect(model.selection == [try id("A.txt")])
+        await model.visit("/home")
+        #expect(model.selection.isEmpty)
         await model.close()
     }
 
@@ -127,6 +146,7 @@ struct FilesModelTests {
         model.upload([try folder.write("nový", "nový.txt"), try folder.write("novější b", "b.txt"), inside])
         await model.visit("/home")
         await wait("otázka") { model.transfers.conflict != nil }
+        #expect(model.status == .asking)
         #expect(model.transfers.conflict?.name == "b.txt")
         model.transfers.answer(.keepBoth)
         await model.transfers.untilPrepared()

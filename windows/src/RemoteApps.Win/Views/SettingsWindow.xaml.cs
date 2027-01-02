@@ -16,11 +16,12 @@ public partial class SettingsWindow : Dialog
     public SettingsWindow()
     {
         InitializeComponent();
+        ShowOpening();
         ShowLock();
         ShowPicture();
         Updates.IsChecked = App.Current.Settings.ChecksForUpdates;
         ShowFiles();
-        Loaded += (_, _) => Locks.Focus();
+        Loaded += (_, _) => Opening.Focus();
     }
 
     private static void ShowProblem(TextBlock problem, string? text)
@@ -28,6 +29,20 @@ public partial class SettingsWindow : Dialog
         problem.Text = text ?? "";
         Show(problem, text is not null);
         if (text is not null) ConnectionWindow.Announce(problem);
+    }
+
+    // Připojení
+
+    private void ShowOpening()
+    {
+        _isFilling = true;
+        Opening.Fill([new(false, "V záložce"), new(true, "Ve vlastním okně")], App.Current.Settings.OpensInWindow);
+        _isFilling = false;
+    }
+
+    private void OnOpeningChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!_isFilling) App.Current.Settings = App.Current.Settings with { OpensInWindow = Opening.Chosen?.Value is true };
     }
 
     // Zámek

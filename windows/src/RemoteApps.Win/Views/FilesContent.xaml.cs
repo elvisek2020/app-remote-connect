@@ -11,31 +11,39 @@ using RemoteApps.Kit;
 namespace RemoteApps.Win.Views;
 
 /// <summary>Soubory na serveru SSH: procházení, úpravy a přenosy.</summary>
-public partial class FilesWindow : ConnectionWindow
+public partial class FilesContent : ConnectionContent
 {
     /// <summary>Null jen do konce konstruktoru.</summary>
     private FilesController _controller = null!;
     private readonly ObservableCollection<TransferRow> _transfers = [];
-    /// <summary>Průběh se neohlašuje, okno si ho čte samo.</summary>
+    /// <summary>Průběh se neohlašuje, obsah si ho čte sám, dokud je vidět.</summary>
     private readonly DispatcherTimer _progress = new() { Interval = TimeSpan.FromMilliseconds(250) };
-    private bool _willShowTransfers, _isWorking, _isClosed;
-    /// <summary>Kam se v tomhle okně stahovalo naposled.</summary>
+    private bool _willShowTransfers, _isWorking, _wasShown;
+    /// <summary>Jaký stav po poslední změně přenosů zná strom. Ohlašuje se jen změna, souborů můžou být tisíce.</summary>
+    private TabStatus _toldStatus;
+    /// <summary>Kam se odsud stahovalo naposled.</summary>
     private string? _downloads;
     /// <summary>Co má být po načtení složky vybrané: nová složka, přejmenovaný soubor, nebo odkud se uživatel vrátil.</summary>
     private string? _nameToSelect;
     private RemoteFolder? _shown;
 
-    internal FilesWindow(ConnectionProfile profile)
+    internal FilesContent(ConnectionProfile profile)
     {
         InitializeComponent();
         HiddenButton.IsChecked = App.Current.Settings.ShowsHiddenFiles;
         Transfers.ItemsSource = _transfers;
         Card.IsForFiles = true;
         _progress.Tick += (_, _) => { foreach (var row in _transfers.Where(row => row.Item.State == TransferState.Running)) row.Update(); };
-        Start(profile, Card, Notice, SaveButton, Unchecked, List);
+        Start(profile, Card, Notice, SaveButton, PlaceButton, Unchecked, List);
     }
 
+    private protected override TabKind Kind => TabKind.Files;
+    internal override Size UsualSize => new(860, 620);
+    internal override Size SmallestSize => new(600, 420);
+
     internal bool IsTransferring => _controller.Queue.IsActive;
+    /// <summary>Otevřená složka není práce, o kterou by uživatel přišel.</summary>
+    internal override bool HasWork => IsTransferring;
 
     // Připojení
 
@@ -63,7 +71,7 @@ public partial class FilesWindow : ConnectionWindow
     {
         Card.IsBesideOutput = _controller.Folder is not null || IsTransferring;
         base.ShowState();
-        Title = $"Soubory – {Profile.DisplayName}";
+        SetTitle($"Soubory: {Profile.DisplayName}");
         DisconnectButton.IsEnabled = IsBusy;
         ShowActions();
     }
@@ -83,21 +91,29 @@ public partial class FilesWindow : ConnectionWindow
 
     private void OnDisconnect(object sender, RoutedEventArgs e) => App.Current.Close(_controller);
 
-    protected override void OnClosing(CancelEventArgs e)
-    {
-        base.OnClosing(e);
-        // V zamčené aplikaci se na ukončení ptá zamčené okno.
-        if (e.Cancel || IsClosingForSure || !IsTransferring || App.Current.IsEnding || App.Current.Lock.IsLocked) return;
-        var backups = string.Concat(_controller.Queue.Items.Select(item => item.Backup).OfType<RemoteBackup>().Select(backup => $"\n\n{backup.Text()}"));
-        e.Cancel = !Dialog.Confirms(this, $"Některé soubory se ještě nepřenesly.{backups}\n\nZavřít okno a přenosy zrušit?", "Zavřít soubory");
-    }
+    /// <summary>O co by uživatel zavřením přišel.</summary>
+    internal string Unfinished =>
+        "Některé soubory se ještě nepřenesly." + string.Concat(_controller.Queue.Items.Select(item => item.Backup).OfType<RemoteBackup>().Select(backup => $"\n\n{backup.Text()}"));
 
-    protected override void OnClosed(EventArgs e)
+    // V zamčené aplikaci se na ukončení ptá zamčené okno.
+    internal override bool AsksToClose => IsTransferring && !App.Current.IsEnding && !App.Current.Lock.IsLocked;
+
+    internal override bool MayClose() => !AsksToClose || Dialog.Confirms(HostWindow, $"{Unfinished}\n\nZavřít soubory a přenosy zrušit?", "Zavřít soubory");
+
+    internal override void End()
     {
-        _isClosed = true;
         _progress.Stop();
         _controller.Queue.CancelAll();
-        base.OnClosed(e);
+        base.End();
+    }
+
+    private protected override void OnPlaced()
+    {
+        if (_wasShown == IsShown) return;
+        _wasShown = IsShown;
+        // Ve skrytém obsahu se průběh nekreslil.
+        ShowFolder();
+        ShowTransfersSoon();
     }
 
     // Složka
@@ -111,7 +127,7 @@ public partial class FilesWindow : ConnectionWindow
         var isBusy = _controller.IsListing || _isWorking;
         Progress.Visibility = isBusy ? Visibility.Visible : Visibility.Collapsed;
         // Neurčitý průběh se animuje, i když není vidět.
-        Progress.IsIndeterminate = isBusy;
+        Progress.IsIndeterminate = isBusy && IsShown;
         if (!ReferenceEquals(folder, _shown)) ShowItems();
         // Rozepsanou cestu obnovení výpisu nesmaže.
         if (!PathField.IsKeyboardFocused) ShowPath();
@@ -185,7 +201,11 @@ public partial class FilesWindow : ConnectionWindow
 
     private void OnListResized(object sender, SizeChangedEventArgs e)
     {
-        var others = ((GridView)List.View).Columns.Where(column => column != NameColumn).Sum(column => column.ActualWidth);
+        // Vedle stromu může být místa jen na dva sloupce.
+        var columns = ((GridView)List.View).Columns;
+        var showsModified = e.NewSize.Width >= 500;
+        if (showsModified != columns.Contains(ModifiedColumn)) { if (showsModified) columns.Add(ModifiedColumn); else columns.Remove(ModifiedColumn); }
+        var others = columns.Where(column => column != NameColumn).Sum(column => column.ActualWidth);
         // Místo na posuvník a okraje řádku.
         NameColumn.Width = Math.Max(160, e.NewSize.Width - others - 48);
     }
@@ -244,10 +264,9 @@ public partial class FilesWindow : ConnectionWindow
         if (text == shown) _controller.Refresh(); else _controller.GoTo(text);
     }
 
-    protected override void OnPreviewKeyDown(KeyEventArgs e)
+    internal override void PreviewKey(KeyEventArgs e)
     {
-        base.OnPreviewKeyDown(e);
-        if (e.Handled || !IsConnected) return;
+        if (!IsConnected) return;
         switch (e.Key == Key.System ? e.SystemKey : e.Key, Keyboard.Modifiers)
         {
             case (Key.Left, ModifierKeys.Alt): _controller.Back(); break;
@@ -315,7 +334,7 @@ public partial class FilesWindow : ConnectionWindow
         try { await work(); }
         catch (RemoteFileException error) { problem = error.Message; }
         _isWorking = false;
-        if (_isClosed) return false;
+        if (HasEnded) return false;
         ShowFolder();
         if (problem is not null) Notice.Show(problem);
         return problem is null;
@@ -328,7 +347,7 @@ public partial class FilesWindow : ConnectionWindow
     private async void NewFolder()
     {
         if (!NewFolderButton.IsEnabled) return;
-        var window = new FileNameWindow("Nová složka", "Vytvořit", "") { Owner = this };
+        var window = new FileNameWindow("Nová složka", "Vytvořit", "") { Owner = HostWindow };
         if (window.ShowDialog() != true) return;
         _nameToSelect = window.ChosenName;
         if (!await AttemptAsync(() => _controller.CreateFolderAsync(window.ChosenName))) _nameToSelect = null;
@@ -337,7 +356,7 @@ public partial class FilesWindow : ConnectionWindow
     private async void Rename()
     {
         if (!RenameButton.IsEnabled || Chosen is not [var item]) return;
-        var window = new FileNameWindow("Přejmenovat", "Přejmenovat", item.Entry.Name) { Owner = this };
+        var window = new FileNameWindow("Přejmenovat", "Přejmenovat", item.Entry.Name) { Owner = HostWindow };
         if (window.ShowDialog() != true || window.ChosenName == item.Entry.Name) return;
         _nameToSelect = window.ChosenName;
         if (!await AttemptAsync(() => _controller.RenameAsync(item, window.ChosenName))) _nameToSelect = null;
@@ -365,7 +384,7 @@ public partial class FilesWindow : ConnectionWindow
             [_] when items.Count == 1 => "\n\nSložka není prázdná. Smaže se i všechno, co v ní je.",
             _ => $"\n\nNěkteré složky nejsou prázdné a smaže se i všechno, co v nich je: {string.Join(", ", full.Take(5).Select(item => item.Title))}{(full.Count > 5 ? $" a další ({full.Count - 5})" : "")}.",
         };
-        if (!Dialog.Confirms(this, $"{what}{contents}\n\nZe serveru to zmizí natrvalo.", "Smazat ze serveru")) return;
+        if (!Dialog.Confirms(HostWindow, $"{what}{contents}\n\nZe serveru to zmizí natrvalo.", "Smazat ze serveru")) return;
         await AttemptAsync(() => _controller.DeleteAsync(items, withContents: full.Count > 0));
     }
 
@@ -378,7 +397,7 @@ public partial class FilesWindow : ConnectionWindow
     {
         if (_shown is not { } folder) return;
         var dialog = new OpenFileDialog { Title = "Vyber soubory k nahrání", Multiselect = true };
-        if (dialog.ShowDialog(this) == true) _controller.Queue.Upload(dialog.FileNames, folder.Path);
+        if (dialog.ShowDialog(HostWindow) == true) _controller.Queue.Upload(dialog.FileNames, folder.Path);
     }
 
     private void Download()
@@ -388,7 +407,7 @@ public partial class FilesWindow : ConnectionWindow
         var standard = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
         var dialog = new OpenFolderDialog { Title = "Kam soubory uložit" };
         if (_downloads is not null || Directory.Exists(standard)) dialog.InitialDirectory = _downloads ?? standard;
-        if (dialog.ShowDialog(this) != true) return;
+        if (dialog.ShowDialog(HostWindow) != true) return;
         _downloads = dialog.FolderName;
         _controller.Queue.Download(items, dialog.FolderName);
     }
@@ -413,7 +432,15 @@ public partial class FilesWindow : ConnectionWindow
         Dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
         {
             _willShowTransfers = false;
-            if (!_isClosed) ShowTransfers();
+            if (HasEnded) return;
+            // Na otázku, co s existujícím souborem, upozorní i skrytá záložka.
+            TellChanged();
+            if (_toldStatus != Status)
+            {
+                _toldStatus = Status;
+                App.Current.TellSessionsChanged();
+            }
+            if (IsShown) ShowTransfers(); else _progress.Stop();
         });
     }
 
@@ -447,7 +474,7 @@ public partial class FilesWindow : ConnectionWindow
         ConflictText.Text = conflict.CanReplace ? $"{where} už soubor {conflict.Transfer.Title} je. Co s ním?" : $"{where} už je složka s názvem {conflict.Transfer.Title}. Přepsat ji souborem nejde.";
         ReplaceButton.Visibility = conflict.CanReplace ? Visibility.Visible : Visibility.Collapsed;
         ForAll.IsChecked = false;
-        Announce(ConflictText);
+        ConnectionWindow.Announce(ConflictText);
     }
 
     private void OnReplace(object sender, RoutedEventArgs e) => Answer(ConflictAnswer.Replace);

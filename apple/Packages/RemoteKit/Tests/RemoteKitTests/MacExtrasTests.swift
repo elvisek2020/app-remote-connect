@@ -57,14 +57,47 @@ struct MacExtrasTests {
     /// Konec aplikace na hlavní vlákno nečeká.
     @Test func quittingLowersTheCurtain() async throws {
         let backend = TestBackend(), model = await base.connected(backend)
-        #expect(model.curtainRelease == nil)
+        #expect(model.releaseCurtain() == nil)
         let events = try #require(backend.last).events()
         model.setCurtained(true)
         await base.wait("zakrytí") { model.curtain == .raised }
-        let release = try #require(model.curtainRelease)
-        await Task.detached { await release() }.value
+        let release = try #require(model.releaseCurtain())
+        // Zavřená relace už v aplikaci není a zavírat se teprve začne. Podruhé se proto jen připojí k rozdělanému.
+        #expect(model.releaseCurtain() == release)
+        await Self.holdingMainThread(until: release)
         #expect(await lastCurtain(events) == false)
         await model.close()
+    }
+
+    /// Jako `willTerminate`: hlavní vlákno stojí, takže nic, co ho potřebuje, mezitím doběhnout nemůže.
+    private static func holdingMainThread(until release: Task<Void, Never>) async {
+        func wait() -> DispatchTimeoutResult {
+            let isDone = DispatchSemaphore(value: 0)
+            Task.detached {
+                await release.value
+                isDone.signal()
+            }
+            return isDone.wait(timeout: .now() + 2)
+        }
+        #expect(wait() == .success)
+    }
+
+    /// Zrušený přenos se ještě uklízí, zakrytí na něj ale nečeká.
+    @Test func closingLowersTheCurtainBeforeTransfersEnd() async throws {
+        let backend = TestBackend(), model = await base.connected(backend)
+        let events = try #require(backend.last).events()
+        model.setCurtained(true)
+        await base.wait("zakrytí") { model.curtain == .raised }
+        // Přenos, který zrušení neposlouchá.
+        model.macFiles.transfers.add(.upload, name: "velký", target: "velký", total: nil) { _ in
+            await withCheckedContinuation { done in DispatchQueue.global().asyncAfter(deadline: .now() + 3) { done.resume() } }
+        }
+        await base.wait("přenos") { model.macFiles.transfers.isActive }
+        let start = ContinuousClock.now
+        let closing = Task { await model.close() }
+        #expect(await lastCurtain(events) == false)
+        #expect(ContinuousClock.now - start < .milliseconds(800))
+        await closing.value
     }
 
     /// Zamčená aplikace zakrytí nemění a po odemčení ho jde zrušit.

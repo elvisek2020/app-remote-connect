@@ -1,7 +1,6 @@
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Threading;
-using Microsoft.Web.WebView2.Wpf;
 using Microsoft.Win32;
 using RemoteApps.Kit;
 using RemoteApps.Win.Platform;
@@ -70,7 +69,7 @@ internal sealed class LockScreen
     {
         // AltGr Windows hlásí jako Ctrl+Alt a třeba polsky se jím s L píše ł.
         if ((e.Key == Key.System ? e.SystemKey : e.Key) != Key.L || Keyboard.Modifiers != (ModifierKeys.Control | ModifierKeys.Alt) || Keyboard.IsKeyDown(Key.RightAlt)) return;
-        if (e.Handled || !_lock.Options.IsOn || Keyboard.FocusedElement is PictureView { IsLive: true } or WebView2) return;
+        if (e.Handled || !_lock.Options.IsOn || ConnectionContent.IsRemoteKey(e)) return;
         e.Handled = true;
         if (!e.IsRepeat) _lock.Lock();
     }

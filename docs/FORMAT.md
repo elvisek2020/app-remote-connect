@@ -26,11 +26,13 @@ Jeden soubor JSON na složku, `Folders/<UUID velkými písmeny>.json` vedle slo�
 
 Připojení má nepovinné pole `folder` (UUID). Složka, která neexistuje, znamená „bez složky“; pole se přitom nemaže.
 
-**Úrovně.** Složky jdou vnořit nejvýš do tří úrovní. Aplikace hlubší vnoření ani cyklus nedovolí uložit, ze synchronizace, importu nebo dvou zařízení naráz ale vzniknout může. Zobrazení se pak na všech zařízeních řídí stejně a soubory nemění:
+**Úrovně.** Složky jdou vnořit nejvýš do osmi úrovní. Aplikace hlubší vnoření ani cyklus nedovolí uložit, ze synchronizace, importu nebo dvou zařízení naráz ale vzniknout může. Zobrazení se pak na všech zařízeních řídí stejně a soubory nemění:
 
 1. Složka, jejíž `parent` neexistuje nebo je to ona sama, je na první úrovni.
 2. V cyklu je na první úrovni složka s nejmenším `id` (porovnané jako text), ostatní visí pod ní podle svých `parent`.
-3. Složka, která by po tom vyšla na čtvrtou nebo hlubší úroveň, se ukáže na třetí, pod svým předkem z druhé úrovně.
+3. Složka, která by po tom vyšla na devátou nebo hlubší úroveň, se ukáže na osmé, pod svým předkem ze sedmé úrovně.
+
+Starší verze aplikací ukazují nejvýš tři úrovně a podle stejného pravidla dají hlubší složky na třetí. Soubory tím nezmění, dokud v nich uživatel něco nepřesune nebo nesmaže složku. Pak ale můžou uložit mělčí zařazení i hlubším podsložkám, kterých se uživatel nedotkl, a se synchronizací se přepíše na všech zařízeních. Hluboké složky proto vytvářej a importuj, až když je nová verze všude.
 
 **Pořadí obsahu.** Ve složce jsou nejdřív podsložky, pak připojení. Na nejvyšší úrovni nejdřív složky, pak připojení bez složky.
 

@@ -8,17 +8,17 @@ using RemoteApps.Win.Terminal;
 
 namespace RemoteApps.Win.Views;
 
-/// <summary>Okno terminálu přes SSH.</summary>
-public partial class TerminalWindow : ConnectionWindow
+/// <summary>Terminál přes SSH.</summary>
+public partial class TerminalContent : ConnectionContent
 {
-    /// <summary>Schovaný terminál se jen odsune z okna: WebView2 ve skrytém prvku nemusí začít a terminál by neznal svou velikost.</summary>
+    /// <summary>Terminál zakrytý kartou se jen odsune z okna: WebView2 ve skrytém prvku nemusí začít a terminál by neznal svou velikost.</summary>
     private static readonly Thickness Aside = new(0, 5_000, 0, -5_000);
 
     private TerminalController _controller = null!;
-    /// <summary>V okně je výstup z tohoto nebo minulého připojení, takže má zůstat vidět i po odpojení.</summary>
+    /// <summary>Na obrazovce je výstup z tohoto nebo minulého připojení, takže má zůstat vidět i po odpojení.</summary>
     private bool _hasOutput;
 
-    internal TerminalWindow(ConnectionProfile profile)
+    internal TerminalContent(ConnectionProfile profile)
     {
         InitializeComponent();
         var settings = App.Current.Settings;
@@ -34,14 +34,18 @@ public partial class TerminalWindow : ConnectionWindow
         Terminal.CopyRequested += Copy;
         Terminal.PasteRequested += Paste;
         Terminal.LinkRequested += OpenLink;
-        Terminal.LeaveRequested += () => Toolbar.MoveFocus(new(FocusNavigationDirection.First));
+        Terminal.LeaveRequested += FocusToolbar;
         Terminal.Failed += OnTerminalFailed;
         Terminal.Restarted += () => { if (!Toolbar.IsKeyboardFocusWithin) ReturnFocus(); };
         SystemEvents.UserPreferenceChanged += OnPreferenceChanged;
         FollowTheme();
         ShowTextSize();
-        Start(profile, Card, Notice, SaveButton, Unchecked, Terminal);
+        Start(profile, Card, Notice, SaveButton, PlaceButton, Unchecked, Terminal);
     }
+
+    private protected override TabKind Kind => TabKind.Session;
+    internal override Size UsualSize => new(980, 660);
+    internal override Size SmallestSize => new(560, 400);
 
     // Připojení
 
@@ -61,11 +65,11 @@ public partial class TerminalWindow : ConnectionWindow
         base.Connect();
     }
 
-    protected override void OnClosed(EventArgs e)
+    internal override void End()
     {
-        // Statická událost by okno držela v paměti navždy.
+        // Statická událost by obsah držela v paměti navždy.
         SystemEvents.UserPreferenceChanged -= OnPreferenceChanged;
-        base.OnClosed(e);
+        base.End();
         // Bez toho by zůstaly běžet procesy prohlížeče.
         Terminal.Dispose();
     }
@@ -105,7 +109,9 @@ public partial class TerminalWindow : ConnectionWindow
     }
 
     /// <summary>Název volí program na serveru, proto je u něj vždy i název připojení.</summary>
-    private void ShowTitle() => Title = _controller.Title is { } title ? $"{title} – {Profile.DisplayName}" : Profile.DisplayName;
+    private void ShowTitle() => SetTitle(_controller.Title is { } title ? $"{title} – {Profile.DisplayName}" : Profile.DisplayName);
+
+    internal override bool HasKeyboard => base.HasKeyboard || Terminal.HasKeyboard;
 
     private protected override void GiveFocus(UIElement element)
     {
@@ -163,10 +169,11 @@ public partial class TerminalWindow : ConnectionWindow
         if (_controller.State is SessionState.Connected) FocusWhenActive(Terminal);
     }
 
-    protected override void OnKeyDown(KeyEventArgs e)
+    private protected override void FocusToolbar() => Toolbar.MoveFocus(new(FocusNavigationDirection.First));
+
+    internal override void HandleKey(KeyEventArgs e)
     {
-        base.OnKeyDown(e);
-        if (e.Handled || e.Key != Key.Escape || !Toolbar.IsKeyboardFocusWithin) return;
+        if (e.Key != Key.Escape || !Toolbar.IsKeyboardFocusWithin) return;
         ReturnFocus();
         e.Handled = true;
     }
@@ -177,23 +184,26 @@ public partial class TerminalWindow : ConnectionWindow
 
     private void FollowTheme() => Terminal.SetTheme(Platform.Theme.IsDark);
 
-    // Schránka a odkazy. O obojí si může říct i program na serveru, číst schránku ale nesmí. Zamčená aplikace nedělá nic z toho.
+    // Schránka a odkazy. O obojí si může říct i program na serveru, číst schránku ale nesmí. Terminál ve skryté záložce nebo v okně
+    // na pozadí a zamčená aplikace nedělají nic z toho.
+
+    private bool IsReachable => IsInFront && !App.Current.Lock.IsLocked;
 
     private void Copy(string text)
     {
-        if (App.Current.Lock.IsLocked) return;
+        if (!IsReachable) return;
         if (!App.Current.TryCopy(text)) Notice.Show(App.ClipboardIsBusy);
     }
 
     private void Paste()
     {
-        if (App.Current.Lock.IsLocked) return;
+        if (!IsReachable) return;
         if (!App.Current.TryPaste(out var text)) Notice.Show(App.ClipboardIsBusy);
         else if (text is not null) Terminal.Paste(text);
     }
 
     private void OpenLink(Uri link)
     {
-        if (!App.Current.Lock.IsLocked && !Platform.Browser.Open(link)) Notice.Show("Odkaz se nepodařilo otevřít v prohlížeči.");
+        if (IsReachable && !Platform.Browser.Open(link)) Notice.Show("Odkaz se nepodařilo otevřít v prohlížeči.");
     }
 }

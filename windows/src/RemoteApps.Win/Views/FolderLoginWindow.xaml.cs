@@ -12,7 +12,7 @@ public sealed class AssignedRow(ConnectionProfile profile, string path)
     public bool IsChosen { get; set; } = true;
     public string Title { get; } = path.Length == 0 ? profile.DisplayName : $"{profile.DisplayName} · {path}";
     /// <summary>I s obvyklým portem: tady se rozhoduje, kam půjde heslo.</summary>
-    public string Address { get; } = $"{profile.Kind.Title()}, {profile.Endpoint}{(profile.UsesTunnel ? " přes SSH tunel" : "")}";
+    public string Address { get; } = $"{profile.Kind.Title()}, {profile.Endpoint}{(profile.UsesTunnel ? " přes SSH" : "")}";
     public string Current { get; } = App.Current.Logins.Of(profile) is { } login ? $"Teď má údaje {login.Name}" : profile.Username.Length > 0 ? $"Teď má vlastní účet {profile.Username}" : "Teď nemá žádný účet";
     public string Spoken => $"{Title}, {Address}, {Current}";
 }

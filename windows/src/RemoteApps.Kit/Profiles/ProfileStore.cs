@@ -34,8 +34,8 @@ public sealed class ProfileStore(string directory, ISecretStore secrets, LoginSt
     }
 }
 
-/// <summary>Složka by vznikla v cyklu nebo na čtvrté úrovni.</summary>
-public sealed class FolderPlacementException() : Exception($"Složky jdou vložit do sebe nejvýš ve {LibraryTree.DeepestLevel} úrovních a složka nemůže být sama v sobě.");
+/// <summary>Složka by vznikla v cyklu nebo hlouběji než na <see cref="LibraryTree.DeepestLevel"/>. úrovni.</summary>
+public sealed class FolderPlacementException() : Exception($"Složky jdou vložit do sebe nejvýš v {LibraryTree.DeepestLevel} úrovních a složka nemůže být sama v sobě.");
 
 /// <summary>Složky, do kterých jsou připojení roztříděná.</summary>
 public sealed class FolderStore(string directory) : RecordStore<Folder>(directory)

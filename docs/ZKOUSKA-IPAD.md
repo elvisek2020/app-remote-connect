@@ -82,7 +82,7 @@ Zámek, zakrytí a okna:
 
 Seznam, na kterémkoli zařízení:
 
-- [ ] Nová složka s ikonou a barvou z nabídky ⋯, podsložka z nabídky složky, až do tří úrovní.
+- [ ] Nová složka s ikonou a barvou z nabídky ⋯, podsložka z nabídky složky, až do osmi úrovní.
 - [ ] Podržení a tažení prstem: změna pořadí, přesun do složky a ven z ní, složka do složky, připojení na Oblíbené. Modrá čára nebo rámeček ukazuje, kam to spadne. Když podržíš moc dlouho, otevře se nabídka a tažení už nezačne.
 - [ ] Tažení za úchyt před ikonou začne hned, bez podržení, a posouvání seznamu jinde funguje jako dřív. Dotyk druhým prstem tažení nepřeruší.
 - [ ] Hledání: část názvu bez háčků, adresa a složka; Hledat na klávesnici připojí první výsledek. Neznámá adresa nabídne rychlé připojení.

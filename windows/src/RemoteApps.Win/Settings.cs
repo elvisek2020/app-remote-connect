@@ -14,12 +14,19 @@ internal sealed record Settings
     public double TerminalTextSize { get; init; } = TerminalView.StandardTextSize;
     public bool ReadsTerminalAloud { get; init; }
 
-    /// <summary>Složky, které jsou v seznamu připojení sbalené; prázdné číslo jsou připojení bez složky.</summary>
+    /// <summary>Složky, které jsou v seznamu připojení sbalené.</summary>
     public IReadOnlyList<Guid>? CollapsedFolders { get; init; }
     /// <summary>Oddíl Oblíbené je sbalený.</summary>
     public bool HidesFavorites { get; init; }
     /// <summary>Filtr „Jen oblíbené“.</summary>
     public bool ShowsOnlyFavorites { get; init; }
+
+    /// <summary>Nová připojení se otevírají ve vlastním okně místo v záložce.</summary>
+    public bool OpensInWindow { get; init; }
+    /// <summary>Panel se stromem připojení je sbalený.</summary>
+    public bool HidesPanel { get; init; }
+    /// <summary>Šířka panelu se stromem. Meze hlídá hlavní okno.</summary>
+    public double PanelWidth { get; init; } = 250;
 
     /// <summary>V okně se soubory jsou vidět i ty, které začínají tečkou.</summary>
     public bool ShowsHiddenFiles { get; init; }

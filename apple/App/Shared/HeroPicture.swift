@@ -8,6 +8,7 @@ struct HeroPicture: View {
     }
 }
 
+#if os(iOS)
 /// Pruh nad seznamem. Na šířku se ukáže jen střed obrázku a zbytek doplní přechod v barvách jeho krajů, aby se okna neuřízla.
 struct HeroBanner: View {
     @Environment(\.verticalSizeClass) private var verticalSizeClass
@@ -20,13 +21,7 @@ struct HeroBanner: View {
         .init(color: Color(red: 0.13, green: 0.35, blue: 0.93), location: 1),
     ]
 
-    private var height: CGFloat {
-        #if os(macOS)
-        110
-        #else
-        verticalSizeClass == .compact ? 100 : horizontalSizeClass == .regular ? 170 : 130
-        #endif
-    }
+    private var height: CGFloat { verticalSizeClass == .compact ? 100 : horizontalSizeClass == .regular ? 170 : 130 }
 
     var body: some View {
         Color.clear
@@ -47,3 +42,4 @@ struct HeroBanner: View {
             .accessibilityHidden(true)
     }
 }
+#endif

@@ -42,6 +42,8 @@ public final class TerminalModel: RemoteConnection, Identifiable {
     /// Server přijal příkaz pro `tmux`, takže programy v něm výpadek přežijí.
     @ObservationIgnored private(set) var isInTmux = false
 
+    /// Zobrazení na Macu i s obsahem. Patří relaci, takže přežije přesun mezi záložkou a oknem; samo relaci drží jen slabě.
+    @ObservationIgnored public var surface: AnyObject?
     /// Kam se posílá výstup. Než se obrazovka připojí, čeká tady.
     @ObservationIgnored private var display: ((Data) -> Void)?
     @ObservationIgnored private var undisplayed: [Data] = []

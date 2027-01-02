@@ -22,6 +22,19 @@ struct LibraryActions {
     var setLogin: (ConnectionFolder) -> Void
     /// Adresa z hledání, která v seznamu není.
     var quickConnect: (String) -> Void
+    #if os(macOS)
+    /// Jeden klik ve stromu: ukáže záložku připojení, nebo Přehled. Druhý údaj je, jestli má záložka dostat i klávesy.
+    /// - Returns: Jestli připojení záložku má.
+    var show: (ListRow, Bool) -> Bool = { _, _ in false }
+    #endif
+}
+
+/// Co je v seznamu vybrané. Odkaz, ne hodnota: dvě klávesy hned za sebou musí vidět, co udělala ta první.
+@Observable
+final class LibrarySelection {
+    var row: ListRow?
+    /// Seznam má klávesy. Bez nich je podklad vybraného řádku na Macu šedý.
+    fileprivate var isActive = false
 }
 
 /// Složky a připojení. Řádky složek jsou obyčejné řádky seznamu, takže jdou vnořit, přetáhnout a mají místní nabídku na všech
@@ -31,6 +44,8 @@ struct LibraryList<Header: View>: View {
     @Binding var onlyFavorites: Bool
     /// Co uživatel hledá. Hledá se ve všech připojeních, i s filtrem oblíbených.
     @Binding var query: String
+    /// Vybraný řádek na Macu. Při hledání je to výsledek, který připojí Enter, napřed první.
+    let selection: LibrarySelection
     /// Seznam v okně, kterému patří zkratky.
     var isMain = true
     let actions: LibraryActions
@@ -40,11 +55,15 @@ struct LibraryList<Header: View>: View {
     @AppStorage(FolderState.key) private var folderState = FolderState()
     @AppStorage("collapsedFavorites") private var hidesFavorites = false
     @State private var drag = ListDrag()
-    /// Vybraný řádek na Macu. Při hledání je i jinde vybraný první výsledek, ten připojí Enter.
-    @State private var selected: ListRow?
-    @FocusState private var focus: Focus?
-
-    private enum Focus { case list, search }
+    @FocusState private var focus: LibraryFocus?
+    /// O hledání si uživatel řekl dřív, než se seznam ukázal.
+    @State private var startsWithSearch = false
+    /// Čeká, jestli se uživatel u řádku vybraného šipkou zastaví.
+    @State private var following: Task<Void, Never>?
+    private var selected: ListRow? {
+        get { selection.row }
+        nonmutating set { selection.row = newValue }
+    }
 
     private var isSearching: Bool { !query.allSatisfy(\.isWhitespace) }
 
@@ -56,8 +75,16 @@ struct LibraryList<Header: View>: View {
                 #if os(macOS)
                 .focusable().focusEffectDisabled().focused($focus, equals: .list)
                 .onKeyPress(keys: [.upArrow, .downArrow, .leftArrow, .rightArrow, .return, .space, .escape]) { press($0, tree, shown, results, scroll) }
-                // Jinak by okno po otevření předalo klávesy poli hledání.
-                .onAppear { focus = .list }
+                // Jinak by okno po otevření předalo klávesy poli hledání. Strom, který se ukáže vedle relace, jí je nebere. Znovu zobrazený
+                // je dostane, až když v okně opravdu je.
+                .onAppear { Task { if !startsWithSearch, app.tabs.active == nil { focus = .list } } }
+                // Vybírat jde i z přehledu a řádek může být odrolovaný.
+                .background { SelectionWatch(selection: selection) { if let row = $0, !isSearching { scroll.scrollTo(row) } } }
+                .background {
+                    ListKeysWatch(focus: $focus, selection: selection)
+                }
+                .onChange(of: Found(query: query, results: results.map(\.id)), initial: true) { followSearch($0, $1, scroll) }
+                .accessibilityLabel("Připojení")
                 .safeAreaInset(edge: .top, spacing: 0) { searchField(results, scroll) }
                 #else
                 // Pole, které se ukáže až po stažení seznamu, by nikdo nenašel.
@@ -67,30 +94,41 @@ struct LibraryList<Header: View>: View {
                 .onSubmit(of: .search) { submitSearch(results) }
                 #endif
         }
-        .onChange(of: query) { if isSearching { selected = nil } }
         #if DEBUG
-        .onChange(of: selected) { TestSupport.selectedRow = selected }
+        .background { SelectionWatch(selection: selection) { TestSupport.selectedRow = $0 } }
         #endif
         .onChange(of: app.libraryRequest, initial: true) {
             guard isMain, app.libraryRequest == .search else { return }
             app.libraryRequest = nil
+            #if os(macOS)
+            // Strom se kvůli hledání mohl zrovna ukázat.
+            startsWithSearch = true
+            Task { focus = .search }
+            #else
             focus = .search
+            #endif
         }
     }
 
     private func list(_ tree: ConnectionTree, _ shown: [ShownFolder], _ results: [ConnectionProfile]) -> some View {
         List {
             if isSearching {
-                found(results)
+                found(results, tree)
             } else {
                 header
                 if onlyFavorites {
-                    favoritesOnly(tree.favorites)
+                    favoritesOnly(tree.favorites, tree)
                 } else {
                     favorites(tree)
+                    #if os(macOS)
+                    // Strom je souvislý, oddíly by v něm nechaly mezery.
+                    ForEach(shown.flatMap(\.rows)) { item in line { row(item, tree) } }
+                    #else
                     ForEach(shown) { folder in
-                        Section { ForEach(folder.rows) { row($0, tree) } }
+                        // Bez obalu by seznam kvůli každé změně zjišťoval všechny řádky, ne jen ty, které jsou vidět.
+                        Section { ForEach(folder.rows) { item in VStack(spacing: 0) { row(item, tree) }.listRowInsets(EdgeInsets()) } }
                     }
+                    #endif
                     loose(tree, hasFolders: !shown.isEmpty)
                 }
             }
@@ -100,6 +138,7 @@ struct LibraryList<Header: View>: View {
         .overlay { LiftedRow(drag: drag) }
         #endif
         #if os(macOS)
+        .listStyle(.plain).scrollContentBackground(.hidden).environment(\.defaultMinListRowHeight, RowMetrics.height)
         .modifier(ListDropTarget(drag: drag))
         #endif
     }
@@ -109,9 +148,9 @@ struct LibraryList<Header: View>: View {
         drag.makePlan = { row, height in plan(row, height) }
         drag.perform = perform
         #if DEBUG
-        TestSupport.draggedRow = { [drag] in drag.item }
         #if os(macOS)
         TestSupport.rowFrames[ObjectIdentifier(drag)] = { [weak drag] in drag?.frame(of: $0, in: $1) }
+        TestSupport.draggedRows[ObjectIdentifier(drag)] = { [weak drag] window in drag.flatMap { $0.markers.allObjects.contains { $0.window === window } ? $0.item : nil } }
         #endif
         #endif
     }
@@ -121,21 +160,47 @@ struct LibraryList<Header: View>: View {
     @ViewBuilder private func favorites(_ tree: ConnectionTree) -> some View {
         let favorites = tree.favorites
         if !favorites.isEmpty {
-            Section {
-                HeaderRow(title: "Oblíbené", count: favorites.count, level: 1, isExpanded: !hidesFavorites) {
-                    StarBadge()
-                } toggle: { click(.favoritesHeader) }
-                    .accessibilityIdentifier("oblíbené")
-                    .highlighted(isSelected(.favoritesHeader))
-                    .dropRow(.favoritesHeader, drag)
-                    .id(ListRow.favoritesHeader)
+            group {
+                line {
+                    favoritesHeader(favorites.count)
+                        .accessibilityIdentifier("oblíbené")
+                        .highlighted(.favoritesHeader, selection)
+                        .dropRow(.favoritesHeader, drag)
+                }
+                .id(ListRow.favoritesHeader)
                 if !hidesFavorites {
                     ForEach(favorites.map { Shown(row: .favorite($0.id), profile: $0) }) { item in
-                        profile(item.profile, as: item.row, level: 2, tree)
+                        line { profile(item.profile, as: item.row, level: 2, tree) }
                     }
                 }
             }
         }
+    }
+
+    /// Oddíl seznamu. Na Macu by kolem něj zbylo prázdné místo.
+    @ViewBuilder private func group(@ViewBuilder _ rows: () -> some View) -> some View {
+        #if os(macOS)
+        rows()
+        #else
+        Section(content: rows)
+        #endif
+    }
+
+    /// Jeden řádek seznamu. Na Macu je zabalený: seznam pak jeho obsah zjišťuje, až když je vidět, a začne se táhnout i mimo oddíl.
+    @ViewBuilder private func line(@ViewBuilder _ content: () -> some View) -> some View {
+        #if os(macOS)
+        VStack(spacing: 0, content: content).listRowInsets(EdgeInsets()).listRowSeparator(.hidden)
+        #else
+        content()
+        #endif
+    }
+
+    private func favoritesHeader(_ count: Int) -> some View {
+        #if os(macOS)
+        TreeRow(title: "Oblíbené", symbol: "star.fill", tint: AnyShapeStyle(StarTint()), isExpanded: !hidesFavorites, value: "připojení: \(count)") { click(.favoritesHeader) } toggle: { activate(.favoritesHeader) }
+        #else
+        HeaderRow(title: "Oblíbené", count: count, level: 1, isExpanded: !hidesFavorites) { StarBadge() } toggle: { click(.favoritesHeader) }
+        #endif
     }
 
     private struct Shown: Identifiable {
@@ -143,15 +208,20 @@ struct LibraryList<Header: View>: View {
         var id: ListRow { row }
     }
 
-    @ViewBuilder private func favoritesOnly(_ favorites: [ConnectionProfile]) -> some View {
-        Section {
+    @ViewBuilder private func favoritesOnly(_ favorites: [ConnectionProfile], _ tree: ConnectionTree) -> some View {
+        group {
             HStack(spacing: 10) {
+                #if os(iOS)
                 StarBadge()
+                #endif
                 Text("Jen oblíbené").font(.headline)
                 Spacer(minLength: 8)
                 Button("Zobrazit vše") { withAnimation { onlyFavorites = false } }.buttonStyle(.borderless)
             }
             .padding(.vertical, 4)
+            #if os(macOS)
+            .listRowSeparator(.hidden)
+            #endif
             if favorites.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Zatím tu nic není")
@@ -159,27 +229,37 @@ struct LibraryList<Header: View>: View {
                 }
                 .padding(.vertical, 6)
             }
-            flat(favorites) { .favorite($0) }
+            flat(favorites, tree) { .favorite($0) }
         }
     }
 
     /// Výpis bez složek. Je podle názvu, takže se v něm nepřesouvá.
-    private func flat(_ profiles: [ConnectionProfile], selected: ListRow? = nil, as row: @escaping (UUID) -> ListRow) -> some View {
+    /// - Parameter first: Řádek, který připojí Enter tam, kde se nevybírá.
+    private func flat(_ profiles: [ConnectionProfile], _ tree: ConnectionTree, first: ListRow? = nil, as row: @escaping (UUID) -> ListRow) -> some View {
         ForEach(profiles.map { Shown(row: row($0.id), profile: $0) }) { item in
             let profile = item.profile
-            ProfileButton(profile: profile, isConnected: app.isConnected(profile.id), folder: app.folder(of: profile)?.name) { click(item.row) }
-                .directlyOpens { actions.open(profile) }
-                .contextMenu { menu(profile, app.tree, isByName: true) }
-                .highlighted(selected == item.row || isSelected(item.row))
-                .modifier(ProfileSwipes(profile: profile, actions: actions))
+            line {
+                button(profile, folder: tree.folder(of: profile)?.name) { click(item.row) }
+                    .directlyOpens { actions.open(profile) }
+                    .contextMenu { ProfileMenu(menus: menus, profile: profile, tree: tree, isByName: true) }
+                    .highlighted(item.row, selection, isFirst: first == item.row)
+                    .modifier(ProfileSwipes(profile: profile, actions: actions))
+            }
         }
     }
 
     // MARK: - Hledání
 
-    private static var searchPrompt: String { "Hledat název, adresu nebo složku" }
+    private static var searchPrompt: String {
+        #if os(macOS)
+        // Panel je úzký, zbytek řekne popisek.
+        "Hledat"
+        #else
+        "Hledat název, adresu nebo složku"
+        #endif
+    }
 
-    @ViewBuilder private func found(_ results: [ConnectionProfile]) -> some View {
+    @ViewBuilder private func found(_ results: [ConnectionProfile], _ tree: ConnectionTree) -> some View {
         if results.isEmpty {
             VStack(alignment: .leading, spacing: 10) {
                 Text("Nic se nenašlo").font(.headline)
@@ -191,11 +271,15 @@ struct LibraryList<Header: View>: View {
             }
             .padding(.vertical, 6)
         } else {
-            flat(results, selected: current(results)) { .profile($0) }
+            #if os(macOS)
+            flat(results, tree) { .profile($0) }
+            #else
+            flat(results, tree, first: results.first.map { .profile($0.id) }) { .profile($0) }
+            #endif
         }
     }
 
-    /// Dokud uživatel nevybere jiný, je vybraný první výsledek.
+    /// Dokud uživatel nevybere jiný, platí první výsledek.
     private func current(_ results: [ConnectionProfile]) -> ListRow? {
         results.contains { .profile($0.id) == selected } ? selected : results.first.map { .profile($0.id) }
     }
@@ -230,8 +314,24 @@ struct LibraryList<Header: View>: View {
         }
         .padding(.horizontal, 10).padding(.vertical, 6)
         .background(.quaternary.opacity(0.6), in: .rect(cornerRadius: 8))
+        .help("Hledá se v názvu, adrese a složce")
         .padding(.horizontal, 16).padding(.vertical, 8)
         .background(.bar)
+    }
+
+    private struct Found: Equatable { let query: String, results: [UUID] }
+
+    /// Drží výběr na výsledku hledání a přehled vedle podle něj ukazuje složku. Po hledání vybraný zůstane, stejně jako ve Windows.
+    private func followSearch(_ old: Found, _ new: Found, _ scroll: ScrollViewProxy) {
+        if isSearching {
+            // Enter má připojit první výsledek, ne ten, který zbyl z předchozího písmene.
+            if let first = new.results.first, old.query != new.query || !new.results.contains(where: { .profile($0) == selected }) { selected = .profile(first) }
+        } else if old.query != new.query, let row = selected {
+            // Ve sbalené složce není vidět, zastoupí ho její záhlaví.
+            if case .profile(let id) = row, let folder = app.profiles[id]?.folder, let hidden = app.tree.path(to: folder).first(where: { folderState.collapsed.contains($0.id) }) {
+                selected = .folder(hidden.id)
+            } else { Task { scroll.scrollTo(row) } }
+        }
     }
 
     private func endSearch() {
@@ -256,6 +356,18 @@ struct LibraryList<Header: View>: View {
         let next = current.flatMap(rows.firstIndex).map { min(max($0 + step, 0), rows.count - 1) } ?? (step > 0 ? 0 : rows.count - 1)
         selected = rows[next]
         scroll.scrollTo(rows[next])
+        follow(rows[next])
+    }
+
+    /// Ukáže, co je vybrané šipkou: záložku běžícího připojení, jinak Přehled. Až po chvíli, aby se obsah neměnil při každém řádku, a
+    /// klávesy zůstanou stromu. Při psaní do hledání se nepřepíná.
+    private func follow(_ row: ListRow) {
+        following?.cancel()
+        guard focus == .list else { return }
+        following = Task {
+            do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
+            if selected == row, focus == .list { _ = actions.show(row, false) }
+        }
     }
 
     private func press(_ key: KeyPress, _ tree: ConnectionTree, _ shown: [ShownFolder], _ results: [ConnectionProfile], _ scroll: ScrollViewProxy) -> KeyPress.Result {
@@ -281,6 +393,7 @@ struct LibraryList<Header: View>: View {
             guard let parent = current.flatMap({ header(above: $0, tree, shown) }) else { return .ignored }
             selected = parent
             scroll.scrollTo(parent)
+            follow(parent)
         default: return .ignored
         }
         return .handled
@@ -294,27 +407,29 @@ struct LibraryList<Header: View>: View {
 
     // MARK: - Výběr a otevření
 
-    private func isSelected(_ row: ListRow) -> Bool {
-        #if os(macOS)
-        !isSearching && selected == row
-        #else
-        false
-        #endif
-    }
-
-    /// Klepnutí na řádek. Na Macu připojení jen vybere a otevře ho až dvojklik; na dotykové obrazovce výběr nedává smysl.
+    /// Klepnutí na řádek. Na Macu jeden klik jen vybere a otevře až dvojklik; na dotykové obrazovce výběr nedává smysl.
     private func click(_ row: ListRow) {
         #if os(macOS)
-        (selected, focus) = (row, .list)
-        // Složku sbalí i jedno klepnutí. Klávesnice a čtečka dvojklik nemají, ty otevřou rovnou.
-        let isProfile = switch row {
-        case .profile, .favorite: true
-        default: false
+        following?.cancel()
+        selected = row
+        // Klávesnice a čtečka dvojklik nemají, ty otevřou rovnou.
+        if let event = NSApp.currentEvent, [.leftMouseDown, .leftMouseUp].contains(event.type), event.clickCount != 2 {
+            // Kdo přepnul na běžící relaci, chce psát do ní. Jinak klávesy zůstanou ve stromu.
+            setFocus(actions.show(row, true) ? nil : .list)
+            return
         }
-        if isProfile, let event = NSApp.currentEvent, [.leftMouseDown, .leftMouseUp].contains(event.type), event.clickCount != 2 { return }
+        // Klávesy otevřené záložky dal už první klik jí, nebo je dostane hned po otevření.
+        if let id = row.profile, app.tabs.place(of: .session(id)) == .tab { setFocus(nil) } else { setFocus(.list) }
+        // Složku čtečka sbalí a zároveň má být vidět její obsah.
+        if row.profile == nil { _ = actions.show(row, false) }
         #endif
         activate(row)
     }
+
+    #if os(macOS)
+    /// Stejná hodnota by seznam zbytečně přepočítala.
+    private func setFocus(_ next: LibraryFocus?) { if focus != next { focus = next } }
+    #endif
 
     private func activate(_ row: ListRow) {
         switch row {
@@ -330,22 +445,19 @@ struct LibraryList<Header: View>: View {
     @ViewBuilder private func row(_ shownRow: ShownFolder.Row, _ tree: ConnectionTree) -> some View {
         switch shownRow.row {
         case .folder(let id):
-            if let folder = app.folders[id] {
-                let count = tree.count(in: id), isExpanded = !folderState.collapsed.contains(id)
-                HeaderRow(title: folder.name, count: count, level: shownRow.level, isExpanded: isExpanded, hasGrip: true) {
-                    FolderBadge(folder)
-                } toggle: { click(shownRow.row) }
+            if let folder = tree.folder(id) {
+                header(folder, tree.count(in: id), shownRow)
                     .accessibilityActions { quickActions(folder, tree) }
                     .accessibilityIdentifier("složka.\(folder.name)")
                     .dragRow(id, drag, title: folder.name, symbol: folder.knownIcon.symbol)
-                    .contextMenu { menu(folder, tree) }
-                    .highlighted(isSelected(shownRow.row))
+                    .contextMenu { FolderMenu(menus: menus, folder: folder, tree: tree) }
+                    .highlighted(shownRow.row, selection)
                     .dropRow(shownRow.row, drag, grip: RowGrip(id: id, title: folder.name, symbol: folder.knownIcon.symbol, level: shownRow.level))
             }
         case .empty:
             EmptyFolderRow(level: shownRow.level).dropRow(shownRow.row, drag)
         case .profile(let id):
-            if let profile = app.profiles[id] { self.profile(profile, as: shownRow.row, level: shownRow.level, tree) }
+            if let profile = tree.profile(id) { self.profile(profile, as: shownRow.row, level: shownRow.level, tree) }
         case .favoritesHeader, .favorite, .looseHeader: EmptyView()
         }
     }
@@ -353,123 +465,64 @@ struct LibraryList<Header: View>: View {
     /// Bez složky. Během tažení se nadpis ukáže, i když tam nic není, aby bylo kam připojení ze složky vyndat.
     @ViewBuilder private func loose(_ tree: ConnectionTree, hasFolders: Bool) -> some View {
         let profiles = tree.profiles(in: nil)
+        #if os(macOS)
+        // Ve stromu jsou rovnou na nejvyšší úrovni, nadpis je jen místo k puštění.
+        let hasHeader = hasFolders && drag.isActive
+        #else
+        let hasHeader = hasFolders
+        #endif
         if !profiles.isEmpty || (drag.isActive && hasFolders) {
-            Section {
-                if hasFolders {
-                    Text("Bez složky").font(.headline).padding(.vertical, 10).padding(.leading, RowMetrics.gripSpace).rowFrame(level: 1)
+            group {
+                if hasHeader {
+                    Text("Bez složky").font(RowMetrics.headerFont).padding(.vertical, RowMetrics.headerPadding).padding(.leading, RowMetrics.gripSpace).rowFrame(level: 1)
                         .dropRow(.looseHeader, drag)
                         .accessibilityAddTraits(.isHeader)
                 }
                 ForEach(profiles.map { Shown(row: .profile($0.id), profile: $0) }) { item in
-                    profile(item.profile, as: item.row, level: 1, tree)
+                    line { profile(item.profile, as: item.row, level: 1, tree) }
                 }
             }
         }
     }
 
+    private func header(_ folder: ConnectionFolder, _ count: Int, _ item: ShownFolder.Row) -> some View {
+        let isExpanded = !folderState.collapsed.contains(folder.id)
+        #if os(macOS)
+        return TreeRow(
+            title: folder.name, symbol: folder.knownIcon.symbol, tint: AnyShapeStyle(FolderTint(folder.knownColor)), level: item.level, isExpanded: isExpanded, value: "připojení: \(count)"
+        ) { click(item.row) } toggle: { activate(item.row) }
+        #else
+        return HeaderRow(title: folder.name, count: count, level: item.level, isExpanded: isExpanded, hasGrip: true) { FolderBadge(folder) } toggle: { click(item.row) }
+        #endif
+    }
+
+    /// - Parameter folder: Ve výpisu bez složek, odkud připojení je.
+    private func button(_ profile: ConnectionProfile, level: Int = 1, hasGrip: Bool = false, folder: String? = nil, click: @escaping () -> Void) -> some View {
+        #if os(macOS)
+        TreeRow(
+            title: profile.displayName, symbol: profile.symbol, tint: profile.tint, level: level, hasGrip: hasGrip, note: folder, isFavorite: profile.isFavorite, connection: profile.id,
+            value: [profile.kind.title, profile.accountAndAddress].joined(separator: ", "), click: click
+        )
+        #else
+        ProfileButton(profile: profile, isConnected: app.isConnected(profile.id), level: level, hasGrip: hasGrip, folder: folder, click: click)
+        #endif
+    }
+
     private func profile(_ profile: ConnectionProfile, as row: ListRow, level: Int, _ tree: ConnectionTree) -> some View {
         let isByName = row == .favorite(profile.id)
-        return ProfileButton(profile: profile, isConnected: app.isConnected(profile.id), level: level, hasGrip: !isByName) { click(row) }
+        return button(profile, level: level, hasGrip: !isByName) { click(row) }
             .directlyOpens { actions.open(profile) }
             .accessibilityActions { quickActions(profile, tree, isByName: isByName) }
             .dragRow(profile.id, drag, title: profile.displayName, symbol: profile.symbol)
-            .contextMenu { menu(profile, tree, isByName: isByName) }
-            .highlighted(isSelected(row))
+            .contextMenu { ProfileMenu(menus: menus, profile: profile, tree: tree, isByName: isByName) }
+            .highlighted(row, selection)
             .dropRow(row, drag, grip: isByName ? nil : RowGrip(id: profile.id, title: profile.displayName, symbol: profile.symbol, level: level))
             .modifier(ProfileSwipes(profile: profile, actions: actions))
     }
 
     // MARK: - Nabídky
 
-    private var moveTitle: String {
-        #if os(macOS)
-        "Přesunout do složky"
-        #else
-        // Nabídka má na iOS pevnou šířku a delší popisek by se zalomil.
-        "Přesunout"
-        #endif
-    }
-
-    /// Ze stejného důvodu kratší i tady.
-    private var loginTitle: String {
-        #if os(macOS)
-        "Nastavit přístupové údaje…"
-        #else
-        "Přístupové údaje…"
-        #endif
-    }
-
-    private var unfavoriteTitle: String {
-        #if os(macOS)
-        "Odebrat z oblíbených"
-        #else
-        "Odebrat hvězdu"
-        #endif
-    }
-
-    /// - Parameter isByName: Oblíbené jsou vždycky podle názvu. Změna pořadí by se projevila jen ve složce, kde zrovna vidět není.
-    @ViewBuilder private func menu(_ profile: ConnectionProfile, _ tree: ConnectionTree, isByName: Bool) -> some View {
-        if profile.kind == .web {
-            Button("Otevřít v prohlížeči", systemImage: "safari") { actions.open(profile) }
-        } else {
-            Button("Připojit", systemImage: "play") { actions.open(profile) }
-            if let openWindow = actions.openWindow { Button("Otevřít v novém okně", systemImage: "macwindow.badge.plus") { openWindow(profile) } }
-            if profile.kind == .ssh { Button("Soubory…", systemImage: "externaldrive") { actions.openFiles(profile) } }
-        }
-        Button("Upravit", systemImage: "pencil") { actions.edit(profile) }
-        Button("Duplikovat", systemImage: "plus.square.on.square") { actions.duplicate(profile) }
-        Button(profile.isFavorite ? unfavoriteTitle : "Přidat do oblíbených", systemImage: profile.isFavorite ? "star.slash" : "star") {
-            withAnimation { app.setFavorite(!profile.isFavorite, profile) }
-        }
-        Divider()
-        Menu(moveTitle, systemImage: "folder") {
-            if !app.folders.folders.isEmpty {
-                Picker("Složka", selection: .init(get: { app.folder(of: profile)?.id }, set: { id in withAnimation { app.move(profile, to: id) } })) {
-                    FolderOptions(tree: tree, showsIcons: true)
-                    Text("Bez složky").tag(UUID?.none)
-                }
-                .pickerStyle(.inline).labelsHidden()
-                Divider()
-            }
-            Button("Nová složka…", systemImage: "folder.badge.plus") { actions.addFolder(nil, profile) }
-        }
-        if !isByName {
-            let folder = tree.folder(of: profile)?.id
-            Menu("Pořadí", systemImage: "arrow.up.arrow.down") {
-                Button("Posunout nahoru", systemImage: "arrow.up") { withAnimation { app.move(profile: profile.id, up: true) } }.disabled(!tree.canMove(profile: profile.id, up: true))
-                Button("Posunout dolů", systemImage: "arrow.down") { withAnimation { app.move(profile: profile.id, up: false) } }.disabled(!tree.canMove(profile: profile.id, up: false))
-                Button("Seřadit podle názvu", systemImage: "textformat") { withAnimation { app.sortProfiles(in: folder) } }.disabled(!tree.profiles(in: folder).contains { $0.order != nil })
-            }
-        }
-        Divider()
-        Button("Smazat", systemImage: "trash", role: .destructive) { actions.delete(profile) }
-    }
-
-    @ViewBuilder private func menu(_ folder: ConnectionFolder, _ tree: ConnectionTree) -> some View {
-        let parent = tree.parent(of: folder.id)
-        Button("Upravit složku", systemImage: "pencil") { actions.editFolder(folder) }
-        Button(loginTitle, systemImage: "key") { actions.setLogin(folder) }.disabled(tree.allProfiles(in: folder.id).allSatisfy { $0.kind == .web })
-        Divider()
-        Menu("Nové připojení", systemImage: "plus") {
-            ForEach(ConnectionProfile.Kind.listed, id: \.self) { kind in Button(kind.title, systemImage: kind.symbol) { actions.add(kind, folder.id) } }
-        }
-        if tree.canAddFolder(to: folder.id) { Button("Nová podsložka…", systemImage: "folder.badge.plus") { actions.addFolder(folder.id, nil) } }
-        Divider()
-        Menu(moveTitle, systemImage: "folder") {
-            Picker("Umístění", selection: .init(get: { parent }, set: { id in withAnimation { app.move(folder: folder.id, to: id) } })) {
-                FolderOptions(tree: tree, showsIcons: true) { tree.canMove(folder: folder.id, to: $0.id) }
-                Text("Nejvyšší úroveň").tag(UUID?.none)
-            }
-            .pickerStyle(.inline).labelsHidden()
-        }
-        Menu("Pořadí", systemImage: "arrow.up.arrow.down") {
-            Button("Posunout nahoru", systemImage: "arrow.up") { withAnimation { app.move(folder: folder.id, up: true) } }.disabled(!tree.canMove(folder: folder.id, up: true))
-            Button("Posunout dolů", systemImage: "arrow.down") { withAnimation { app.move(folder: folder.id, up: false) } }.disabled(!tree.canMove(folder: folder.id, up: false))
-            Button("Seřadit podle názvu", systemImage: "textformat") { withAnimation { app.sortFolders(in: parent) } }.disabled(!tree.folders(in: parent).contains { $0.order != nil })
-        }
-        Divider()
-        Button("Smazat složku", systemImage: "trash", role: .destructive) { actions.deleteFolder(folder) }
-    }
+    private var menus: LibraryMenus { LibraryMenus(app: app, actions: actions) }
 
     /// Nejčastější akce pro VoiceOver bez otevírání nabídky. Posun nahrazuje tažení.
     @ViewBuilder private func quickActions(_ profile: ConnectionProfile, _ tree: ConnectionTree, isByName: Bool) -> some View {
@@ -508,6 +561,121 @@ struct LibraryList<Header: View>: View {
     }
 }
 
+// Nabídky řádků jsou samostatné pohledy: co všechno jde, se zjišťuje, až když je systém opravdu chce, ne při stavbě každého řádku.
+
+private struct ProfileMenu: View {
+    let menus: LibraryMenus
+    let profile: ConnectionProfile
+    let tree: ConnectionTree
+    let isByName: Bool
+
+    var body: some View { menus.menu(profile, tree, isByName: isByName) }
+}
+
+private struct FolderMenu: View {
+    let menus: LibraryMenus
+    let folder: ConnectionFolder
+    let tree: ConnectionTree
+
+    var body: some View { menus.menu(folder, tree) }
+}
+
+/// Místní nabídky připojení a složek, stejné v seznamu i v přehledu.
+struct LibraryMenus {
+    let app: AppModel
+    let actions: LibraryActions
+
+    private var moveTitle: String {
+        #if os(macOS)
+        "Přesunout do složky"
+        #else
+        // Nabídka má na iOS pevnou šířku a delší popisek by se zalomil.
+        "Přesunout"
+        #endif
+    }
+
+    /// Ze stejného důvodu kratší i tady.
+    private var loginTitle: String {
+        #if os(macOS)
+        "Nastavit přístupové údaje…"
+        #else
+        "Přístupové údaje…"
+        #endif
+    }
+
+    private var unfavoriteTitle: String {
+        #if os(macOS)
+        "Odebrat z oblíbených"
+        #else
+        "Odebrat hvězdu"
+        #endif
+    }
+
+    /// - Parameter isByName: Oblíbené jsou vždycky podle názvu. Změna pořadí by se projevila jen ve složce, kde zrovna vidět není.
+    @ViewBuilder func menu(_ profile: ConnectionProfile, _ tree: ConnectionTree, isByName: Bool) -> some View {
+        if profile.kind == .web {
+            Button("Otevřít v prohlížeči", systemImage: "safari") { actions.open(profile) }
+        } else {
+            Button("Připojit", systemImage: "play") { actions.open(profile) }
+            if let openWindow = actions.openWindow { Button("Otevřít v novém okně", systemImage: "macwindow.badge.plus") { openWindow(profile) } }
+            if profile.kind == .ssh { Button("Soubory…", systemImage: "externaldrive") { actions.openFiles(profile) } }
+        }
+        Button("Upravit", systemImage: "pencil") { actions.edit(profile) }
+        Button("Duplikovat", systemImage: "plus.square.on.square") { actions.duplicate(profile) }
+        Button(profile.isFavorite ? unfavoriteTitle : "Přidat do oblíbených", systemImage: profile.isFavorite ? "star.slash" : "star") {
+            withAnimation { app.setFavorite(!profile.isFavorite, profile) }
+        }
+        Divider()
+        Menu(moveTitle, systemImage: "folder") {
+            if !app.folders.folders.isEmpty {
+                Picker("Složka", selection: .init(get: { app.folder(of: profile)?.id }, set: { id in withAnimation { app.move(profile, to: id) } })) {
+                    FolderOptions(tree: tree, showsIcons: true)
+                    Text("Bez složky").tag(UUID?.none)
+                }
+                .pickerStyle(.inline).labelsHidden()
+                Divider()
+            }
+            Button("Nová složka…", systemImage: "folder.badge.plus") { actions.addFolder(nil, profile) }
+        }
+        if !isByName {
+            let folder = tree.folder(of: profile)?.id
+            Menu("Pořadí", systemImage: "arrow.up.arrow.down") {
+                Button("Posunout nahoru", systemImage: "arrow.up") { withAnimation { app.move(profile: profile.id, up: true) } }.disabled(!tree.canMove(profile: profile.id, up: true))
+                Button("Posunout dolů", systemImage: "arrow.down") { withAnimation { app.move(profile: profile.id, up: false) } }.disabled(!tree.canMove(profile: profile.id, up: false))
+                Button("Seřadit podle názvu", systemImage: "textformat") { withAnimation { app.sortProfiles(in: folder) } }.disabled(!tree.profiles(in: folder).contains { $0.order != nil })
+            }
+        }
+        Divider()
+        Button("Smazat", systemImage: "trash", role: .destructive) { actions.delete(profile) }
+    }
+
+    @ViewBuilder func menu(_ folder: ConnectionFolder, _ tree: ConnectionTree) -> some View {
+        let parent = tree.parent(of: folder.id)
+        Button("Upravit složku", systemImage: "pencil") { actions.editFolder(folder) }
+        Button(loginTitle, systemImage: "key") { actions.setLogin(folder) }.disabled(tree.allProfiles(in: folder.id).allSatisfy { $0.kind == .web })
+        Divider()
+        Menu("Nové připojení", systemImage: "plus") {
+            ForEach(ConnectionProfile.Kind.listed, id: \.self) { kind in Button(kind.title, systemImage: kind.symbol) { actions.add(kind, folder.id) } }
+        }
+        if tree.canAddFolder(to: folder.id) { Button("Nová podsložka…", systemImage: "folder.badge.plus") { actions.addFolder(folder.id, nil) } }
+        Divider()
+        Menu(moveTitle, systemImage: "folder") {
+            Picker("Umístění", selection: .init(get: { parent }, set: { id in withAnimation { app.move(folder: folder.id, to: id) } })) {
+                FolderOptions(tree: tree, showsIcons: true) { tree.canMove(folder: folder.id, to: $0.id) }
+                Text("Nejvyšší úroveň").tag(UUID?.none)
+            }
+            .pickerStyle(.inline).labelsHidden()
+        }
+        Menu("Pořadí", systemImage: "arrow.up.arrow.down") {
+            Button("Posunout nahoru", systemImage: "arrow.up") { withAnimation { app.move(folder: folder.id, up: true) } }.disabled(!tree.canMove(folder: folder.id, up: true))
+            Button("Posunout dolů", systemImage: "arrow.down") { withAnimation { app.move(folder: folder.id, up: false) } }.disabled(!tree.canMove(folder: folder.id, up: false))
+            Button("Seřadit podle názvu", systemImage: "textformat") { withAnimation { app.sortFolders(in: parent) } }.disabled(!tree.folders(in: parent).contains { $0.order != nil })
+        }
+        Divider()
+        Button("Smazat složku", systemImage: "trash", role: .destructive) { actions.deleteFolder(folder) }
+    }
+}
+
 /// Sbalené složky v předvolbách. Smazané se z nich při další změně ztratí.
 struct FolderState: RawRepresentable {
     static let key = "collapsedFolders"
@@ -523,6 +691,7 @@ struct FolderState: RawRepresentable {
 
 // MARK: - Řádky
 
+#if os(iOS)
 /// Záhlaví složky nebo Oblíbených. Klepnutí ho sbalí.
 private struct HeaderRow<Badge: View>: View {
     let title: String
@@ -560,9 +729,10 @@ private struct StarBadge: View {
             .background(StarTint().opacity(0.16), in: .rect(cornerRadius: 8.4)).accessibilityHidden(true)
     }
 }
+#endif
 
 /// Zlatá; na bílém tmavší, aby byla hvězda vidět.
-private struct StarTint: ShapeStyle {
+struct StarTint: ShapeStyle {
     func resolve(in environment: EnvironmentValues) -> Color {
         environment.colorScheme == .dark ? Color(red: 1, green: 0.8, blue: 0.2) : Color(red: 0.88, green: 0.58, blue: 0)
     }
@@ -574,10 +744,11 @@ private struct EmptyFolderRow: View {
 
     var body: some View {
         // Začíná tam, kde by začínal název připojení. Jinak by vypadal jako obsah nadřazené složky.
-        Text("Prázdná složka").foregroundStyle(.secondary).padding(.vertical, 12).padding(.leading, RowMetrics.gripSpace + iconWidth + RowMetrics.iconSpacing).rowFrame(level: level)
+        Text("Prázdná složka").foregroundStyle(.secondary).lineLimit(RowMetrics.textLines).padding(.vertical, RowMetrics.textPadding).padding(.leading, RowMetrics.gripSpace + iconWidth + RowMetrics.iconSpacing).rowFrame(level: level)
     }
 }
 
+#if os(iOS)
 private struct ProfileButton: View {
     let profile: ConnectionProfile
     let isConnected: Bool
@@ -619,12 +790,12 @@ private struct ProfileButton: View {
 
     private var connected: some View { Text("Připojeno").font(.footnote).foregroundStyle(.green) }
 
-    private var detail: String {
-        var text = profile.username.isEmpty ? profile.address : "\(profile.username) na \(profile.address)"
-        if profile.sshTunnel != nil { text += " přes SSH" }
-        if let folder { text += ", \(folder)" }
-        return text
-    }
+    private var detail: String { profile.accountAndAddress + (folder.map { ", \($0)" } ?? "") }
+}
+#endif
+
+extension ConnectionProfile {
+    fileprivate var accountAndAddress: String { (username.isEmpty ? address : "\(username) na \(address)") + (sshTunnel == nil ? "" : " přes SSH") }
 }
 
 private struct ProfileSwipes: ViewModifier {
@@ -639,6 +810,7 @@ private struct ProfileSwipes: ViewModifier {
     }
 }
 
+#if os(iOS)
 /// Úchyt na začátku řádku, aby bylo vidět, že jde přetáhnout. Kde se pořadí měnit nedá, zůstane po něm jen místo.
 private struct GripIcon: View {
     let isShown: Bool
@@ -647,12 +819,10 @@ private struct GripIcon: View {
         Image(systemName: "line.3.horizontal").font(.system(size: 12, weight: .semibold)).foregroundStyle(.tertiary)
             .frame(width: RowMetrics.gripWidth, height: 30).contentShape(.rect)
             .opacity(isShown ? 1 : 0)
-            #if os(macOS)
-            .pointerStyle(isShown ? .grabIdle : nil)
-            #endif
             .accessibilityHidden(true)
     }
 }
+#endif
 
 extension View {
     /// Čtečka na Macu řádek rovnou otevře, dvojklik nemá.
@@ -665,25 +835,87 @@ extension View {
     }
 
     /// Řádek od kraje ke kraji, vybraný s podkladem.
-    fileprivate func highlighted(_ isSelected: Bool) -> some View {
-        background { if isSelected { RoundedRectangle(cornerRadius: 9).fill(.tint.opacity(0.18)).padding(.horizontal, 4).padding(.vertical, 1) } }
-            .listRowInsets(EdgeInsets())
-            .accessibilityAddTraits(isSelected ? .isSelected : [])
+    /// - Parameter isFirst: Ve výsledcích hledání ten, který připojí Enter, i když ho uživatel nevybral.
+    fileprivate func highlighted(_ row: ListRow, _ selection: LibrarySelection, isFirst: Bool = false) -> some View {
+        modifier(Highlight(row: row, selection: selection, isFirst: isFirst)).listRowInsets(EdgeInsets())
     }
 
     /// Obsah řádku i s okraji, aby se dalo klepnout a pustit kamkoli do něj. Hlubší úroveň je víc vpravo.
-    fileprivate func rowFrame(level: Int) -> some View {
-        frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-            .padding(.leading, RowMetrics.leading(level)).padding(.trailing, 16)
+    func rowFrame(level: Int) -> some View {
+        frame(maxWidth: .infinity, minHeight: RowMetrics.height, alignment: .leading)
+            .padding(.leading, RowMetrics.leading(level)).padding(.trailing, RowMetrics.trailing)
             .contentShape(.rect)
     }
 }
 
-private enum RowMetrics {
-    static let iconWidth: CGFloat = 34, iconSpacing: CGFloat = 10, gripWidth: CGFloat = 16
+/// Výběr sleduje každý řádek sám. Kdyby ho sledoval seznam, přepočítal by se při každé šipce celý, i s tisíci připojení.
+private struct Highlight: ViewModifier {
+    let row: ListRow
+    let selection: LibrarySelection
+    let isFirst: Bool
+
+    private var isSelected: Bool { isFirst || selection.row == row }
+
+    func body(content: Content) -> some View {
+        content
+            .background {
+                #if os(macOS)
+                if isSelected { RoundedRectangle(cornerRadius: 5).fill(selection.isActive ? AnyShapeStyle(.tint.opacity(0.28)) : AnyShapeStyle(.primary.opacity(0.1))) }
+                #else
+                if isSelected { RoundedRectangle(cornerRadius: 9).fill(.tint.opacity(0.18)).padding(.horizontal, 4).padding(.vertical, 1) }
+                #endif
+            }
+            .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}
+
+/// Ohlásí změnu výběru, aniž by se kvůli ní seznam přepočítal.
+private struct SelectionWatch: View {
+    let selection: LibrarySelection
+    let changed: (ListRow?) -> Void
+
+    var body: some View { Color.clear.onChange(of: selection.row) { changed(selection.row) }.accessibilityHidden(true) }
+}
+
+#if os(macOS)
+/// Kdo má klávesy. Ze stejného důvodu jako výběr to nesleduje seznam sám.
+private struct ListKeysWatch: View {
+    @Environment(AppModel.self) private var app
+    let focus: FocusState<LibraryFocus?>.Binding
+    let selection: LibrarySelection
+
+    var body: some View {
+        Color.clear
+            .onChange(of: focus.wrappedValue, initial: true) { selection.isActive = focus.wrappedValue != nil }
+            // Zavřená záložka klávesy nikomu nepředá.
+            .onChange(of: app.tabs.active) { if app.tabs.active == nil, focus.wrappedValue == nil { focus.wrappedValue = .list } }
+            .accessibilityHidden(true)
+    }
+}
+#endif
+
+private enum LibraryFocus { case list, search }
+
+/// Rozměry řádku: na Macu hustý strom, na iPhonu a iPadu seznam na prst.
+enum RowMetrics {
+    #if os(macOS)
+    static let height: CGFloat = 24, iconWidth: CGFloat = 18, iconSpacing: CGFloat = 5, gripWidth: CGFloat = 12, trailing: CGFloat = 8
+    static let textPadding: CGFloat = 0, lineHeight: CGFloat = 2, corner: CGFloat = 5, markInset: CGFloat = 0, headerPadding: CGFloat = 0, headerFont = Font.body, textLines: Int? = 1
+    #else
+    static let height: CGFloat = 44, iconWidth: CGFloat = 34, iconSpacing: CGFloat = 10, gripWidth: CGFloat = 16, trailing: CGFloat = 16
+    static let textPadding: CGFloat = 12, lineHeight: CGFloat = 4, corner: CGFloat = 10, markInset: CGFloat = 3, headerPadding: CGFloat = 10, headerFont = Font.headline, textLines: Int? = nil
+    #endif
     /// Kolik zabere úchyt i s mezerou za ním.
     static let gripSpace = gripWidth + iconSpacing
-    static func leading(_ level: Int) -> CGFloat { 10 + CGFloat(level - 1) * 20 }
+    /// Obsah složky z osmé úrovně je na deváté. Úzký displej by mu na název nenechal místo, proto se na iOS od páté úrovně
+    /// přidává jen málo.
+    static func leading(_ level: Int) -> CGFloat {
+        #if os(iOS)
+        10 + CGFloat(min(level - 1, 3)) * 20 + CGFloat(max(level - 4, 0)) * 6
+        #else
+        4 + CGFloat(level - 1) * 12
+        #endif
+    }
 }
 
 // MARK: - Tažení
@@ -754,8 +986,25 @@ private final class ListDrag {
     func frame(of row: ListRow, in window: NSWindow) -> CGRect? { markers.allObjects.first { $0.row == row && $0.window === window }?.frameInWindow }
     #endif
 
+    #if os(macOS)
+    /// U kraje se seznam posune o kus, tažení se ohlašuje pořád, i když se myš nehýbe.
+    private func scrollAtEdge(_ y: CGFloat) {
+        guard let list = markers.allObjects.lazy.compactMap(\.enclosingScrollView).first, let content = list.window?.contentView, let inside = list.documentView else { return }
+        let visible = list.convert(list.bounds, to: nil), top = content.bounds.height - visible.maxY + list.contentInsets.top, bottom = content.bounds.height - visible.minY - list.contentInsets.bottom
+        let step: CGFloat = y < top + 20 ? -8 : y > bottom - 20 ? 8 : 0, area = list.contentView.bounds
+        let highest = -list.contentInsets.top, lowest = max(highest, inside.frame.height + list.contentInsets.bottom - area.height)
+        let next = min(max(area.minY + step, highest), lowest)
+        guard step != 0, next != area.minY else { return }
+        list.contentView.scroll(to: NSPoint(x: area.minX, y: next))
+        list.reflectScrolledClipView(list.contentView)
+    }
+    #endif
+
     /// - Returns: Jestli sem položku pustit jde.
     func hover(at y: CGFloat) -> Bool {
+        #if os(macOS)
+        scrollAtEdge(y)
+        #endif
         let plan = row(at: y).flatMap { makePlan($0.row, $0.height) }
         if self.plan != plan { self.plan = plan }
         if !isActive { withAnimation { isActive = true } }
@@ -990,7 +1239,7 @@ private struct DropRow: ViewModifier {
     func body(content: Content) -> some View {
         content
             .background { RowMarker(row: row, drag: drag, grip: grip) }
-            .background { if drag.plan?.mark == .inside(row) { RoundedRectangle(cornerRadius: 10).fill(.tint.opacity(0.22)).strokeBorder(.tint, lineWidth: 2).padding(3) } }
+            .background { if drag.plan?.mark == .inside(row) { RoundedRectangle(cornerRadius: RowMetrics.corner).fill(.tint.opacity(0.22)).strokeBorder(.tint, lineWidth: RowMetrics.lineHeight / 2).padding(RowMetrics.markInset) } }
             .overlay(alignment: .top) { if drag.plan?.mark == .above(row) { line } }
             .overlay(alignment: .bottom) { if drag.plan?.mark == .below(row) { line } }
             .listRowInsets(EdgeInsets())
@@ -999,7 +1248,7 @@ private struct DropRow: ViewModifier {
     /// Začíná na odsazení toho místa, kam položka spadne. Pod posledním řádkem rozbalené složky je podle toho vidět, jestli skončí
     /// v ní, nebo za ní.
     private var line: some View {
-        Capsule().fill(.tint).frame(height: 4).padding(.leading, RowMetrics.leading(drag.plan?.level ?? 1)).padding(.trailing, 12).allowsHitTesting(false)
+        Capsule().fill(.tint).frame(height: RowMetrics.lineHeight).padding(.leading, RowMetrics.leading(drag.plan?.level ?? 1)).padding(.trailing, 12).allowsHitTesting(false)
     }
 }
 

@@ -17,11 +17,15 @@ struct LibraryView: View {
     @AppStorage(FolderState.key) private var folderState = FolderState()
     /// Jen v tomto zařízení, nepřenáší se to.
     @AppStorage("onlyFavorites") private var onlyFavorites = false
+    /// Vybraný řádek stromu na Macu. Přehled ukazuje jeho složku.
+    @State private var selection = LibrarySelection()
     @Environment(\.openURL) private var openURL
-    @Environment(\.openWindow) private var openWindow
     #if os(iOS)
+    @Environment(\.openWindow) private var openWindow
     @Environment(\.supportsMultipleWindows) private var supportsMultipleWindows
     @AppStorage(AppWindows.allowsMoreKey) private var allowsMoreWindows = false
+    #else
+    @AppStorage(MainWindowKeys.hidesTree) private var hidesTree = false
     #endif
 
     /// Označení okna na iPhonu a iPadu. Nil, dokud se neví, a vždycky na Macu.
@@ -69,25 +73,7 @@ struct LibraryView: View {
     private var hasNothingToExport: Bool { isEmpty && app.logins.logins.isEmpty && app.tunnels.tunnels.isEmpty }
 
     var body: some View {
-        NavigationStack {
-            Group {
-                if isEmpty { welcome } else { list }
-            }
-            .navigationTitle("Připojení")
-            .toolbar {
-                ToolbarItemGroup(placement: .primaryAction) {
-                    if !app.profiles.profiles.isEmpty {
-                        Toggle("Jen oblíbené", systemImage: onlyFavorites ? "star.fill" : "star", isOn: $onlyFavorites.animation()).help("Zobrazit jen oblíbená připojení")
-                    }
-                    Menu("Přidat", systemImage: "plus") {
-                        ForEach(ConnectionProfile.Kind.listed, id: \.self) { kind in
-                            Button(kind.title, systemImage: kind.symbol) { add(kind) }
-                        }
-                    }
-                    Menu("Další možnosti", systemImage: "ellipsis") { more }
-                }
-            }
-        }
+        screen
         .sheet(item: $sheet, onDismiss: showWaiting) { sheet in
             switch sheet {
             case .profile(let profile, let purpose):
@@ -167,6 +153,41 @@ struct LibraryView: View {
             SessionScreens(id: presented.id) { app.closeSession(presented.id) }
         }
         #endif
+    }
+
+    @ViewBuilder private var screen: some View {
+        #if os(macOS)
+        MainWindow { list } tools: { tools } overview: {
+            if isEmpty { welcome } else {
+                VStack(spacing: 0) {
+                    if hidesTree, hasNotices {
+                        VStack(alignment: .leading, spacing: 8) { notices }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 16).padding(.top, 10)
+                    }
+                    OverviewView(selection: selection, actions: actions)
+                }
+            }
+        }
+        #else
+        NavigationStack {
+            Group {
+                if isEmpty { welcome } else { list }
+            }
+            .navigationTitle("Připojení")
+            .toolbar { ToolbarItemGroup(placement: .primaryAction) { tools } }
+        }
+        #endif
+    }
+
+    @ViewBuilder private var tools: some View {
+        if !app.profiles.profiles.isEmpty {
+            Toggle("Jen oblíbené", systemImage: onlyFavorites ? "star.fill" : "star", isOn: $onlyFavorites.animation()).help("Zobrazit jen oblíbená připojení")
+        }
+        Menu("Přidat", systemImage: "plus") {
+            ForEach(ConnectionProfile.Kind.listed, id: \.self) { kind in
+                Button(kind.title, systemImage: kind.symbol) { add(kind) }
+            }
+        }
+        Menu("Další možnosti", systemImage: "ellipsis") { more }
     }
 
     private var more: some View {
@@ -255,25 +276,33 @@ struct LibraryView: View {
     // MARK: - Seznam
 
     private var list: some View {
-        LibraryList(onlyFavorites: $onlyFavorites, query: $query, isMain: isMain, actions: LibraryActions(
-            open: open, openWindow: windowOpener, openFiles: openFiles, edit: { sheet = .profile($0, .edit) }, duplicate: { sheet = .profile(app.copy(of: $0), .copy(of: $0.id)) }, delete: { deleted = $0 },
-            editFolder: { sheet = .folder($0) }, addFolder: { sheet = .folder(ConnectionFolder(name: "", parent: $0), moving: $1) }, deleteFolder: { deletedFolder = $0 },
-            add: { add($0, in: $1) }, setLogin: { sheet = .folderLogin($0) }, quickConnect: quickConnect
-        )) {
-            banner
-            if hasNotices { Section { notices } }
+        LibraryList(onlyFavorites: $onlyFavorites, query: $query, selection: selection, isMain: isMain, actions: actions) {
+            #if os(iOS)
+            Section { HeroBanner().listRowInsets(EdgeInsets()).listRowBackground(Color.clear).listRowSeparator(.hidden) }
+            #endif
+            if showsNoticesInList { Section { notices } }
         }
     }
 
-    @ViewBuilder private var banner: some View {
-        let banner = HeroBanner().listRowInsets(EdgeInsets()).listRowBackground(Color.clear).listRowSeparator(.hidden)
-        #if os(iOS)
-        Section { banner }
-        #else
-        // Oddíl by na Macu nechal nad obrázkem prázdné místo.
-        banner
+    private var actions: LibraryActions {
+        var actions = LibraryActions(
+            open: open, openWindow: windowOpener, openFiles: openFiles, edit: { sheet = .profile($0, .edit) }, duplicate: { sheet = .profile(app.copy(of: $0), .copy(of: $0.id)) }, delete: { deleted = $0 },
+            editFolder: { sheet = .folder($0) }, addFolder: { sheet = .folder(ConnectionFolder(name: "", parent: $0), moving: $1) }, deleteFolder: { deletedFolder = $0 },
+            add: { add($0, in: $1) }, setLogin: { sheet = .folderLogin($0) }, quickConnect: quickConnect
+        )
+        #if os(macOS)
+        actions.show = { show($0, takesKeys: $1) }
         #endif
+        return actions
     }
+
+    #if os(macOS)
+    private func show(_ row: ListRow, takesKeys: Bool) -> Bool {
+        if let id = row.profile, app.selectTab(of: id, takesKeys: takesKeys) { return true }
+        app.select(nil)
+        return false
+    }
+    #endif
 
     /// Připojení, které právě přibylo ve sbalené složce nebo které skrývá filtr, by vypadalo, že se neuložilo. Import může přinést i jen
     /// složky.
@@ -296,6 +325,14 @@ struct LibraryView: View {
 
     private var damagedFiles: [String] { app.folders.damagedFiles + app.profiles.damagedFiles + app.logins.damagedFiles + app.tunnels.damagedFiles }
     private var signatureWarning: String? { AppInfo.signature?.warningText() }
+    /// Na Macu je vedle prázdného seznamu úvodní stránka, a ta je ukazuje taky.
+    private var showsNoticesInList: Bool {
+        #if os(macOS)
+        hasNotices && !isEmpty
+        #else
+        hasNotices
+        #endif
+    }
     private var hasNotices: Bool { syncProblem != nil || signatureWarning != nil || app.sync.newerItemsText != nil || !damagedFiles.isEmpty }
 
     @ViewBuilder private var notices: some View {
@@ -308,6 +345,9 @@ struct LibraryView: View {
         if let newer = app.sync.newerItemsText { NewerItemsLabel(text: newer) }
         if !damagedFiles.isEmpty {
             Text("Nešlo načíst: \(damagedFiles.joined(separator: ", "))").font(.footnote).foregroundStyle(.secondary)
+                #if DEBUG
+                .onAppear { TestSupport.shownWarnings += 1 }.onDisappear { TestSupport.shownWarnings -= 1 }
+                #endif
         }
     }
 
@@ -371,7 +411,7 @@ struct LibraryView: View {
         guard let files = app.files(for: profile.id) else { return }
         files.connect()
         #if os(macOS)
-        openWindow(id: FilesWindow.group, value: profile.id)
+        app.show(.files(profile.id))
         #else
         sheet = .files(profile.id)
         #endif
@@ -390,7 +430,7 @@ struct LibraryView: View {
         // Připojuje jen klepnutí. Obrazovka to sama dělat nesmí: když připojení změní jiné zařízení, ukáže se znovu.
         session.connect()
         #if os(macOS)
-        openWindow(id: "session", value: session.id)
+        app.show(.session(session.id))
         #else
         if let window { app.windows.present(session.id, over: window) }
         #endif

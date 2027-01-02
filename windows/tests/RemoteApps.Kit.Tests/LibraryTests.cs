@@ -8,8 +8,9 @@ public sealed class LibraryTests : IDisposable
     private readonly InMemorySecretStore _secrets = new();
     private readonly InMemorySshKeyStore _keys = new();
     private readonly Library _library;
+    private readonly Xunit.Abstractions.ITestOutputHelper _output;
 
-    public LibraryTests() => _library = new(_directory, _secrets, _keys);
+    public LibraryTests(Xunit.Abstractions.ITestOutputHelper output) => (_output, _library) = (output, new(_directory, _secrets, _keys));
     public void Dispose() { if (Directory.Exists(_directory)) Directory.Delete(_directory, true); }
 
     private static Guid Id(int number) => new($"00000000-0000-4000-8000-{number:D12}");
@@ -57,7 +58,8 @@ public sealed class LibraryTests : IDisposable
     public void ArrangesTheSharedCases()
     {
         var cases = JsonNode.Parse(File.ReadAllText(Fixture.Path("testing", "export", "tree-cases.json")))!["cases"]!.AsArray();
-        Assert.True(cases.Count >= 200);
+        Assert.True(cases.Count > 300);
+        Assert.Equal(LibraryTree.DeepestLevel, cases.SelectMany(item => item!["rows"]!.AsArray()).Max(row => (int?)row!["level"]));
         foreach (var item in cases)
         {
             static Guid? Link(JsonNode item, string name) => (string?)item[name] is { } id ? new Guid(id) : null;
@@ -73,36 +75,91 @@ public sealed class LibraryTests : IDisposable
         }
     }
 
+    /// <summary>Složky vnořené jedna do druhé, 1 je nahoře.</summary>
+    private static List<Folder> Chain(int length) => [.. Enumerable.Range(1, length).Select(number => new Folder { Id = Id(number), Name = $"{number}", Parent = number > 1 ? Id(number - 1) : null })];
+
+    /// <summary>Řetěz ze souborů od jinud může být libovolně dlouhý, i do kruhu.</summary>
     [Fact]
     public void AVeryLongChainDoesNotCrash()
     {
-        List<Folder> folders = [.. Enumerable.Range(1, 2000).Select(number => new Folder { Id = Id(number), Name = $"{number}", Parent = Id(number - 1) })];
-        Assert.Equal(1998, new LibraryTree(folders, []).Folders[0].Folders[0].Folders.Count);
-        folders[0] = folders[0] with { Parent = Id(2000) };
-        var tree = new LibraryTree(folders, []);
-        Assert.Equal((Id(1), 1998), (tree.Folders[0].Folder.Id, tree.Folders[0].Folders[0].Folders.Count));
-        Assert.False(tree.CanMove(Id(1), Id(2)));
+        const int last = LibraryTree.DeepestLevel;
+        var folders = Chain(2000);
+        for (var round = 0; round < 2; round++)
+        {
+            var tree = new LibraryTree(folders, []);
+            Assert.Equal(Id(1), Assert.Single(tree.Folders).Folder.Id);
+            Assert.Equal(2000 - last + 1, tree.Find(Id(last - 1))!.Folders.Count);
+            Assert.Equal((last, Id(last - 1)), (tree.Find(Id(2000))!.Level, tree.Find(Id(2000))!.Parent!.Value));
+            Assert.Equal(2000, tree.AllFolders.Count());
+            Assert.False(tree.CanMove(Id(1), Id(2)));
+            folders[0] = folders[0] with { Parent = Id(2000) };
+        }
     }
 
     [Fact]
-    public void AllowsThreeLevels()
+    public void AllowsEightLevels()
     {
-        AddFolder(1, "A"); AddFolder(2, "B", 1); AddFolder(3, "C", 2); AddFolder(4, "D"); AddFolder(5, "E", 4);
+        const int last = LibraryTree.DeepestLevel;
+        Assert.Equal(8, last);
+        foreach (var folder in Chain(last)) _library.Folders.Save(folder);
+        AddFolder(21, "Jinde"); AddFolder(22, "Uvnitř", 21);
         var tree = _library.Tree;
-        Assert.True(tree.CanMove(Id(9), Id(2)));
-        Assert.False(tree.CanMove(Id(9), Id(3)));
-        Assert.False(tree.CanMove(Id(9), Id(9)));
-        Assert.False(tree.CanMove(Id(9), Id(8)));
+        Assert.Equal(last, tree.Find(Id(last))!.Level);
+        Assert.True(tree.CanMove(Id(99), Id(last - 1)));
+        Assert.False(tree.CanMove(Id(99), Id(last)));
+        Assert.False(tree.CanMove(Id(99), Id(99)));
+        Assert.False(tree.CanMove(Id(99), Id(98)));
         // Přesouvá se i s podsložkami.
-        Assert.True(tree.CanMove(Id(4), Id(1)));
-        Assert.False(tree.CanMove(Id(4), Id(2)));
-        Assert.False(tree.CanMove(Id(1), Id(4)));
+        Assert.True(tree.CanMove(Id(21), Id(last - 2)));
+        Assert.False(tree.CanMove(Id(21), Id(last - 1)));
+        Assert.True(tree.CanMove(Id(2), Id(21)));
+        Assert.False(tree.CanMove(Id(2), Id(22)));
+        Assert.False(tree.CanMove(Id(1), Id(21)));
         Assert.False(tree.CanMove(Id(1), Id(3)));
-        Assert.True(tree.CanMove(Id(3), null));
-        Assert.Throws<FolderPlacementException>(() => _library.Folders.Save(new() { Name = "Hluboko", Parent = Id(3) }));
+        Assert.True(tree.CanMove(Id(last), null));
+        Assert.Throws<FolderPlacementException>(() => _library.Folders.Save(new() { Name = "Hluboko", Parent = Id(last) }));
         Assert.Throws<FolderPlacementException>(() => _library.Move(_library.Folders.Find(Id(1))!, Id(2)));
+        Assert.Throws<FolderPlacementException>(() => _library.Move(_library.Folders.Find(Id(1))!, Id(21)));
         Assert.Throws<FolderPlacementException>(() => _library.Place(_library.Folders.Find(Id(1))!, Id(2), before: null));
-        Assert.Equal(5, _library.Folders.Folders.Count);
+        Assert.Equal(last + 2, _library.Folders.Folders.Count);
+    }
+
+    /// <summary>2000 připojení a 500 složek v osmi úrovních. Měří se proti jednomu sestavení stromu, takže na rychlosti počítače
+    /// nezáleží: na co se seznam ptá u každého řádku, to musí být i pro všechny řádky dohromady zlomek.</summary>
+    [Fact]
+    public void ABigLibraryIsFast()
+    {
+        var random = new Random(7);
+        List<Folder> folders = [.. Enumerable.Range(1, 500).Select(number => new Folder { Id = Id(number), Name = $"Složka {number}", Parent = number > 20 ? Id(random.Next(Math.Max(1, number - 60), number)) : null })];
+        List<ConnectionProfile> profiles = [.. Enumerable.Range(1, 2000).Select(number => new ConnectionProfile { Id = Id(1000 + number), Name = $"Server {number}", Host = $"s{number}.example", Folder = Id(random.Next(1, 521)) })];
+        var tree = new LibraryTree(folders, profiles);
+        Assert.Equal((500, 8, 2000), (tree.AllFolders.Count(), tree.AllFolders.Max(node => node.Level), tree.Profiles.Count + tree.Folders.Sum(node => node.TotalCount)));
+        (string Name, double Limit, Func<bool> Work)[] works =
+        [
+            ("sestavení", 1, () => (tree = new(folders, profiles)).Folders.Count > 0),
+            ("složky", 0.04, () => folders.TrueForAll(folder => tree.Find(folder.Id) is { Level: > 0, TotalCount: >= 0 })),
+            ("připojení", 0.3, () => profiles.Count(profile => tree.FolderOf(profile) is not null) > 1000),
+            ("seznam", 0.5, () => tree.AllFolders.Count() == 500),
+            ("kam přesunout", 10, () => tree.AllFolders.Count(node => tree.CanMove(Id(1), node.Folder.Id)) is > 0 and < 500),
+            ("hledání", 60, () => tree.Search("server slozka").Count > 1000),
+            ("přesun", 3, () => tree.Moving(folders[499], null).Count == 1),
+        ];
+        var best = new TimeSpan[works.Length];
+        Array.Fill(best, TimeSpan.MaxValue);
+        // Všechno se střídá a platí nejlepší pokus, ostatní mohl zdržet jiný program nebo překlad kódu za běhu.
+        for (var round = 0; round < 40; round++)
+            for (var index = 0; index < works.Length; index++)
+            {
+                var clock = System.Diagnostics.Stopwatch.StartNew();
+                var isRight = works[index].Work();
+                clock.Stop();
+                Assert.True(isRight, works[index].Name);
+                if (clock.Elapsed < best[index]) best[index] = clock.Elapsed;
+            }
+        var ratios = works.Select((work, index) => (work.Name, work.Limit, Ratio: best[index] / best[0])).ToList();
+        var seen = $"Velký strom: sestavení {best[0].TotalMilliseconds:F2} ms, násobky {string.Join(", ", ratios.Skip(1).Select(work => $"{work.Name} {work.Ratio:F4} (mez {work.Limit})"))}";
+        _output.WriteLine(seen);
+        Assert.True(ratios.TrueForAll(work => work.Ratio <= work.Limit), seen);
     }
 
     /// <summary>Ze dvou zařízení naráz může vzniknout cokoli. Přejmenovat to jde dál a ven z toho vede každý povolený přesun.</summary>
@@ -284,7 +341,8 @@ public sealed class LibraryTests : IDisposable
     public void PlacingAFolderNeverMovesTheOthers()
     {
         var number = 0;
-        foreach (var item in JsonNode.Parse(File.ReadAllText(Fixture.Path("testing", "export", "tree-cases.json")))!["cases"]!.AsArray().Take(90))
+        // Pojmenované případy jsou na začátku a hluboké jsou mezi nimi. Každé umístění zapisuje na disk, proto ne všechny.
+        foreach (var item in JsonNode.Parse(File.ReadAllText(Fixture.Path("testing", "export", "tree-cases.json")))!["cases"]!.AsArray().Take(50))
         {
             List<Folder> folders = [.. item!["folders"]!.AsArray().Select(folder => new Folder
             {

@@ -20,6 +20,26 @@ final class AppModel {
     let lock: AppLock
     #if os(iOS)
     let windows = AppWindows()
+    #else
+    /// Kde jsou otevřené relace a soubory vidět. Vlastní je aplikace, o spojení tohle neříká nic.
+    private(set) var tabs = SessionTabs() { didSet { quiet = [] } }
+    /// Obsah, který se ukázal nebo vyměnil, aniž by do něj uživatel chtěl psát: šipkou ve stromu nebo po změně z jiného zařízení.
+    /// Klávesy nikomu nevezme. Platí do další změny záložek, tu už udělal uživatel.
+    @ObservationIgnored private(set) var quiet: Set<SessionTab> = []
+    /// Rušení zakrytí zavřených relací, na které konec aplikace ještě počká.
+    @ObservationIgnored private var releasedCurtains: Set<Task<Void, Never>> = []
+    @ObservationIgnored let tabWindows = TabWindows()
+    /// Hlavní okno. Zavřené SwiftUI dál překresluje, obsah záložky ale smí ukázat jen tohle.
+    private(set) var mainWindow: ObjectIdentifier?
+    /// Na co se hlavní okno ptá, než něco zavře.
+    var closingQuestion: ClosingQuestion?
+
+    enum ClosingQuestion: Hashable {
+        /// Přenos v záložce ještě běží.
+        case tab(SessionTab)
+        /// Kolik připojení skončí s oknem.
+        case window(Int)
+    }
     #endif
     /// Chyba, která nepatří žádnému otevřenému oknu. Seznam ji ukáže, až bude mít volno, a pak ji odtud smaže.
     var errorMessage: String?
@@ -99,6 +119,10 @@ final class AppModel {
         #if os(iOS)
         windows.onClose = { [weak self] in self?.closeSession($0) }
         keepAwake()
+        #else
+        tabWindows.onClose = { [weak self] tab in if let self, tabs.place(of: tab) == .window { close(tab) } }
+        tabWindows.onMainClose = { [weak self] in self?.closeTabs() }
+        tabWindows.allowsClosingMain = { [weak self] in self?.allowsClosingMain() ?? true }
         #endif
         sync.start()
         reloadKeys()
@@ -121,7 +145,12 @@ final class AppModel {
     }
 
     /// Složky a připojení, jak se mají ukázat.
-    var tree: ConnectionTree { library.tree }
+    var tree: ConnectionTree {
+        #if DEBUG
+        TestSupport.treeBuilds += 1
+        #endif
+        return library.tree
+    }
 
     /// Relace pro profil: běžící, nebo nová.
     func session(for id: UUID) -> (any RemoteConnection)? {
@@ -164,6 +193,10 @@ final class AppModel {
             ? TerminalModel(profile: profile, services: services)
             : SessionModel(profile: profile, services: services, pasteboard: pasteboard)
         session.setInputBlocked(lock.isLocked)
+        #if os(macOS)
+        // Může začít i za jinou záložkou. Ukáže ji až její plocha.
+        (session as? SessionModel)?.setShown(false)
+        #endif
         sessions[profile.id] = session
         return session
     }
@@ -182,7 +215,11 @@ final class AppModel {
         }
     }
 
+    /// Ukončí relaci. Obrazovky ji jen ukazují, ty to samy nedělají.
     func closeSession(_ id: UUID) {
+        #if os(macOS)
+        forget(.session(id))
+        #endif
         guard let session = sessions.removeValue(forKey: id) else { return }
         #if os(iOS)
         windows.closed(id)
@@ -191,6 +228,16 @@ final class AppModel {
         if let warning = (session as? SessionModel)?.curtainWarning { errorMessage = warning }
         // Heslo zadané až po smazání připojení by v Klíčence zůstalo navždy. Rychlé připojení tam žádné nemá.
         if profiles[id] == nil, !session.isTemporary { try? secrets.deleteAll(for: id) }
+        #if os(macOS)
+        // Hned, ne až v úloze: po zavření posledního okna může aplikace skončit dřív, než na ni dojde.
+        if let release = (session as? SessionModel)?.releaseCurtain() {
+            releasedCurtains.insert(release)
+            Task {
+                await release.value
+                releasedCurtains.remove(release)
+            }
+        }
+        #endif
         Task { await session.close() }
     }
 
@@ -199,14 +246,161 @@ final class AppModel {
     #if os(macOS)
     /// Mac nesmí zůstat zakrytý po aplikaci, která už neběží. Systém na její konec čeká, hlavní vlákno tu smí chvíli stát.
     private func releaseCurtains() {
-        let releases = sessions.values.compactMap { ($0 as? SessionModel)?.curtainRelease }
+        let releases = releasedCurtains.union(sessions.values.compactMap { ($0 as? SessionModel)?.releaseCurtain() })
         guard !releases.isEmpty else { return }
         let isDone = DispatchSemaphore(value: 0)
         Task.detached {
-            await withTaskGroup { group in for release in releases { group.addTask { await release() } } }
+            await withTaskGroup { group in for release in releases { group.addTask { await release.value } } }
             isDone.signal()
         }
         _ = isDone.wait(timeout: .now() + 2)
+    }
+
+    // MARK: - Záložky a okna
+
+    /// Ukáže relaci nebo soubory. Co už je otevřené, tam taky zůstane, jen se na to přepne. Připojit se musí zvlášť.
+    /// - Parameter place: Kam patří nové. Nil je podle volby v Nastavení.
+    func show(_ tab: SessionTab, in place: SessionTabs.Place? = nil) {
+        switch tabs.open(tab, in: place ?? OpeningPlace.chosen(defaults)) {
+        case .window: tabWindows.open(tab)
+        case .tab:
+            lockScreen?.openLibrary()
+            giveKeys(to: tab)
+        }
+    }
+
+    /// Uživatel chce psát do obsahu záložky nebo okna. Nově ukázaný si klávesy vezme sám, tenhle už vidět být mohl.
+    func giveKeys(to tab: SessionTab) {
+        quiet.remove(tab)
+        switch tab {
+        case .session(let id): sessions[id]?.takeFocus()
+        case .files(let id): files[id]?.wantsKeys = true
+        case .macFiles: break
+        }
+    }
+
+    func becameMain(_ window: NSWindow) {
+        tabWindows.main = window
+        if mainWindow != ObjectIdentifier(window) { mainWindow = ObjectIdentifier(window) }
+    }
+
+    /// Zavře záložku na přání uživatele. Na rozdělaný přenos se napřed zeptá.
+    func requestClose(_ tab: SessionTab) { if endingTransfers(with: tab)?.transfers.isActive == true { closingQuestion = .tab(tab) } else { close(tab) } }
+
+    /// Připojení, která by zavření hlavního okna odpojilo.
+    var connectionsInTabs: Int {
+        Set(tabs.docked.filter { tab in
+            if endingTransfers(with: tab)?.transfers.isActive == true { return true }
+            return switch tab {
+            case .session(let id): sessions[id]?.isBusy == true
+            case .files(let id): files[id]?.isBusy == true
+            // Spojení patří relaci, ta může mít vlastní okno.
+            case .macFiles: false
+            }
+        }.map(\.connection)).count
+    }
+
+    /// Jestli se hlavní okno smí zavřít hned. Když by to něco odpojilo, zeptá se.
+    func allowsClosingMain() -> Bool {
+        let count = connectionsInTabs
+        if count > 0 { closingQuestion = .window(count) }
+        return count == 0
+    }
+
+    /// Přenosy v záložkách, které ještě běží.
+    var transfersInTabs: [EndingTransfers] { tabs.docked.compactMap(endingTransfers).filter(\.transfers.isActive) }
+
+    /// Připojení, jak ho záložka a strom ukážou. Rychlé připojení v seznamu není.
+    func profile(of tab: SessionTab) -> ConnectionProfile? { profiles[tab.connection] ?? sessions[tab.connection]?.profile ?? files[tab.connection]?.profile }
+
+    func status(of tab: SessionTab) -> TabStatus {
+        switch tab {
+        case .session(let id): sessions[id]?.status ?? .idle
+        case .files(let id): files[id]?.status ?? .idle
+        case .macFiles(let id):
+            (sessions[id] as? SessionModel).map { $0.macFiles.transfers.conflict != nil || $0.macFiles.notice != nil ? .asking : $0.status } ?? .idle
+        }
+    }
+
+    /// Stav uloženého připojení: jeho relace, a když neběží, tak soubory. Nil, když není otevřené.
+    func status(of connection: UUID) -> TabStatus? {
+        let open = [sessions[connection]?.status, files[connection]?.status].compactMap { $0 }
+        return open.first { ![.idle, .ended, .failed].contains($0) } ?? open.first
+    }
+
+    /// Přepne na záložku připojení. Ze dvou záložek téhož připojení nechá tu, která už vidět je.
+    /// - Parameter takesKeys: Dá jí i klávesy.
+    /// - Returns: False, když žádnou záložku nemá.
+    func selectTab(of connection: UUID, takesKeys: Bool = true) -> Bool {
+        guard let tab = [tabs.active, .session(connection), .files(connection), .macFiles(connection)].compactMap({ $0 })
+            .first(where: { $0.connection == connection && tabs.place(of: $0) == .tab }) else { return false }
+        guard takesKeys else {
+            if tabs.active != tab {
+                select(tab)
+                quiet = [tab]
+            }
+            return true
+        }
+        choose(tab)
+        return true
+    }
+
+    /// Zavře záložku nebo okno i s tím, co v něm běží. Jestli se má na rozdělané přenosy napřed zeptat, řekne `endingTransfers`.
+    func close(_ tab: SessionTab) {
+        switch tab {
+        case .session(let id): closeSession(id)
+        case .files(let id): closeFiles(id)
+        // Relaci nechá běžet.
+        case .macFiles(let id):
+            forget(tab)
+            guard let files = (sessions[id] as? SessionModel)?.macFiles else { return }
+            files.transfers.cancelAll()
+            files.clearForm()
+        }
+    }
+
+    /// Hlavní okno se zavřelo. Vlastní okna běží dál.
+    func closeTabs() {
+        // Napřed Přehled, ať se žádná další mezitím neukáže.
+        tabs.select(nil)
+        for tab in tabs.docked { close(tab) }
+    }
+
+    private func forget(_ tab: SessionTab) { for closed in tabs.close(tab) { tabWindows.release(closed) } }
+
+    /// Přesune záložku do vlastního okna. Spojení, obraz i obsah terminálu zůstanou.
+    func detach(_ tab: SessionTab) {
+        tabs.detach(tab)
+        if tabs.place(of: tab) == .window { tabWindows.open(tab) }
+    }
+
+    /// Vrátí obsah okna mezi záložky. Okno se zavře samo.
+    func attach(_ tab: SessionTab) {
+        tabs.attach(tab)
+        guard tabs.place(of: tab) == .tab else { return }
+        tabWindows.release(tab)
+        lockScreen?.openLibrary()
+    }
+
+    /// Přepne na záložku, nil je Přehled.
+    func select(_ tab: SessionTab?) { if tabs.active != tab { tabs.select(tab) } }
+    /// Totéž, když na ni uživatel ukázal: dostane i klávesy. Vidět už být mohla, třeba po šipce ve stromu.
+    func choose(_ tab: SessionTab?) {
+        select(tab)
+        if let tab { giveKeys(to: tab) }
+    }
+    func selectNextTab(forward: Bool = true) { tabs.selectNext(forward: forward) }
+    func drag(_ tab: SessionTab, to x: Double, centers: [SessionTab: Double]) { tabs.drag(tab, to: x, centers: centers) }
+    /// Přesune záložku před jinou, nil je na konec.
+    func move(_ tab: SessionTab, before next: SessionTab?) { tabs.move(tab, before: next) }
+
+    /// Přenosy, které by zavření ukončilo. Nil, když u toho žádné nejsou.
+    func endingTransfers(with tab: SessionTab) -> EndingTransfers? {
+        switch tab {
+        case .files(let id): files[id].map { EndingTransfers(transfers: $0.transfers, toMac: false) }
+        // Zavření souborů Macu relaci nechá, ale přenosy zruší taky.
+        case .session(let id), .macFiles(let id): (sessions[id] as? SessionModel).map { EndingTransfers(transfers: $0.macFiles.transfers, toMac: true) }
+        }
     }
     #endif
 
@@ -233,6 +427,9 @@ final class AppModel {
 
     /// Ukončí i rozdělané přenosy.
     func closeFiles(_ id: UUID) {
+        #if os(macOS)
+        forget(.files(id))
+        #endif
         guard let model = files.removeValue(forKey: id) else { return }
         // Heslo zadané až po smazání připojení by v Klíčence zůstalo navždy.
         if profiles[id] == nil, !model.isTemporary { try? secrets.deleteAll(for: id) }
@@ -249,6 +446,7 @@ final class AppModel {
     func leftFiles(_ id: UUID) {
         shownFiles.remove(id)
         guard let model = files[id] else { return }
+        model.selection = []
         Task {
             while files[id] === model, model.phase == .connected, model.transfers.isActive {
                 try? await Task.sleep(for: .seconds(1))
@@ -302,7 +500,7 @@ final class AppModel {
     func save(_ profile: ConnectionProfile, editedFrom original: ConnectionProfile? = nil) throws {
         try library.save(profile, editedFrom: original)
         // Okno má hned ukázat i nový název.
-        if sessions[profile.id]?.isBusy == false { _ = session(for: profile.id) }
+        if sessions[profile.id]?.isBusy == false { renewSession(profile.id) }
     }
 
     /// Okna s nepřipojenou relací, která by se teď připojila jinak, přejdou na nové údaje. Běžící relace se nechá být. Kvůli
@@ -312,9 +510,22 @@ final class AppModel {
         for id in changed {
             guard let profile = profiles[id], let session = sessions[id], !session.isBusy,
                   !session.profile.connects(like: profile) || session.access != library.access(for: profile) else { continue }
-            _ = self.session(for: id)
+            renewSession(id)
         }
-        for id in changed where files[id] != nil { _ = files(for: id) }
+        for id in changed where files[id] != nil {
+            #if os(macOS)
+            quiet.insert(.files(id))
+            #endif
+            _ = files(for: id)
+        }
+    }
+
+    /// Nová relace na místě staré. Kdo zrovna píše jinde v okně, třeba v hledání, píše dál.
+    private func renewSession(_ id: UUID) {
+        #if os(macOS)
+        quiet.insert(.session(id))
+        #endif
+        _ = session(for: id)
     }
 
     /// Kopie připojení pro editor. Uloží ji až `save(copy:of:)`.

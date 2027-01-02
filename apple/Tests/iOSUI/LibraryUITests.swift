@@ -752,7 +752,7 @@ final class LibraryUITests: XCTestCase {
         XCTAssertTrue(waitFor { self.value(of: self.folder("Zkušební")).hasSuffix("úroveň 3") }, value(of: folder("Zkušební")))
         folder("Zkušební").press(forDuration: 1.2)
         XCTAssertTrue(app.buttons["Upravit složku"].waitForExistence(timeout: 5))
-        XCTAssertFalse(app.buttons["Nová podsložka…"].exists, "čtvrtá úroveň není")
+        XCTAssertTrue(app.buttons["Nová podsložka…"].exists, "třetí úroveň není poslední")
         snapshot("nabídka složky")
         app.buttons["Upravit složku"].firstMatch.tap()
         app.buttons["Zrušit"].firstMatch.tap()
@@ -781,6 +781,33 @@ final class LibraryUITests: XCTestCase {
         app.buttons["Nejvyšší úroveň"].firstMatch.tap()
         app.buttons["Uložit"].tap()
         XCTAssertTrue(waitFor { self.folder("Zkušební").exists && !self.value(of: self.folder("Zkušební")).contains("úroveň") })
+    }
+
+    /// Složky jdou vnořit do osmi úrovní a i na poslední zbude místo na název.
+    func testDeepFolders() throws {
+        let data = try separateData()
+        var parent: String?
+        for level in 1...8 { parent = try seedFolder(data, "Úroveň \(level)", parent: parent) }
+        try seed(data, name: "Alfa", host: "alfa.example", folder: parent)
+        launch()
+        XCTAssertTrue(folder("Úroveň 1").waitForExistence(timeout: 10))
+        for _ in 0..<4 where !(text("Alfa").exists && text("Alfa").isHittable) { app.swipeUp() }
+        XCTAssertTrue(value(of: folder("Úroveň 8")).hasSuffix("úroveň 8"), value(of: folder("Úroveň 8")))
+        // Čtvrtá úroveň je odsazená normálně, další už jen o kousek.
+        XCTAssertLessThan(text("Alfa").frame.minX, app.frame.width * 0.55)
+        snapshot("osm úrovní")
+        folder("Úroveň 7").press(forDuration: 1.2)
+        XCTAssertTrue(app.buttons["Nová podsložka…"].waitForExistence(timeout: 5))
+        app.buttons["Upravit složku"].firstMatch.tap()
+        app.buttons["Zrušit"].firstMatch.tap()
+        folder("Úroveň 8").press(forDuration: 1.2)
+        XCTAssertTrue(app.buttons["Upravit složku"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Nová podsložka…"].exists, "devátá úroveň není")
+        app.buttons["Upravit složku"].firstMatch.tap()
+        app.buttons["Zrušit"].firstMatch.tap()
+        // Z poslední úrovně ven a zpátky.
+        move(text("Alfa"), to: "Úroveň 1")
+        XCTAssertTrue(waitFor { self.text("Alfa").frame.minX < self.app.frame.width * 0.35 })
     }
 
     // MARK: - Hledání, rychlé připojení a web
@@ -1513,9 +1540,18 @@ final class LibraryUITests: XCTestCase {
         snapshot("největší písmo: oblíbené")
         app.swipeUp()
         snapshot("největší písmo: vnořené")
-        let row = app.staticTexts["Alfa"].firstMatch
-        for _ in 0..<3 where !row.isHittable { app.swipeDown() }
         // Podržení seznam, který ještě dojíždí, jen zastaví.
+        sleep(1)
+        // Alfa z Oblíbených je teď pod horní lištou, kam prst nedosáhne, i když ji XCTest za dostupnou považuje. Podržení by tam
+        // jen vrátilo seznam nahoru.
+        let edit = app.buttons["Upravit"].firstMatch, rows = app.staticTexts.matching(NSPredicate(format: "label == 'Alfa'"))
+        rows.element(boundBy: rows.count - 1).press(forDuration: 1.2)
+        XCTAssertTrue(edit.waitForExistence(timeout: 5), "nabídka vnořeného řádku")
+        snapshot("největší písmo: nabídka")
+        edit.tap()
+        XCTAssertTrue(app.textFields["Název"].waitForExistence(timeout: 5))
+        app.buttons["Zrušit"].firstMatch.tap()
+        for _ in 0..<2 { app.swipeDown() }
         sleep(1)
         choose("Upravit", of: "Alfa")
         XCTAssertTrue(app.textFields["Název"].waitForExistence(timeout: 5))

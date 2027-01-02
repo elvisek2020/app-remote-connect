@@ -181,7 +181,7 @@ struct ImportTests {
         #expect(stores.secrets.credentials(for: id(301), kind: .login) == Credentials(username: "FIRMA\\jana", password: "společné heslo ž", server: ""))
         #expect(stores.secrets.credentials(for: id(304), kind: .login) == nil && stores.secrets.credentials(for: id(402), kind: .ssh)?.password == "heslo k novému tunelu")
         let tree = stores.target.tree
-        #expect(tree.folders(in: id(102)).map(\.id) == [id(104), id(103), id(105)] && Set(tree.folders(in: id(103)).map(\.id)) == [id(106), id(107)])
+        #expect(tree.folders(in: id(102)).map(\.id) == [id(104), id(103), id(105)] && tree.folders(in: id(103)).map(\.id) == [id(106)] && tree.folders(in: id(106)).map(\.id) == [id(107)])
         #expect(tree.parent(of: id(108)) == nil && tree.parent(of: id(109)) == id(108) && tree.profiles(in: id(107)).map(\.id) == [id(8), id(7)])
 
         // Tam a zpátky se nic neztratí.

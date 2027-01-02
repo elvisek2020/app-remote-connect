@@ -33,6 +33,9 @@ public partial class LibraryWindow
     /// <summary>Nad kterou složkou myš stojí a odkdy.</summary>
     private (Guid Folder, DateTime Since)? _hovered;
 
+    /// <summary>Kde na řádku začíná ikona, takže je z čáry vidět, na kterou úroveň položka spadne.</summary>
+    private double IndentOf(object row) => 8 + (row is HeaderRow header ? header.Depth : ((ProfileRow)row).Depth) * List.Step;
+
     private void OnListPressed(object sender, MouseButtonEventArgs e)
     {
         var row = e.OriginalSource is DependencyObject source && ItemsControl.ContainerFromElement(List, source) is ListBoxItem item ? item.DataContext : null;
@@ -184,11 +187,13 @@ public partial class LibraryWindow
     private Spot? SpotAt(int index, double part) => (_dragged, Rows[index]) switch
     {
         (ProfileRow, HeaderRow { Kind: SectionKind.Favorites } or ProfileRow { IsInFavorites: true }) => IntoFavorites(),
-        (ProfileRow, HeaderRow header) => Into(header.Folder?.Id, index),
+        (ProfileRow, HeaderRow { Folder.Id: var folder }) => Into(folder, index),
+        (ProfileRow, EmptyRow { Folder: var folder }) => Into(folder, index),
         (ProfileRow dragged, ProfileRow target) => Beside(dragged, target, index, isBelow: part >= 0.5),
         (HeaderRow, HeaderRow { Kind: SectionKind.Folder } header) => At(header, index, part),
         (HeaderRow, ProfileRow { IsInFavorites: false, Folder: { } folder }) => FolderInto(folder),
-        (HeaderRow, HeaderRow { Kind: SectionKind.Rest } or ProfileRow { IsInFavorites: false }) => TopLevelEnd(),
+        (HeaderRow, EmptyRow { Folder: var folder }) => FolderInto(folder),
+        (HeaderRow, ProfileRow { IsInFavorites: false }) => TopLevelEnd(),
         _ => null,
     };
 
@@ -215,14 +220,14 @@ public partial class LibraryWindow
     private Spot? Beside(ProfileRow dragged, ProfileRow target, int index, bool isBelow)
     {
         if (!App.Current.Library.Tree.CanPlace(dragged.Profile, target.Profile, isBelow, out var before)) return null;
-        return new(index, isBelow, target.Indent.Left, isBelow ? $"Za {target.Title}" : $"Před {target.Title}", () => App.Current.Library.Place(dragged.Profile, target.Folder, before));
+        return new(index, isBelow, IndentOf(target), isBelow ? $"Za {target.Title}" : $"Před {target.Title}", () => App.Current.Library.Place(dragged.Profile, target.Folder, before));
     }
 
     // Složky
 
     private Folder DraggedFolder => ((HeaderRow)_dragged!).Folder!;
 
-    private static Spot TooDeep => new(0, null, 0, $"Složky mají nejvýš {LibraryTree.DeepestLevel} úrovně", null);
+    private static Spot TooDeep => new(0, null, 0, $"Složky mají nejvýš {LibraryTree.DeepestLevel} úrovní", null);
 
     /// <summary>Jestli je cíl uvnitř přetahované složky.</summary>
     private bool IsInside(LibraryTree tree, Guid folder)
@@ -239,10 +244,8 @@ public partial class LibraryWindow
         var folder = target.Folder!;
         if (folder.Id == DraggedFolder.Id) return null;
         var fitsInto = tree.CanMove(DraggedFolder.Id, folder.Id);
-        // Pod rozbalenou složkou je její obsah, takže „za ni“ tam nejde ukázat.
-        var hasContent = target.IsExpanded && index + 1 < Rows.Count && Rows[index + 1] is ProfileRow { Folder: { } inside } && inside == folder.Id
-            || target.IsExpanded && tree.FoldersIn(folder.Id).Count > 0;
-        var (above, below) = fitsInto ? (0.25, hasContent ? 2 : 0.75) : (0.5, hasContent ? 2 : 0.5);
+        // Pod rozbalenou složkou je její obsah, i kdyby to byl jen řádek „Prázdná složka“, takže „za ni“ tam nejde ukázat.
+        var (above, below) = fitsInto ? (0.25, target.IsExpanded ? 2 : 0.75) : (0.5, target.IsExpanded ? 2 : 0.5);
         if (part < above || part >= below)
         {
             if (!CanBeIn(tree, target.Parent)) return IsInside(tree, folder.Id) ? null : TooDeep;
@@ -251,7 +254,7 @@ public partial class LibraryWindow
             var next = siblings.IndexOf(folder.Id) + 1;
             var before = !isBelow ? folder.Id : next < siblings.Count ? siblings[next] : (Guid?)null;
             var dragged = DraggedFolder;
-            return new(index, isBelow, target.Indent.Left, isBelow ? $"Za složku {folder.Name}" : $"Před složku {folder.Name}", () => App.Current.Library.Place(dragged, target.Parent, before));
+            return new(index, isBelow, IndentOf(target), isBelow ? $"Za složku {folder.Name}" : $"Před složku {folder.Name}", () => App.Current.Library.Place(dragged, target.Parent, before));
         }
         return FolderInto(folder.Id);
     }
@@ -272,7 +275,7 @@ public partial class LibraryWindow
     /// <summary>Za poslední složku nejvyšší úrovně, tedy nad připojení bez složky.</summary>
     private Spot? TopLevelEnd()
     {
-        var rest = Rows.FindIndex(row => row is HeaderRow { Kind: SectionKind.Rest });
+        var rest = Rows.FindIndex(row => row is ProfileRow { IsInFavorites: false, Folder: null });
         var dragged = DraggedFolder;
         return new(rest < 0 ? Rows.Count - 1 : rest, rest < 0, 0, ((HeaderRow)_dragged!).Parent is null ? "Na konec složek" : "Na nejvyšší úroveň", () => App.Current.Library.Place(dragged, null, null));
     }

@@ -19,6 +19,8 @@ struct FolderEditor: View {
     }
 
     var body: some View {
+        // Složek může být pět set a strom se pokaždé počítá znovu.
+        let tree = app.tree, shown = shownParent
         FormSheet(
             title: isNew ? "Nová složka" : "Upravit složku", isChanged: folder != original,
             cancel: { dismiss() }, confirm: .init(title: "Uložit", isEnabled: canSave, perform: save)
@@ -31,7 +33,7 @@ struct FolderEditor: View {
                 }
                 Picker(selection: parent) {
                     Text("Nejvyšší úroveň").tag(UUID?.none)
-                    FolderOptions(tree: app.tree, isOffered: isOffered)
+                    FolderOptions(tree: tree) { isOffered($0, in: tree, shown) }
                 } label: {
                     Text("Umístění")
                 } currentValueLabel: {
@@ -54,9 +56,8 @@ struct FolderEditor: View {
     }
 
     /// Kam se složka i s podsložkami vejde. Vybrané místo zůstává v nabídce, i kdyby se mezitím zaplnilo.
-    private func isOffered(_ other: ConnectionFolder) -> Bool {
-        let tree = app.tree
-        return other.id == shownParent || (isNew ? tree.canAddFolder(to: other.id) : tree.canMove(folder: folder.id, to: other.id))
+    private func isOffered(_ other: ConnectionFolder, in tree: ConnectionTree, _ shown: UUID?) -> Bool {
+        other.id == shown || (isNew ? tree.canAddFolder(to: other.id) : tree.canMove(folder: folder.id, to: other.id))
     }
 
     /// Kde se složka ukazuje. Odkaz na složku, která tu není, zůstane, dokud uživatel nevybere jinou.

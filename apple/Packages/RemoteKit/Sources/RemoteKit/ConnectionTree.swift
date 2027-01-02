@@ -25,14 +25,15 @@ extension ConnectionFolder: Sortable {}
 /// Data z jiných zařízení můžou mít cyklus, moc úrovní nebo odkaz na složku, která tu není. Zobrazení se s tím vyrovná všude
 /// stejně a soubory se kvůli tomu nemění.
 public struct ConnectionTree: Sendable {
-    public static let deepest = 3
+    /// Kolik úrovní složek se nejvýš ukáže.
+    public static let deepest = 8
     private static let step = 1024
 
     /// Složka s tím, co je přímo v ní.
     public struct Section: Identifiable, Sendable {
         /// Nil jsou připojení bez složky.
         public let folder: ConnectionFolder?
-        /// 1 až 3.
+        /// 1 až `deepest`.
         public let level: Int
         public let profiles: [ConnectionProfile]
         /// Kolik připojení je v ní i v podsložkách.
@@ -46,6 +47,12 @@ public struct ConnectionTree: Sendable {
     private let parents: [UUID: UUID]
     private let subfolders: [UUID?: [UUID]]
     private let contents: [UUID?: [UUID]]
+    /// Všechny složky odshora dolů.
+    private let ordered: [UUID]
+    /// Úroveň složky a kolik připojení je v ní i v podsložkách. Seznam se na obojí ptá u každého řádku.
+    private let levels: [UUID: Int], counts: [UUID: Int]
+    /// Kolikátá položka je mezi sousedy. Jestli jde posunout, se seznam ptá taky u každého řádku.
+    private let folderPositions: [UUID: Int], profilePositions: [UUID: Int]
 
     /// - Parameters: Složky a připojení podle názvu, jak je drží úložiště.
     init(folders: [ConnectionFolder], profiles: [ConnectionProfile]) {
@@ -53,13 +60,32 @@ public struct ConnectionTree: Sendable {
         self.profiles = Dictionary(uniqueKeysWithValues: profiles.map { ($0.id, $0) })
         let known = self.folders, parents = Self.parents(folders)
         self.parents = parents
-        subfolders = Dictionary(grouping: folders) { parents[$0.id] }.mapValues { Self.sorted($0).map(\.id) }
-        contents = Dictionary(grouping: profiles) { $0.folder.flatMap { known[$0]?.id } }.mapValues { Self.sorted($0).map(\.id) }
+        let subfolders = Dictionary(grouping: folders) { parents[$0.id] }.mapValues { Self.sorted($0).map(\.id) }
+        let contents = Dictionary(grouping: profiles) { $0.folder.flatMap { known[$0]?.id } }.mapValues { Self.sorted($0).map(\.id) }
+        var ordered: [UUID] = [], levels: [UUID: Int] = [:], counts: [UUID: Int] = [:]
+        /// - Returns: Kolik připojení je v těchhle složkách.
+        func visit(_ folders: [UUID], _ level: Int) -> Int {
+            folders.reduce(0) { total, id in
+                ordered.append(id)
+                levels[id] = level
+                let count = visit(subfolders[id] ?? [], level + 1) + (contents[id]?.count ?? 0)
+                counts[id] = count
+                return total + count
+            }
+        }
+        _ = visit(subfolders[nil] ?? [], 1)
+        (self.subfolders, self.contents) = (subfolders, contents)
+        (self.ordered, self.levels, self.counts) = (ordered, levels, counts)
+        (folderPositions, profilePositions) = (Self.positions(subfolders), Self.positions(contents))
     }
 
     /// Nejdřív podle čísla, za nimi bez čísla. Shodu rozhodne název, podle kterého už seřazené jsou.
     private static func sorted<Item: Sortable>(_ items: [Item]) -> [Item] {
         items.enumerated().sorted { ($0.element.order ?? .max, $0.offset) < ($1.element.order ?? .max, $1.offset) }.map(\.element)
+    }
+
+    private static func positions(_ lists: [UUID?: [UUID]]) -> [UUID: Int] {
+        Dictionary(uniqueKeysWithValues: lists.values.flatMap { $0.enumerated().map { ($0.element, $0.offset) } })
     }
 
     private static func parents(_ folders: [ConnectionFolder]) -> [UUID: UUID] {
@@ -105,6 +131,10 @@ public struct ConnectionTree: Sendable {
 
     // MARK: - Zobrazení
 
+    /// Složka a připojení podle id. Na rozdíl od úložiště je nehledá mezi všemi, seznam se ptá u každého řádku.
+    public func folder(_ id: UUID) -> ConnectionFolder? { folders[id] }
+    public func profile(_ id: UUID) -> ConnectionProfile? { profiles[id] }
+
     /// Podsložky ve složce, nil je nejvyšší úroveň.
     public func folders(in folder: UUID?) -> [ConnectionFolder] { (subfolders[folder] ?? []).compactMap { folders[$0] } }
 
@@ -112,10 +142,7 @@ public struct ConnectionTree: Sendable {
     public func profiles(in folder: UUID?) -> [ConnectionProfile] { (contents[folder] ?? []).compactMap { profiles[$0] } }
 
     /// Všechny složky odshora dolů, podsložky hned za svou složkou.
-    public var allFolders: [ConnectionFolder] {
-        func inside(_ folder: UUID?) -> [ConnectionFolder] { folders(in: folder).flatMap { [$0] + inside($0.id) } }
-        return inside(nil)
-    }
+    public var allFolders: [ConnectionFolder] { ordered.compactMap { folders[$0] } }
 
     /// Celý seznam po složkách, i prázdných. Připojení bez složky jsou poslední a jejich oddíl chybí, když žádné není.
     public var sections: [Section] {
@@ -128,10 +155,18 @@ public struct ConnectionTree: Sendable {
     public var favorites: [ConnectionProfile] { ItemFiles.sorted(profiles.values.filter(\.isFavorite)) }
 
     /// Kolik připojení je ve složce i v podsložkách.
-    public func count(in folder: UUID) -> Int { (contents[folder]?.count ?? 0) + (subfolders[folder] ?? []).reduce(0) { $0 + count(in: $1) } }
+    public func count(in folder: UUID) -> Int { counts[folder] ?? 0 }
 
     /// Připojení ve složce i v podsložkách v pořadí, v jakém jsou v rozbaleném seznamu.
-    public func allProfiles(in folder: UUID) -> [ConnectionProfile] { folders(in: folder).flatMap { allProfiles(in: $0.id) } + profiles(in: folder) }
+    public func allProfiles(in folder: UUID) -> [ConnectionProfile] {
+        var all: [ConnectionProfile] = []
+        func add(_ folder: UUID) {
+            subfolders[folder]?.forEach(add)
+            all += profiles(in: folder)
+        }
+        add(folder)
+        return all
+    }
 
     /// Připojení ze všech složek, která mají každé slovo v názvu, v adrese nebo v názvu některé nadřazené složky. Jsou podle
     /// názvu, protože ruční pořadí platí jen uvnitř složky.
@@ -146,8 +181,8 @@ public struct ConnectionTree: Sendable {
         })
     }
 
-    /// 1 až 3.
-    public func level(of folder: UUID) -> Int { path(to: folder).count }
+    /// 1 až `deepest`, 0 u složky, která tu není.
+    public func level(of folder: UUID) -> Int { levels[folder] ?? 0 }
 
     /// Zobrazená nadřazená složka.
     public func parent(of folder: UUID) -> UUID? { parents[folder] }
@@ -201,12 +236,12 @@ public struct ConnectionTree: Sendable {
 
     /// Posun o jedno místo mezi sousedy.
     public func moving(profile id: UUID, up: Bool) -> [ConnectionProfile] {
-        guard let profile = profiles[id], let placement = neighbour(id, contents[folder(of: profile)?.id], up) else { return [] }
+        guard let profile = profiles[id], let placement = neighbour(profilePositions[id], contents[folder(of: profile)?.id], up) else { return [] }
         return moving(profile: id, placement)
     }
 
     public func canMove(profile id: UUID, up: Bool) -> Bool {
-        profiles[id].map { neighbour(id, contents[folder(of: $0)?.id], up) != nil } ?? false
+        profiles[id].map { neighbour(profilePositions[id], contents[folder(of: $0)?.id], up) != nil } ?? false
     }
 
     /// Zruší ruční pořadí připojení ve složce.
@@ -236,11 +271,11 @@ public struct ConnectionTree: Sendable {
     }
 
     public func moving(folder id: UUID, up: Bool) -> [ConnectionFolder] {
-        guard let placement = neighbour(id, subfolders[parents[id]], up) else { return [] }
+        guard let placement = neighbour(folderPositions[id], subfolders[parents[id]], up) else { return [] }
         return moving(folder: id, placement) ?? []
     }
 
-    public func canMove(folder id: UUID, up: Bool) -> Bool { neighbour(id, subfolders[parents[id]], up) != nil }
+    public func canMove(folder id: UUID, up: Bool) -> Bool { neighbour(folderPositions[id], subfolders[parents[id]], up) != nil }
 
     /// Zruší ruční pořadí podsložek, nil jsou složky na nejvyšší úrovni.
     public func sortingFolders(in parent: UUID?) -> [ConnectionFolder] { Self.unordered(folders(in: parent)) }
@@ -278,8 +313,8 @@ public struct ConnectionTree: Sendable {
 
     // MARK: - Pořadí
 
-    private func neighbour(_ id: UUID, _ siblings: [UUID]?, _ up: Bool) -> Placement? {
-        guard let siblings, let index = siblings.firstIndex(of: id) else { return nil }
+    private func neighbour(_ index: Int?, _ siblings: [UUID]?, _ up: Bool) -> Placement? {
+        guard let siblings, let index else { return nil }
         if up { return index > 0 ? .before(siblings[index - 1]) : nil }
         return index + 1 < siblings.count ? .after(siblings[index + 1]) : nil
     }

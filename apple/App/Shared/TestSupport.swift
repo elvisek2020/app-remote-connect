@@ -44,9 +44,18 @@ enum TestSupport {
     /// Kde v okně je řádek seznamu, pro zkoušku tažení a klepání. Seznamů může být otevřených víc.
     static func rowFrame(_ row: ListRow, in window: NSWindow) -> CGRect? { rowFrames.values.lazy.compactMap { $0(row, window) }.first }
     static var rowFrames: [ObjectIdentifier: (ListRow, NSWindow) -> CGRect?] = [:]
+    /// Co se v seznamu v tomhle okně začalo táhnout.
+    static func draggedRow(in window: NSWindow) -> UUID? { draggedRows.values.lazy.compactMap { $0(window) }.first }
+    static var draggedRows: [ObjectIdentifier: (NSWindow) -> UUID?] = [:]
+    /// Zastoupí celou obrazovku, objekt je Bool. Opravdová by zakryla displej a podvržené oznámení systému rozhodí okno.
+    static let fullScreen = Notification.Name("cz.elvisek.remoteapps.test.fullScreen")
+    /// Kde v hlavním okně jsou záložky.
+    static var tabFrames: [SessionTab: CGRect] = [:]
     #endif
-    /// Co se v seznamu začalo táhnout.
-    static var draggedRow: () -> UUID? = { nil }
+    /// Kolikrát se sestavil strom. S velkým seznamem trvá dlouho, řádky si ho samy brát nesmí.
+    static var treeBuilds = 0
+    /// Na kolika místech je vidět upozornění na poškozené soubory.
+    static var shownWarnings = 0
     /// Vybraný řádek na Macu.
     static var selectedRow: ListRow?
     /// Zastoupí otevření připojení, aby zkouška klepání nikam nevolala.

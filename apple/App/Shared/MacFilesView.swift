@@ -7,8 +7,6 @@ struct MacFilesView: View {
     let session: SessionModel
     /// Na iPhonu a iPadu zavře obrazovku.
     var close: (() -> Void)?
-    @State private var folder = MacFiles.standardFolder
-    @State private var path = ""
     @State private var picks = false
     @State private var picksFolder = false
 
@@ -16,11 +14,13 @@ struct MacFilesView: View {
     private var canTransfer: Bool { session.phase == .connected && files.obstacle == nil }
 
     var body: some View {
+        @Bindable var files = files
+        let folder = files.folder, path = files.path
         VStack(spacing: 0) {
             Form {
                 if let obstacle = files.obstacle { Text(obstacle).foregroundStyle(.secondary) }
                 Section {
-                    LabeledField("Složka na Macu", text: $folder, prompt: MacFiles.standardFolder).plainInput()
+                    LabeledField("Složka na Macu", text: $files.folder, prompt: MacFiles.standardFolder).plainInput()
                     Button("Vybrat soubory…", systemImage: "square.and.arrow.up") { (picksFolder, picks) = (false, true) }
                         .disabled(!canTransfer || MacFiles.problem(folder: folder) != nil)
                 } header: {
@@ -29,7 +29,7 @@ struct MacFilesView: View {
                     Text(MacFiles.problem(folder: folder) ?? Self.uploadAdvice)
                 }
                 Section {
-                    LabeledField("Cesta k souboru", text: $path, prompt: "/Users/jana/Documents/zprava.pdf").plainInput()
+                    LabeledField("Cesta k souboru", text: $files.path, prompt: "/Users/jana/Documents/zprava.pdf").plainInput()
                     Button("Stáhnout…", systemImage: "square.and.arrow.down") { (picksFolder, picks) = (true, true) }
                         .disabled(!canTransfer || MacFiles.problem(file: path) != nil)
                 } header: {

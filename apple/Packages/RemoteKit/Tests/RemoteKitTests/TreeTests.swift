@@ -6,6 +6,11 @@ private func makeTree(_ folders: [ConnectionFolder], _ profiles: [ConnectionProf
     ConnectionTree(folders: ItemFiles.sorted(folders), profiles: ItemFiles.sorted(profiles))
 }
 
+/// Složky vnořené jedna do druhé, `Fixture.id(1)` je nahoře.
+private func chain(_ length: Int) -> [ConnectionFolder] {
+    (1...length).map { ConnectionFolder(id: Fixture.id($0), name: "\($0)", parent: $0 > 1 ? Fixture.id($0 - 1) : nil) }
+}
+
 /// Uloží změny ze stromu, jak to dělá aplikace.
 private func applying<Item: StoredItem>(_ changed: [Item], to items: [Item]) -> [Item] {
     items.map { item in changed.first { $0.id == item.id } ?? item } + changed.filter { item in !items.contains { $0.id == item.id } }
@@ -28,7 +33,7 @@ struct ConnectionTreeTests {
     /// Případy z testing/export/tree-cases.mjs. Musí je projít i aplikace pro Windows, aby seznam vypadal všude stejně.
     @Test func matchesTheSharedCases() throws {
         let cases = try JSONDecoder().decode(Cases.self, from: Fixture.file("tree-cases.json")).cases
-        #expect(cases.count > 200)
+        #expect(cases.count > 300 && cases.flatMap(\.rows).compactMap(\.level).max() == ConnectionTree.deepest)
         for item in cases {
             let tree = makeTree(item.folders.map {
                 var folder = ConnectionFolder(id: $0.id, name: $0.name, parent: $0.parent)
@@ -88,11 +93,71 @@ struct ConnectionTreeTests {
         #expect(tree.favorites == [other, star] && tree.folder(of: star) == rack && tree.folder(of: other) == nil)
         #expect(tree.canAddFolder(to: nil) && tree.canAddFolder(to: rack.id) && !tree.canAddFolder(to: UUID()))
         #expect(tree.canMove(folder: lost.id, to: rack.id) && tree.canMove(folder: home.id, to: lost.id))
-        // Do sebe, do vlastní podsložky a tam, kde by podsložky vyšly moc hluboko, to nejde.
+        // Do sebe a do vlastní podsložky to nejde.
         #expect(!tree.canMove(folder: home.id, to: home.id) && !tree.canMove(folder: home.id, to: rack.id))
-        let deep = makeTree([home, rack, lost, ConnectionFolder(id: Fixture.id(1), name: "Police", parent: rack.id)])
-        #expect(!deep.canAddFolder(to: Fixture.id(1)) && !deep.canMove(folder: home.id, to: lost.id) && deep.moving(folder: home.id, to: lost.id) == nil)
-        #expect(deep.canMove(folder: rack.id, to: lost.id) && deep.canMove(folder: rack.id, to: nil))
+    }
+
+    /// Osm úrovní jde vytvořit i přesunout, devátá ne.
+    @Test func foldersFitOnlyToTheDeepestLevel() {
+        let last = ConnectionTree.deepest, other = ConnectionFolder(name: "Jinde"), inner = ConnectionFolder(name: "Uvnitř", parent: other.id)
+        #expect(last == 8)
+        let tree = makeTree(chain(last) + [other, inner])
+        #expect(tree.level(of: Fixture.id(last)) == last && tree.path(to: Fixture.id(last)).count == last && tree.level(of: UUID()) == 0)
+        #expect(tree.canAddFolder(to: Fixture.id(last - 1)) && !tree.canAddFolder(to: Fixture.id(last)))
+        // Přesouvá se i s podsložkami.
+        #expect(tree.canMove(folder: inner.id, to: Fixture.id(last - 1)) && !tree.canMove(folder: inner.id, to: Fixture.id(last)))
+        #expect(tree.canMove(folder: other.id, to: Fixture.id(last - 2)) && !tree.canMove(folder: other.id, to: Fixture.id(last - 1)))
+        #expect(!tree.canMove(folder: Fixture.id(1), to: other.id) && tree.moving(folder: Fixture.id(1), to: other.id) == nil && tree.moving(folder: Fixture.id(1), .after(inner.id)) == nil)
+        #expect(tree.canMove(folder: Fixture.id(2), to: other.id) && !tree.canMove(folder: Fixture.id(2), to: inner.id) && tree.canMove(folder: Fixture.id(2), to: nil))
+    }
+
+    /// Složka z deváté úrovně se ukazuje vedle své nadřazené. Když ta zmizí, zůstane, kde je vidět.
+    @Test func deletingKeepsAFolderFromBelowTheDeepestLevel() {
+        let last = ConnectionTree.deepest, tree = makeTree(chain(last + 1))
+        #expect(tree.parent(of: Fixture.id(last + 1)) == Fixture.id(last - 1) && tree.level(of: Fixture.id(last + 1)) == last)
+        #expect(tree.deleting(folder: Fixture.id(last)).folders == [ConnectionFolder(id: Fixture.id(last + 1), name: "\(last + 1)", parent: Fixture.id(last - 1))])
+    }
+
+    /// Řetěz ze souborů od jinud může být libovolně dlouhý, i do kruhu.
+    @Test func aVeryLongChainStaysInTheDeepestLevel() {
+        var folders = chain(2000)
+        let last = ConnectionTree.deepest
+        for _ in 0..<2 {
+            let tree = makeTree(folders)
+            #expect(tree.folders(in: nil).map(\.id) == [Fixture.id(1)] && tree.folders(in: Fixture.id(last - 1)).count == 2000 - last + 1)
+            #expect(tree.level(of: Fixture.id(2000)) == last && tree.parent(of: Fixture.id(2000)) == Fixture.id(last - 1) && tree.allFolders.count == 2000)
+            folders[0].parent = Fixture.id(2000)
+        }
+    }
+
+    /// 2000 připojení a 500 složek v osmi úrovních. Měří se proti jednomu sestavení stromu, takže na rychlosti počítače nezáleží:
+    /// na co se seznam ptá u každého řádku, to musí být i pro všechny řádky dohromady zlomek. Kolikrát se strom kvůli seznamu
+    /// sestaví, hlídá zkouška okna (`ScreenSelfTest`).
+    @Test func aBigLibraryIsFast() {
+        var random = SeededRandom(state: 7)
+        let folders = (1...500).map { number in
+            ConnectionFolder(id: Fixture.id(number), name: "Složka \(number)", parent: number > 20 ? Fixture.id(Int.random(in: max(1, number - 60)..<number, using: &random)) : nil)
+        }
+        let profiles = (1...2000).map { number in
+            ConnectionProfile(id: Fixture.id(1000 + number), name: "Server \(number)", host: "s\(number).example", folder: Fixture.id(Int.random(in: 1...520, using: &random)))
+        }
+        let sortedFolders = ItemFiles.sorted(folders), sortedProfiles = ItemFiles.sorted(profiles), clock = ContinuousClock()
+        /// Nejlepší z několika pokusů, ostatní mohl zdržet jiný program.
+        func best(_ work: () -> Void) -> Duration { (0..<5).map { _ in clock.measure(work) }.min() ?? .zero }
+        var tree = ConnectionTree(folders: [], profiles: [])
+        let build = best { tree = ConnectionTree(folders: sortedFolders, profiles: sortedProfiles) }
+        let rows = best { #expect(sortedFolders.allSatisfy { tree.folder($0.id) != nil && tree.level(of: $0.id) > 0 && tree.count(in: $0.id) >= 0 }) }
+        let profileRows = best { #expect(sortedProfiles.allSatisfy { tree.profile($0.id) != nil }) }
+        // Nejhorší případ: všechna připojení v jedné složce.
+        let flat = ConnectionTree(folders: [], profiles: sortedProfiles)
+        let moves = best { #expect(sortedProfiles.count { flat.canMove(profile: $0.id, up: true) } == 1999) }
+        let list = best { #expect(tree.sections.map(\.profiles.count).reduce(0, +) == 2000 && tree.sections.map(\.level).max() == ConnectionTree.deepest) }
+        let targets = best { #expect(tree.allFolders.count { tree.canMove(folder: Fixture.id(1), to: $0.id) } < 500) }
+        let search = best { #expect(tree.search("server slozka").count > 1000) }
+        let move = best { #expect(tree.moving(folder: Fixture.id(500), to: nil)?.count == 1) }
+        print("Velký strom: sestavení \(build), složky \(rows), připojení \(profileRows), posuny \(moves), seznam \(list), kam přesunout \(targets), hledání \(search), přesun \(move)")
+        #expect(rows * 8 < build && profileRows < build && moves < build)
+        #expect(list < build * 3 && targets < build * 3 && move < build * 3 && search < build * 30)
     }
 
     @Test func numbersFollowTheFormat() {
@@ -169,7 +234,7 @@ struct ConnectionTreeTests {
         var first = ConnectionFolder(id: top, name: "1", parent: deleted), child = ConnectionFolder(id: inner, name: "4", parent: deleted)
         (first.order, child.order) = (5, 6)
         let tree = makeTree([first, ConnectionFolder(id: middle, name: "2", parent: top), ConnectionFolder(id: deleted, name: "3", parent: middle), child], [])
-        #expect(tree.parent(of: top) == nil && tree.parent(of: deleted) == middle && tree.parent(of: inner) == middle)
+        #expect(tree.parent(of: top) == nil && tree.parent(of: deleted) == middle && tree.parent(of: inner) == deleted)
         child.parent = middle
         child.order = nil
         #expect(tree.deleting(folder: deleted).folders == [child])
@@ -177,10 +242,13 @@ struct ConnectionTreeTests {
 
     @Test(arguments: 0..<300) func movesMatchASimpleModel(_ seed: Int) {
         var random = SeededRandom(state: UInt64(seed) &* 6151)
-        let ids = (0..<9).map { Fixture.id($0 + 1) }
+        // V každém třetím případu jsou složky hluboko, jinak by na poslední úroveň skoro nedošlo.
+        let isDeep = seed.isMultiple(of: 3), ids = (0..<(isDeep ? 14 : 9)).map { Fixture.id($0 + 1) }
         // Rozbitá data z jiných zařízení: cykly, moc úrovní, odkazy do prázdna.
-        var folders = ids.prefix(Int.random(in: 1...9, using: &random)).enumerated().map { index, id in
-            var folder = ConnectionFolder(id: id, name: "\(Int.random(in: 0..<20, using: &random))", parent: Bool.random(using: &random) ? ids.randomElement(using: &random) : nil)
+        var folders = ids.prefix(Int.random(in: isDeep ? 9...14 : 1...9, using: &random)).enumerated().map { index, id in
+            let parent = isDeep && index > 0 && Int.random(in: 0..<12, using: &random) > 0 ? ids[max(0, index - Int.random(in: 1...2, using: &random))]
+                : Bool.random(using: &random) ? ids.randomElement(using: &random) : nil
+            var folder = ConnectionFolder(id: id, name: "\(Int.random(in: 0..<20, using: &random))", parent: parent)
             folder.order = Bool.random(using: &random) ? Int.random(in: 0..<6, using: &random) : nil
             return folder
         }
@@ -218,7 +286,7 @@ struct ConnectionTreeTests {
                 let place = Bool.random(using: &random) ? Placement.before(other) : .after(other)
                 let parent = model.folders.first { $0.value.contains(other) }!.key
                 let fits = parent.map { !model.isInside($0, folder) } ?? true
-                let allowed = fits && model.depth(parent) + model.height(folder) <= 3 || parent == nil
+                let allowed = fits && model.depth(parent) + model.height(folder) <= ConnectionTree.deepest || parent == nil
                 guard let changed = tree.moving(folder: folder, place) else {
                     #expect(!allowed)
                     continue
@@ -228,7 +296,7 @@ struct ConnectionTreeTests {
                 Model.move(folder, place, &model.folders)
             case 5:
                 let target = Bool.random(using: &random) ? other : nil
-                let allowed = target.map { !model.isInside($0, folder) && model.depth($0) + model.height(folder) <= 3 } ?? true
+                let allowed = target.map { !model.isInside($0, folder) && model.depth($0) + model.height(folder) <= ConnectionTree.deepest } ?? true
                 guard let changed = tree.moving(folder: folder, to: target) else {
                     #expect(!allowed)
                     continue

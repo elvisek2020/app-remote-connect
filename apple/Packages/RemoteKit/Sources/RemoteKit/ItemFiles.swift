@@ -26,7 +26,7 @@ public enum ProfileStoreError: Error, LocalizedError, Equatable {
     case tunnel
     /// Odkaz nemá platnou adresu.
     case link
-    /// Složka by vyšla na čtvrtou úroveň, nebo sama do sebe.
+    /// Složka by vyšla hlouběji než na `ConnectionTree.deepest`, nebo sama do sebe.
     case folderDepth
 
     public var errorDescription: String? {
@@ -38,7 +38,7 @@ public enum ProfileStoreError: Error, LocalizedError, Equatable {
         case .username: "Vyplň uživatele, nejvýš 256 znaků."
         case .tunnel: "Vyplň adresu, port a uživatele SSH serveru, nebo vyber přístupové údaje."
         case .link: "Vyplň adresu webu, třeba https://nas.local. Jméno a heslo do ní nepatří."
-        case .folderDepth: "Sem složka nejde přesunout. Složky můžou mít nejvýš \(ConnectionTree.deepest) úrovně."
+        case .folderDepth: "Sem složka nejde přesunout. Složky můžou mít nejvýš \(ConnectionTree.deepest) úrovní."
         }
     }
 }

@@ -32,5 +32,6 @@ struct MacFilesScreen: View {
 
     var body: some View {
         NavigationStack { MacFilesView(session: session, close: { dismiss() }) }.presentationSizing(.page)
+            .onDisappear { session.macFiles.clearForm() }
     }
 }

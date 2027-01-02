@@ -22,6 +22,10 @@ public final class FilesModel: RemoteConnection, Identifiable {
     public private(set) var folder: String?
     /// Obsah složky: nejdřív složky, pak ostatní, obojí podle názvu.
     public private(set) var files: [RemoteFile] = []
+    /// Vybrané položky. Patří sem, aby výběr přežil přepnutí záložky.
+    public var selection: Set<RemoteFile.ID> = []
+    /// Seznam souborů má dostat klávesy, i když už vidět je. Kdo ho ukazuje, žádost vyřídí a vrátí na false.
+    public var wantsKeys = false
     /// Složka má víc položek, než kolik se načítá.
     public private(set) var isShortened = false
     /// Položky, které server poslal se jménem vedoucím jinam.
@@ -203,8 +207,11 @@ public final class FilesModel: RemoteConnection, Identifiable {
         visit += 1
         let visit = visit
         guard let listing = await perform({ try await $0.list(path) }), visit == self.visit else { return }
+        if folder != path { selection = [] }
         folder = path
         files = Self.sorted(listing.files)
+        // Vybraný soubor mohl mezitím zmizet.
+        selection.formIntersection(files.map(\.id))
         (isShortened, unusableCount) = (!listing.isComplete, listing.unusableCount)
     }
 

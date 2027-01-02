@@ -54,7 +54,6 @@ const sample2 = () => {
       { schema: 1, id: id(104), name: "První podle čísla", icon: "storage", color: "gray", parent: id(102), order: 1024 },
       { schema: 1, id: id(105), name: "Bez čísla", icon: "cloud", color: "pink", parent: id(102) },
       { schema: 1, id: id(106), name: "Třetí úroveň", icon: "folder", color: "blue", parent: id(103) },
-      // Čtvrtá úroveň se ukáže na třetí, pod složkou 103.
       { schema: 1, id: id(107), name: "Čtvrtá úroveň", icon: "folder", color: "blue", parent: id(106) },
       // Cyklus: nahoře je složka s menším číslem.
       { schema: 1, id: id(108), name: "Cyklus dole", icon: "folder", color: "red", parent: id(109) },

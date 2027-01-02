@@ -5,6 +5,8 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Interop;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.Wpf;
 using RemoteApps.Kit;
@@ -89,7 +91,7 @@ public sealed class TerminalView : Decorator, IDisposable
     }
 
     /// <summary>Skončí, až terminál zná svou velikost, nebo po <see cref="Failed"/>; nic nevyhazuje. Volat až v otevřeném
-    /// okně, bez něj WebView2 nezačne.</summary>
+    /// okně, bez něj WebView2 nezačne. To okno pak smí zaniknout, jen když je to <see cref="Views.HostWindow"/>.</summary>
     public Task InitializeAsync()
     {
         ObjectDisposedException.ThrowIf(_isDisposed, this);
@@ -113,6 +115,9 @@ public sealed class TerminalView : Decorator, IDisposable
     {
         if (text.Length is > 0 and <= TerminalMessage.LargestText) Post("paste", new { text, isConfirmed = false });
     }
+
+    /// <summary>Klávesnici Windows má prohlížeč. WPF to neví: podle něj v tu chvíli nemá fokus nic.</summary>
+    public bool HasKeyboard => _browser is IKeyboardInputSink browser && browser.HasFocusWithin();
 
     public void FocusTerminal()
     {
@@ -147,6 +152,7 @@ public sealed class TerminalView : Decorator, IDisposable
         var browser = new WebView2 { DefaultBackgroundColor = Background, AllowExternalDrop = false };
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         (_browser, _started) = (browser, started);
+        browser.GotFocus += (_, _) => ForgetOtherFocus(browser);
         Child = browser;
         try
         {
@@ -169,7 +175,7 @@ public sealed class TerminalView : Decorator, IDisposable
                     Dispatcher.InvokeAsync(() => Restart(browser));
             };
             browser.CoreWebView2.Navigate(Page);
-            await started.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            await WaitAsync(started.Task);
         }
         catch (Exception) when (browser != _browser) { /* Okno se mezitím zavřelo nebo už běží další pokus. */ }
         catch (Exception error)
@@ -180,6 +186,27 @@ public sealed class TerminalView : Decorator, IDisposable
                 ? $"Terminál potřebuje Microsoft Edge WebView2 Runtime a ten v tomhle počítači chybí. Stáhni ho ze stránek Microsoftu, nainstaluj a zkus to znovu:\n{RuntimeDownload}"
                 : $"Terminál se nepodařilo zobrazit. Zkus to znovu. Když to nepomůže, aktualizuj Microsoft Edge WebView2 Runtime:\n{RuntimeDownload}");
         }
+    }
+
+    /// <summary>Čeká, až terminál nahlásí velikost. Ve skryté záložce s tím smí čekat na svoje zobrazení, takže tam čas neběží.</summary>
+    private async Task WaitAsync(Task started)
+    {
+        for (var seconds = 0; ; seconds = IsVisible ? seconds + 1 : 0)
+        {
+            try
+            {
+                await started.WaitAsync(TimeSpan.FromSeconds(1));
+                return;
+            }
+            catch (TimeoutException) when (seconds < 30) { }
+        }
+    }
+
+    /// <summary>Po klepnutí do terminálu by okno za svůj fokus dál pokládalo třeba řádek stromu a při první příležitosti by mu klávesnici
+    /// vrátilo. Prázdný fokus okna klávesnici nepřesune, nastavit ho rovnou na prohlížeč by ji na chvíli vzalo.</summary>
+    private static void ForgetOtherFocus(WebView2 browser)
+    {
+        if (Window.GetWindow(browser) is { } window && FocusManager.GetFocusedElement(window) != browser) FocusManager.SetFocusedElement(window, null);
     }
 
     private static string UserDataFolder =>

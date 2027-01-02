@@ -186,6 +186,27 @@ public sealed class FilesControllerTests
         finally { File.Delete(local); }
     }
 
+    /// <summary>Zavření hlavního okna by odpojilo i soubory, které se zrovna nepřenášejí.</summary>
+    [Fact]
+    public void ConnectedFilesCountWithoutATransfer()
+    {
+        var local = Path.GetTempFileName();
+        try
+        {
+            Assert.False(Make().IsRunning());
+            var controller = Connected();
+            Assert.Equal((false, true), (controller.Queue.IsActive, controller.IsRunning()));
+            TestUi.Block(controller.CloseAsync());
+            Assert.False(controller.IsRunning());
+            // Odpojené, ale přenos ještě čeká.
+            controller.Queue.Upload([local], Home);
+            Assert.Equal((false, true), (controller.IsBusy, controller.IsRunning()));
+            controller.Queue.CancelAll();
+            Assert.False(controller.IsRunning());
+        }
+        finally { File.Delete(local); }
+    }
+
     [Fact]
     public void ClosingEndsEverything()
     {

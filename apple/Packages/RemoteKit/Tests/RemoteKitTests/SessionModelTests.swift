@@ -93,6 +93,52 @@ struct SessionModelTests {
         await model.close()
     }
 
+    /// Relace za jinou záložkou: spojení běží dál, ale bez vstupu, schránky a kreslení.
+    @Test func aHiddenSessionRunsWithoutInput() async throws {
+        let backend = TestBackend(), model = await connected(backend), remote = try #require(backend.last)
+        func keys() -> [KeyEvent] { remote.receivedInput.compactMap { if case .key(let event) = $0 { event } else { nil } } }
+        model.setView(size: ViewSize(width: 800, height: 600), scale: 2)
+        model.setActive(true)
+        model.keyDown(.leftShift)
+        model.keyDown(.a)
+        model.setShown(false)
+        #expect(!model.isShown && model.renderer.isDrawingSuspended)
+        // Co bylo stisknuté, se pustilo.
+        #expect(Set(keys().filter { $0.phase == .up }.map(\.key)) == [.leftShift, .a])
+
+        let count = remote.receivedInput.count
+        model.keyDown(.b)
+        model.insertText("x")
+        model.movePointer(to: ViewPoint(x: 100, y: 100))
+        model.setPointerButtons(.primary, at: ViewPoint(x: 100, y: 100))
+        #expect(remote.receivedInput.count == count)
+        pasteboard.copy("jen tady")
+        try await Task.sleep(for: .milliseconds(900))
+        #expect(!remote.remoteClipboard.contains { $0.text == "jen tady" })
+        #expect(model.phase == .connected && remote.state == .connected)
+
+        // Po návratu dostane obojí zase až v okně v popředí.
+        model.setShown(true)
+        #expect(!model.renderer.isDrawingSuspended)
+        model.setActive(true)
+        model.keyDown(.b)
+        #expect(keys().last?.key == .b)
+        await wait("schránka") { remote.remoteClipboard.contains { $0.text == "jen tady" } }
+        await model.close()
+    }
+
+    /// Spojení obnovené ve skrytu nesmí začít kreslit.
+    @Test func aHiddenSessionReconnectsQuietly() async throws {
+        let backend = TestBackend(), model = await connected(backend)
+        model.setShown(false)
+        backend.last?.simulateDisconnect(.connectionLost(detail: ""))
+        await wait("obnovení") { backend.sessions.withLock { $0.count } == 2 && model.phase == .connected }
+        #expect(model.renderer.isDrawingSuspended)
+        model.setShown(true)
+        #expect(!model.renderer.isDrawingSuspended)
+        await model.close()
+    }
+
     @Test func savesThePasswordOnlyAfterItWorked() async {
         let backend = TestBackend()
         let model = model(backend)

@@ -10,6 +10,9 @@ import Synchronization
 public final class MacFiles {
     public let transfers = Transfers()
     public var notice: String?
+    /// Co uživatel napsal: kam se na Macu ukládá a co se z něj stahuje. Patří sem, aby to přežilo přepnutí záložky.
+    public var folder = MacFiles.standardFolder
+    public var path = ""
     /// Proč teď přenášet nejde. Nil, když jde.
     public private(set) var obstacle: String? = UnavailableReason.sessionText
     private var server: (any FileTransfer)?
@@ -22,6 +25,9 @@ public final class MacFiles {
         obstacle = capability.map { $0.unavailableReason?.text } ?? UnavailableReason.sessionText
         if server == nil { transfers.pause() } else { transfers.resume() }
     }
+
+    /// Další otevření začne s prázdným formulářem.
+    public func clearForm() { (folder, path) = (Self.standardFolder, "") }
 
     /// Proč se nedá použít složka na Macu. Nil, když je v pořádku.
     public static func problem(folder: String) -> String? {

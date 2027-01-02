@@ -10,6 +10,7 @@ struct SettingsView: View {
     var available: CGFloat?
     @AppStorage(UpdateController.Key.isAutomatic, store: UpdateController.defaults) private var isAutomatic = true
     @AppStorage(MenuBarIcon.key) private var showsMenuBarIcon = true
+    @AppStorage(OpeningPlace.key) private var openingPlace = OpeningPlace.tab
     #else
     @Environment(\.dismiss) private var dismiss
     @Environment(\.supportsMultipleWindows) private var supportsMultipleWindows
@@ -39,7 +40,8 @@ struct SettingsView: View {
         Form {
             LockSettings()
             PictureSettings()
-            Section("Lišta nabídek") {
+            Section("Okna") {
+                Picker("Otevírat připojení", selection: $openingPlace) { ForEach(OpeningPlace.allCases, id: \.self) { Text($0.title) } }
                 Toggle(isOn: $showsMenuBarIcon) {
                     Text("Ukazovat ikonu v liště nabídek")
                     Text("Připojíš se z ní k oblíbeným. Aplikace pak běží dál, i když zavřeš všechna okna.")

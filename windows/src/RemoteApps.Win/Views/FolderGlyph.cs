@@ -36,7 +36,7 @@ public sealed class FolderGlyph : TextBlock
     private void Update()
     {
         Text = Folder is null ? "" : Of(Folder.KnownIcon);
-        if (Folder is null || IsPlain) ClearValue(ForegroundProperty); else SetResourceReference(ForegroundProperty, Theme.Key(Folder.KnownColor));
+        if (Folder is null || IsPlain || SystemParameters.HighContrast) ClearValue(ForegroundProperty); else SetResourceReference(ForegroundProperty, Theme.Key(Folder.KnownColor));
     }
 
     /// <summary>Jen znaky, které má Segoe Fluent Icons i starší Segoe MDL2 Assets z Windows 10.</summary>

@@ -12,7 +12,8 @@ public sealed class FolderNode
     public required IReadOnlyList<FolderNode> Folders { get; init; }
     public required IReadOnlyList<ConnectionProfile> Profiles { get; init; }
     /// <summary>Kolik připojení je ve složce i ve všech podsložkách.</summary>
-    public int TotalCount => Profiles.Count + Folders.Sum(folder => folder.TotalCount);
+    /// <remarks>Spočítané předem, seznam se ptá u každého řádku.</remarks>
+    public required int TotalCount { get; init; }
     /// <summary>Připojení ve složce i ve všech podsložkách v pořadí, v jakém jsou v rozbaleném seznamu.</summary>
     public IEnumerable<ConnectionProfile> AllProfiles => Folders.SelectMany(folder => folder.AllProfiles).Concat(Profiles);
 }
@@ -23,7 +24,8 @@ public sealed class FolderNode
 /// </summary>
 public sealed class LibraryTree
 {
-    public const int DeepestLevel = 3;
+    /// <summary>Kolik úrovní složek se nejvýš ukáže.</summary>
+    public const int DeepestLevel = 8;
 
     private readonly Dictionary<Guid, FolderNode> _nodes = [];
     private readonly IReadOnlyList<Folder> _folders;
@@ -38,12 +40,12 @@ public sealed class LibraryTree
         var contents = profiles.ToLookup(profile => profile.Folder is { } id && parents.ContainsKey(id) ? id : (Guid?)null);
 
         IReadOnlyList<FolderNode> Nodes(Guid? parent, int level) =>
-        [
-            .. Ordering.Sorted(children[parent], folder => folder.Order, folder => folder.Name, folder => folder.Id).Select(folder => _nodes[folder.Id] = new()
-            {
-                Folder = folder, Level = level, Parent = parent, Folders = Nodes(folder.Id, level + 1), Profiles = Sorted(contents[folder.Id]),
-            }),
-        ];
+            [.. Ordering.Sorted(children[parent], folder => folder.Order, folder => folder.Name, folder => folder.Id).Select(folder => _nodes[folder.Id] = Node(folder, parent, level))];
+        FolderNode Node(Folder folder, Guid? parent, int level)
+        {
+            var (inside, own) = (Nodes(folder.Id, level + 1), Sorted(contents[folder.Id]));
+            return new() { Folder = folder, Level = level, Parent = parent, Folders = inside, Profiles = own, TotalCount = own.Count + inside.Sum(node => node.TotalCount) };
+        }
         static IReadOnlyList<ConnectionProfile> Sorted(IEnumerable<ConnectionProfile> profiles) =>
             Ordering.Sorted(profiles, profile => profile.Order, profile => profile.DisplayName, profile => profile.Id);
 
@@ -108,7 +110,7 @@ public sealed class LibraryTree
         return true;
     }
 
-    /// <summary>Jestli jde složku i s podsložkami vložit do jiné, aniž by vznikl cyklus nebo čtvrtá úroveň. Rozhoduje to, co je
+    /// <summary>Jestli jde složku i s podsložkami vložit do jiné, aniž by vznikl cyklus nebo moc úrovní. Rozhoduje to, co je
     /// vidět.</summary>
     /// <param name="folder">Číslo stávající i teprve vznikající složky.</param>
     /// <param name="parent">Null je nejvyšší úroveň.</param>

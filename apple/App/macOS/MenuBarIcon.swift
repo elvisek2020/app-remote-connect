@@ -37,10 +37,10 @@ private struct MenuBarItems: View {
             }
             Divider()
         }
-        Button("Otevřít \(AppInfo.name)") { start { openWindow(id: "library") } }
+        Button("Otevřít \(AppInfo.name)") { start { openWindow(id: TabWindowID.main) } }
         Button("Rychlé připojení…") {
             start {
-                openWindow(id: "library")
+                openWindow(id: TabWindowID.main)
                 app.libraryRequest = .quickConnect
             }
         }
@@ -63,7 +63,7 @@ private struct MenuBarItems: View {
             if let link = profile.webLink { return openURL(link.url) }
             guard let session = app.session(for: id) else { return }
             session.connect()
-            openWindow(id: "session", value: id)
+            app.show(.session(id))
         }
     }
 

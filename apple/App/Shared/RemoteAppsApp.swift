@@ -28,10 +28,10 @@ struct RemoteAppsApp: App {
 
     var body: some Scene {
         #if os(macOS)
-        Window("Připojení", id: "library") {
-            LibraryView().environment(app).defaultAppStorage(AppDefaults.store).frame(minWidth: 420, minHeight: 320)
+        Window("Připojení", id: TabWindowID.main) {
+            LibraryView().environment(app).defaultAppStorage(AppDefaults.store)
         }
-        .defaultSize(width: 560, height: 640)
+        .defaultSize(width: 1280, height: 800)
         .commands {
             CommandGroup(replacing: .appInfo) {
                 Button("O aplikaci \(AppInfo.name)") { AboutPanel.show() }.disabled(app.lock.isLocked)
@@ -39,10 +39,11 @@ struct RemoteAppsApp: App {
             }
             CommandGroup(after: .appSettings) { LockCommand(lock: app.lock) }
             LibraryCommands(app: app)
+            TabCommands(app: app)
         }
 
-        WindowGroup("Relace", id: "session", for: UUID.self) { $id in
-            if let id { SessionWindow(id: id).environment(app).defaultAppStorage(AppDefaults.store) }
+        WindowGroup("Relace", id: TabWindowID.sessions, for: TabWindowID.self) { $id in
+            if let id { TabWindow(id: id).environment(app).defaultAppStorage(AppDefaults.store) }
         }
         .defaultSize(width: 1280, height: 800)
         .restorationBehavior(.disabled)
@@ -50,8 +51,8 @@ struct RemoteAppsApp: App {
         // Soubor s připojeními patří do seznamu.
         .handlesExternalEvents(matching: [])
 
-        WindowGroup("Soubory", id: FilesWindow.group, for: UUID.self) { $id in
-            if let id { FilesWindow(id: id).environment(app).defaultAppStorage(AppDefaults.store) }
+        WindowGroup("Soubory", id: TabWindowID.files, for: TabWindowID.self) { $id in
+            if let id { TabWindow(id: id).environment(app).defaultAppStorage(AppDefaults.store) }
         }
         .defaultSize(width: 620, height: 640)
         .restorationBehavior(.disabled)
@@ -90,7 +91,8 @@ private struct LibraryCommands: Commands {
 
     var body: some Commands {
         #if os(macOS)
-        let _ = app.lockScreen?.openLibrary = { openWindow(id: "library") }
+        let _ = app.lockScreen?.openLibrary = { openWindow(id: TabWindowID.main) }
+        let _ = app.tabWindows.openWindow = openWindow
         #else
         // Píše se do jiného okna, nebo do relace přes celou obrazovku: zkratky má dostat ona. Čte se to tady, o změně uvnitř
         // skupiny se nabídka nedozví.
@@ -100,7 +102,7 @@ private struct LibraryCommands: Commands {
         CommandGroup(after: .newItem) {
             #if os(macOS)
             Button("Rychlé připojení…") {
-                openWindow(id: "library")
+                openWindow(id: TabWindowID.main)
                 app.libraryRequest = .quickConnect
             }
             .keyboardShortcut("k").disabled(isLocked)

@@ -3,15 +3,17 @@ import RemoteKit
 import RemoteSurface
 import SwiftUI
 
-struct SessionWindow: View {
+/// Plocha nebo terminál, v záložce i ve vlastním okně. Obraz i obsah terminálu drží relace, takže tohle smí kdykoli zmizet a
+/// ukázat se jinde.
+struct SessionContent: View {
     @Environment(AppModel.self) private var app
-    @Environment(\.dismiss) private var dismiss
     let id: UUID
+    let close: () -> Void
     @AppStorage(TerminalFont.key) private var fontSize = TerminalFont.standard
-    @Environment(\.openWindow) private var openWindow
     @State private var asksForCurtain = false
-    /// Vždy ta relace, kterou drží aplikace, aby zavření okna ukončilo právě ji.
+    /// Vždy ta relace, kterou drží aplikace.
     private var session: (any RemoteConnection)? { app.sessions[id] }
+    private var isQuiet: Bool { app.quiet.contains(.session(id)) }
     private var desktop: SessionModel? { session as? SessionModel }
     private var terminal: TerminalModel? { session as? TerminalModel }
 
@@ -19,16 +21,16 @@ struct SessionWindow: View {
         ZStack {
             Color.black
             if let desktop {
-                MacSurface(session: desktop).id(ObjectIdentifier(desktop))
+                MacSurface(session: desktop, isQuiet: isQuiet).id(ObjectIdentifier(desktop))
                     .overlay(alignment: .bottomLeading) { PictureMeterLabel(session: desktop).id(ObjectIdentifier(desktop)) }
             }
             if let terminal {
-                TerminalSurface(session: terminal, fontSize: fontSize) { app.pasteboard.setPlainText($0) }
+                TerminalSurface(session: terminal, fontSize: fontSize, isQuiet: isQuiet) { app.pasteboard.setPlainText($0) }
                     .id(ObjectIdentifier(terminal))
                     .padding(6)
             }
             if let session {
-                SessionStatusView(session: session, connect: { app.session(for: id)?.connect() }, close: { dismiss() })
+                SessionStatusView(session: session, connect: connect, close: close)
                     .environment(\.colorScheme, .dark)
             }
         }
@@ -47,10 +49,6 @@ struct SessionWindow: View {
         .prompts(of: session)
         .noticeAlert(session)
         .curtainAlert(desktop, isPresented: $asksForCurtain)
-        .confirmsEndingTransfers(desktop?.macFiles.transfers, toMac: true)
-        .onAppear { app.session(for: id)?.connect() }
-        .onChange(of: session == nil) { if session == nil { dismiss() } }
-        .onDisappear { app.closeSession(id) }
     }
 
     @ToolbarContentBuilder private func controls(_ session: SessionModel) -> some ToolbarContent {
@@ -68,8 +66,14 @@ struct SessionWindow: View {
         }
     }
 
+    private func connect() {
+        app.session(for: id)?.connect()
+        app.giveKeys(to: .session(id))
+    }
+
     private func openFiles() {
         if terminal != nil { app.files(for: id)?.connect() }
-        openWindow(id: FilesWindow.group, value: id)
+        // Vedle relace: z vlastního okna do dalšího okna, ze záložky do záložky.
+        app.show(terminal == nil ? .macFiles(id) : .files(id), in: app.tabs.place(of: .session(id)))
     }
 }

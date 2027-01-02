@@ -27,6 +27,76 @@ struct TerminalKeyTests {
     }
 }
 
+@MainActor
+struct TerminalMoveTests {
+    private func session() -> TerminalModel {
+        TerminalModel(
+            profile: ConnectionProfile(kind: .ssh, host: "server.example", username: "tester"),
+            services: SessionServices(secrets: InMemorySecretStore(), hostKeys: InMemoryHostKeyStore())
+        )
+    }
+
+    private func terminal(in view: NSView?) -> TerminalView? {
+        guard let view else { return nil }
+        return (view as? TerminalView) ?? view.subviews.lazy.compactMap { terminal(in: $0) }.first
+    }
+
+    @Test func movingKeepsTheContent() async throws {
+        let session = session(), surface = TerminalSurface(session: session, fontSize: 13) { _ in }
+        let first = hostWindow(surface.padding(6)), view = try #require(terminal(in: first.contentView))
+        let columns = view.terminalStateSnapshot().dimensions.cols
+        // Řádek přes skoro celou šířku by užší mezistav zalomil.
+        let line = String(repeating: "x", count: columns - 2)
+        view.feed(text: "první \(line.count)\r\n\(line)\r\n")
+        func text() -> String { String(decoding: view.getBufferAsData(), as: UTF8.self) }
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(first.firstResponder === view)
+
+        // Schovaný za jinou záložkou: výstup přijímá dál a rozměr si drží.
+        first.contentView = NSHostingView(rootView: Text("jiná záložka"))
+        first.contentView?.layoutSubtreeIfNeeded()
+        #expect(view.window == nil && view.terminalStateSnapshot().dimensions.cols == columns)
+        view.feed(text: "ve skrytu\r\n")
+
+        let second = hostWindow(surface.padding(6))
+        #expect(terminal(in: second.contentView) === view && view.terminalStateSnapshot().dimensions.cols == columns)
+        #expect(text().contains("první") && text().contains(line) && text().contains("ve skrytu"))
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(second.firstResponder === view)
+    }
+
+    @Test func aHiddenTerminalLeavesTheClipboardAlone() async throws {
+        var copied: [String] = []
+        let session = session(), surface = TerminalSurface(session: session, fontSize: 13) { copied.append($0) }
+        let window = hostWindow(surface), view = try #require(terminal(in: window.contentView))
+        func copy(_ text: String) async throws {
+            view.feed(text: "\u{1B}]52;c;\(Data(text.utf8).base64EncodedString())\u{7}")
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        try await copy("vidět")
+        // Uživatel pracuje v jiném okně nebo v jiné aplikaci.
+        window.isInFront = false
+        try await copy("vzadu")
+        window.isInFront = true
+        window.contentView = NSView()
+        try await copy("skryté")
+        #expect(copied == ["vidět"])
+    }
+
+    @Test func theTerminalEndsWithItsSession() async throws {
+        weak var model: TerminalModel?
+        weak var view: TerminalView?
+        do {
+            let session = session(), window = hostWindow(TerminalSurface(session: session, fontSize: 13) { _ in })
+            (model, view) = (session, terminal(in: window.contentView))
+            #expect(view != nil)
+            window.contentView = nil
+        }
+        for _ in 0..<200 where model != nil || view != nil { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(model == nil && view == nil)
+    }
+}
+
 /// Terminál ve skutečném okně proti serveru z testing/ssh/test.sh. Bez něj se přeskočí.
 @MainActor
 @Suite(.enabled(if: ProcessInfo.processInfo.environment["SSH_TEST_PORT"] != nil))
@@ -42,10 +112,7 @@ struct TerminalSurfaceTests {
             services: SessionServices(secrets: InMemorySecretStore(), hostKeys: InMemoryHostKeyStore())
         )
         var copied: String?
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 480), styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = NSHostingView(rootView: TerminalSurface(session: session, fontSize: 13) { copied = $0 })
-        window.contentView?.layoutSubtreeIfNeeded()
+        let window = hostWindow(TerminalSurface(session: session, fontSize: 13) { copied = $0 })
         session.connect()
 
         func wait(_ what: String, until condition: () -> Bool) async {
@@ -76,6 +143,17 @@ struct TerminalSurfaceTests {
         // Program smí do schránky zapsat, ale ne z ní číst.
         view.insertText("printf '\\e]52;c;%s\\a' $(printf ahoj | base64); printf '\\e]52;c;?\\a'; echo hotovo\r", replacementRange: NSRange(location: NSNotFound, length: 0))
         await wait("schránka") { copied == "ahoj" && text().contains("\nhotovo") }
+
+        // Přesun do jiného okna: totéž spojení i obsah, server se dozví jen o nové velikosti a výstup ze skryté doby nechybí.
+        view.insertText("sleep 1; echo po_presunu$((1+1))\r", replacementRange: NSRange(location: NSNotFound, length: 0))
+        window.contentView = NSView()
+        #expect(view.window == nil && session.phase == .connected)
+        await wait("výstup ve skrytu") { text().contains("po_presunu2") }
+        let other = hostWindow(TerminalSurface(session: session, fontSize: 13) { _ in }, width: 500, height: 480)
+        #expect(other.contentView.flatMap(terminal(in:)) === view && session.phase == .connected)
+        await wait("fokus v novém okně") { other.firstResponder === view }
+        view.insertText("clear; stty size\r", replacementRange: NSRange(location: NSNotFound, length: 0))
+        await wait("nová velikost") { text().firstMatch(of: /(\d+) (\d+)\s/).flatMap { Int($0.2) }.map { (55...70).contains($0) } == true }
         await session.close()
     }
 }

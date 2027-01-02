@@ -58,6 +58,8 @@ public final class SessionModel: RemoteConnection, Identifiable {
     }
 
     @ObservationIgnored public let renderer = DisplayRenderer()
+    /// Zobrazení na Macu. Patří relaci, takže přežije přesun mezi záložkou a oknem; samo relaci drží jen slabě.
+    @ObservationIgnored public var surface: AnyObject?
     @ObservationIgnored public var onFeedback: ((InteractionEffect.Feedback) -> Void)?
     /// Jádro samo opakuje podrženou klávesu. macOS posílá opakování sám, iOS ne.
     @ObservationIgnored public var repeatsHeldKeys = true
@@ -93,6 +95,7 @@ public final class SessionModel: RemoteConnection, Identifiable {
     @ObservationIgnored private var requestedDisplay: VirtualDisplayRequest?
     /// Obrazovku Macu zakryla tahle relace a neví se, že by už zakrytá nebyla.
     @ObservationIgnored private var hasRaisedCurtain = false
+    @ObservationIgnored private var curtainRelease: Task<Void, Never>?
     @ObservationIgnored private var resizing: Task<Void, Never>?
     /// Přijatá data od připojení uživatelem. U Windows je knihovna počítá sama a sem se přičtou až po konci spojení.
     @ObservationIgnored private var received = ByteCounter()
@@ -103,7 +106,9 @@ public final class SessionModel: RemoteConnection, Identifiable {
     @ObservationIgnored private var isActive = false
     @ObservationIgnored private var isInBackground = false
     public private(set) var isInputBlocked = false
-    private var acceptsInput: Bool { phase == .connected && !isInputBlocked }
+    /// Obraz relace je v některém okně. Skrytá běží dál, jen nedostane vstup ani schránku a nekreslí.
+    @ObservationIgnored public private(set) var isShown = true
+    private var acceptsInput: Bool { phase == .connected && !isInputBlocked && isShown }
 
     public init(profile: ConnectionProfile, services: SessionServices, pasteboard: (any LocalPasteboard)? = nil) {
         id = profile.id
@@ -153,12 +158,13 @@ public final class SessionModel: RemoteConnection, Identifiable {
         attempt = nil
         login.reset()
         key.reset()
-        let releaseCurtain = curtainRelease
+        // Napřed: na rozdělaný přenos se čeká až sekundu a konec aplikace by tak dlouho čekat nemusel.
+        let curtain = releaseCurtain()
         hasRaisedCurtain = false
         let (session, ssh) = detachSession()
         phase = .idle
         await macFiles.close()
-        await releaseCurtain?()
+        await curtain?.value
         await session?.disconnect()
         await ssh?.close()
     }
@@ -285,6 +291,7 @@ public final class SessionModel: RemoteConnection, Identifiable {
         phase = .connected
         apply(session.layout, from: session)
         apply(session.capabilities)
+        curtainRelease = nil
         // Zakrytí z doby před výpadkem platí, jen když ho Mac ohlásí znovu.
         hasRaisedCurtain = curtain == .raised
         fitRemoteDisplay()
@@ -454,15 +461,20 @@ public final class SessionModel: RemoteConnection, Identifiable {
         }
     }
 
-    /// Zruší zakrytí před koncem relace. Nil, když Mac zakrytý není. Nepotřebuje hlavní vlákno, takže stihne i konec aplikace.
-    public var curtainRelease: (@Sendable () async -> Void)? {
+    /// Začne rušit zakrytí před koncem relace, podruhé už jen vrátí rozdělané. Nil, když Mac zakrytý není. Hlavní vlákno
+    /// nepotřebuje, takže na to konec aplikace může počkat.
+    @discardableResult
+    public func releaseCurtain() -> Task<Void, Never>? {
+        if let curtainRelease { return curtainRelease }
         guard hasRaisedCurtain || curtain == .raised, let session, let control = session.capabilities.curtain.value else { return nil }
         hasRaisedCurtain = false
-        return {
+        let release = Task.detached {
             try? await control.setCurtained(false, note: "")
             // Spojení se zavře, až když zpráva odejde.
             await session.disconnect()
         }
+        curtainRelease = release
+        return release
     }
 
     /// Spojení skončilo dřív, než se zakrytí dalo zrušit.
@@ -653,7 +665,7 @@ public final class SessionModel: RemoteConnection, Identifiable {
     }
 
     public func magnify(by factor: Double, at location: ViewPoint, isFinished: Bool) {
-        guard !isInputBlocked else { return }
+        guard !isInputBlocked, isShown else { return }
         perform(pointer.magnify(by: factor, at: location, context: &context))
         if isFinished {
             context.viewport.settle()
@@ -854,6 +866,22 @@ public final class SessionModel: RemoteConnection, Identifiable {
         updateClipboard()
     }
 
+    /// Obraz se ukázal, nebo zmizel za jinou záložkou. Spojení na to nečeká a běží dál.
+    public func setShown(_ isShown: Bool) {
+        guard self.isShown != isShown else { return }
+        if !isShown {
+            // Uvolnění kláves ještě musí odejít, i když okno v popředí není.
+            releaseInput()
+            hoverLocation = nil
+            isActive = false
+            renderer.suspendDrawing()
+        } else if !isInBackground {
+            renderer.resumeDrawing()
+        }
+        self.isShown = isShown
+        updateClipboard()
+    }
+
     public func setInputBlocked(_ isBlocked: Bool) {
         guard isInputBlocked != isBlocked else { return }
         // Uvolnění kláves ještě musí odejít.
@@ -865,7 +893,7 @@ public final class SessionModel: RemoteConnection, Identifiable {
         updateClipboard()
     }
 
-    private func updateClipboard() { clipboard?.setActive(isActive && !isInputBlocked, isBlocked: isInputBlocked) }
+    private func updateClipboard() { clipboard?.setActive(isActive && isShown && !isInputBlocked, isBlocked: isInputBlocked) }
 
     /// Text, který uživatel výslovně vložil (iOS čte schránku jen na jeho pokyn).
     public func sendClipboard(_ text: String) {
@@ -885,7 +913,7 @@ public final class SessionModel: RemoteConnection, Identifiable {
     public func enterForeground() {
         guard isInBackground else { return }
         isInBackground = false
-        renderer.resumeDrawing()
+        if isShown { renderer.resumeDrawing() }
         enqueue { await $0.resume() }
         // Pokusy o obnovení mohly vypršet, zatímco aplikace na pozadí neměla síť.
         if case .failed(let failure) = phase, Self.isWorthRetrying(failure), login.hasVerified {

@@ -12,7 +12,9 @@ Aplikace pro Windows má vlastní [návod](windows/README.md). Co přijde dál, 
 Kromě připojování umí:
 
 - **Hledání a rychlé připojení:** nad seznamem hledáš podle názvu, adresy i složky (⌘F) a první výsledek připojí Enter. Adresu, kterou uloženou nemáš, napíšeš do Rychlého připojení (⌘K), třeba `jana@server.example:22`. Připojení se neuloží, dokud si ho sám nepřidáš do seznamu, a heslo nikdy.
-- **Složky a pořadí:** připojení si roztřídíš do složek, až do tří úrovní. Složka i připojení můžou mít vlastní ikonu a barvu. Pořadí změníš tažením za úchyt na začátku řádku, nebo z místní nabídky. Na Macu jeden klik připojení vybere a dvojklik ho otevře.
+- **Složky a pořadí:** připojení si roztřídíš do složek, až do osmi úrovní. Složka i připojení můžou mít vlastní ikonu a barvu. Pořadí změníš tažením za úchyt na začátku řádku, nebo z místní nabídky.
+- **Jedno okno na Macu:** vlevo je hustý strom složek a připojení, vpravo záložky. Strom schováš tlačítkem v liště nebo ⌃⌘S a jeho šířku změníš tažením za hranu. Jeden klik připojení vybere, nebo přepne na jeho otevřenou záložku, dvojklik a Enter ho připojí. První záložka je Přehled: tabulka toho, co je ve vybrané složce.
+- **Záložky na Macu:** pořadí změníš tažením, přepínáš ⌃⇥ a ⌃⇧⇥, zavíráš ⌘W. Skrytá záložka zůstane připojená, a když na tebe čeká s otázkou, upozorní na to. Tlačítkem v liště ji přesuneš do vlastního okna a zpátky, spojení se tím nepřeruší. Zavření hlavního okna odpojí, co je v záložkách, a napřed se zeptá. Přes celou obrazovku je vidět jen relace.
 - **Oblíbené:** hvězdou označená připojení jsou nahoře a tlačítkem v liště si zobrazíš jen je.
 - **Přístupové údaje:** účet s heslem nebo SSH klíčem uložíš jednou a použiješ ho u víc připojení, nebo ho z nabídky složky nastavíš všem v ní. Z těch, které už máš uložené u připojení, je aplikace udělá sama volbou Převzít z připojení.
 - **SSH tunely:** server, přes který se jde k Macu, si uložíš zvlášť a v připojení ho jen vybereš. Zatím jen v aplikaci pro Apple.
@@ -29,6 +31,7 @@ V Nastavení (na Macu ⌘, a na iPhonu a iPadu v nabídce ⋯) je:
 - **Zámek aplikace** přes Face ID, Touch ID nebo heslo k účtu, hned ji zamkneš ⌃⌘L. Připojení pod ním běží dál.
 - **Obraz vzdálené plochy:** Běžný, Plynulejší, nebo Plynulejší s H.264. Kdyby se obraz kazil, vrať se k běžnému. Měření obrazu ukáže v rohu relace snímky a přijatá data za sekundu.
 - **Víc oken** na iPadu: připojení otevřeš i ve vlastním okně. Zavřením okna skončí jen jeho připojení.
+- **Otevírat připojení** na Macu: v záložce hlavního okna, nebo ve vlastním okně.
 - **Ikona v liště nabídek** na Macu s oblíbenými připojeními. Aplikace s ní běží dál, i když zavřeš všechna okna.
 
 ## Sestavení
@@ -125,7 +128,7 @@ Seznam, přetahování, editory, přístupové údaje, tunely, export, import a 
 cd apple && xcodebuild test -project RemoteApps.xcodeproj -scheme iOSUITests -destination "platform=iOS Simulator,name=iPhone 18 Pro" -only-testing:RemoteAppsUITests/LibraryUITests ARCHS=arm64 CODE_SIGN_IDENTITY=-
 ```
 
-Okna na Macu zkouší samo zkušební sestavení. Spočítá, kam spadnou přetažené položky, vyzkouší tažení v seznamu, změří, že se editory vejdou bez posouvání, a uloží snímky oken. Okna drží mimo obrazovku. Sestavení musí mít vlastní bundle id, aby nesáhlo na předvolby nainstalované aplikace:
+Okna na Macu zkouší samo zkušební sestavení. Spočítá, kam spadnou přetažené položky, vyzkouší tažení a klávesy ve stromu, záložky, sbalení stromu, přesun relace a souborů mezi záložkou a vlastním oknem, otázky před zavřením a zámek, změří, že se editory vejdou bez posouvání, a uloží snímky oken. K ničemu se nepřipojuje a okna drží mimo obrazovku, jen vlastní okna relací na ní při vzniku krátce probliknou. Na konci musí napsat „Hotovo, všechno prošlo.“ Sestavení musí mít vlastní bundle id, aby nesáhlo na předvolby nainstalované aplikace:
 
 ```bash
 WORK="$(mktemp -d)"; mkdir "$WORK/data" "$WORK/snimky"

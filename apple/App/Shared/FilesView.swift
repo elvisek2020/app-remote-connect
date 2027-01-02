@@ -4,20 +4,27 @@ import UniformTypeIdentifiers
 
 /// Soubory na serveru SSH: procházení, úpravy a přenosy.
 struct FilesView: View {
-    let files: FilesModel
+    @Bindable var files: FilesModel
     /// Na iPhonu a iPadu zavře obrazovku. Na Macu k tomu má okno vlastní tlačítko.
     var close: (() -> Void)?
+    #if os(macOS)
+    /// Ukázal je uživatel, aby v nich vybíral.
+    var takesKeys = true
+    #endif
     @AppStorage("showsHiddenFiles") private var showsHidden = false
-    @State private var selection: Set<RemoteFile.ID> = []
     @State private var picks = false
     @State private var purpose = Purpose.upload
     @State private var naming: Naming?
     @State private var name = ""
     @State private var deletion: FilesModel.Deletion?
+    #if os(macOS)
+    @FocusState private var hasKeys: Bool
+    #endif
 
     private enum Purpose { case upload, download([RemoteFile]) }
     private enum Naming { case folder, rename(RemoteFile) }
 
+    private var selection: Set<RemoteFile.ID> { files.selection }
     private var shown: [RemoteFile] { showsHidden ? files.files : files.files.filter { !$0.isHidden } }
     private func chosen(_ ids: Set<RemoteFile.ID>) -> [RemoteFile] { shown.filter { ids.contains($0.id) } }
 
@@ -52,9 +59,6 @@ struct FilesView: View {
             }
         })
         .conflictAlert(files.transfers)
-        .onChange(of: files.folder) { selection = [] }
-        // Vybraný soubor mohl mezitím zmizet.
-        .onChange(of: files.files) { selection.formIntersection(files.files.map(\.id)) }
     }
 
     private var subtitle: String { files.profile.displayName + (files.skipsServerCheck ? " · \(ServerCheckText.state)" : "") }
@@ -62,7 +66,7 @@ struct FilesView: View {
     // MARK: - Seznam
 
     private var list: some View {
-        List(selection: $selection) {
+        List(selection: $files.selection) {
             if files.isShortened {
                 Text("Složka má moc položek, vidět je jen část. Zbytek najdeš v terminálu.").font(.footnote).foregroundStyle(.secondary).selectionDisabled()
             }
@@ -77,6 +81,12 @@ struct FilesView: View {
             }
         }
         #if os(macOS)
+        // Kdo soubory otevřel nebo na ně přepnul, chce v nich vybírat.
+        .focused($hasKeys).onAppear { if takesKeys { hasKeys = true } }
+        .onChange(of: files.wantsKeys, initial: true) {
+            guard files.wantsKeys else { return }
+            (files.wantsKeys, hasKeys) = (false, true)
+        }
         .dragContainer(for: DraggedFile.self, itemID: \.id) { ids in chosen(Set(ids)).filter { $0.kind != .folder }.map { DraggedFile($0, from: files) } }
         .dragContainerSelection(Array(selection))
         .onDrop(of: [.fileURL], isTargeted: nil, perform: drop)
@@ -222,7 +232,7 @@ struct FilesView: View {
         Task {
             await Self.untilAlertCloses()
             switch naming {
-            case .folder: if let path = await files.makeFolder(named: name) { selection = [RemoteFile.id(of: path)] }
+            case .folder: if let path = await files.makeFolder(named: name) { files.selection = [RemoteFile.id(of: path)] }
             case .rename(let file): await files.rename(file, to: name)
             }
         }

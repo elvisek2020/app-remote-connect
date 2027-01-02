@@ -11,13 +11,21 @@ enum ListRow: Hashable {
     /// Řádek „Prázdná složka“.
     case empty(UUID)
     case looseHeader
+
+    /// Připojení, které řádek ukazuje.
+    var profile: UUID? {
+        switch self {
+        case .profile(let id), .favorite(let id): id
+        default: nil
+        }
+    }
 }
 
 /// Složka na nejvyšší úrovni se vším, co je z ní vidět.
 struct ShownFolder: Identifiable {
     struct Row: Identifiable {
         let row: ListRow
-        /// 1 až 3 u složky, o jednu víc u toho, co v ní je.
+        /// 1 až `ConnectionTree.deepest` u složky, o jednu víc u toho, co v ní je.
         let level: Int
         /// Složka, ve které řádek je. Nil má jen složka na nejvyšší úrovni.
         let folder: UUID?

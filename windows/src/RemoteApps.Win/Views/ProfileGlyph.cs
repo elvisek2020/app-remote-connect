@@ -18,6 +18,10 @@ public sealed class ProfileGlyph : TextBlock
     public static readonly DependencyProperty IsPlainProperty =
         DependencyProperty.Register(nameof(IsPlain), typeof(bool), typeof(ProfileGlyph), new(false, (glyph, _) => ((ProfileGlyph)glyph).Update()));
 
+    /// <summary>Jiná ikona v barvě připojení, třeba pro jeho soubory. Bez připojení má barvu písma.</summary>
+    public static readonly DependencyProperty GlyphProperty =
+        DependencyProperty.Register(nameof(Glyph), typeof(string), typeof(ProfileGlyph), new(null, (glyph, _) => ((ProfileGlyph)glyph).Update()));
+
     public ProfileGlyph()
     {
         SetResourceReference(FontFamilyProperty, "Icons");
@@ -36,11 +40,18 @@ public sealed class ProfileGlyph : TextBlock
         set => SetValue(IsPlainProperty, value);
     }
 
+    public string? Glyph
+    {
+        get => (string?)GetValue(GlyphProperty);
+        set => SetValue(GlyphProperty, value);
+    }
+
     private void Update()
     {
-        Text = Profile is null ? "" : Profile.KnownIcon is { } icon ? FolderGlyph.Of(icon) : Glyphs.Of(Profile.Kind);
-        if (Profile?.KnownColor is not { } color) SetResourceReference(ForegroundProperty, StandardBrush);
-        else if (IsPlain) ClearValue(ForegroundProperty);
+        Text = Glyph ?? (Profile is null ? "" : Profile.KnownIcon is { } icon ? FolderGlyph.Of(icon) : Glyphs.Of(Profile.Kind));
+        if (Profile is null) ClearValue(ForegroundProperty);
+        else if (Profile?.KnownColor is not { } color) SetResourceReference(ForegroundProperty, StandardBrush);
+        else if (IsPlain || SystemParameters.HighContrast) ClearValue(ForegroundProperty);
         else SetResourceReference(ForegroundProperty, Theme.Key(color));
     }
 }

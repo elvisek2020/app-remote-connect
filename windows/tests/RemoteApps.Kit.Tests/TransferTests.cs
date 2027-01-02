@@ -140,7 +140,7 @@ public sealed class TransferTests : IDisposable
         var tree = _here.Library.Tree;
         Assert.Equal([Id(108), Id(101), Id(110), Id(111), Id(102)], tree.Folders.Select(node => node.Folder.Id));
         Assert.Equal([Id(104), Id(103), Id(105)], tree.Find(Id(102))!.Folders.Select(node => node.Folder.Id));
-        Assert.Equal((3, Id(103)), (tree.Find(Id(107))!.Level, tree.Find(Id(107))!.Parent));
+        Assert.Equal((4, Id(106)), (tree.Find(Id(107))!.Level, tree.Find(Id(107))!.Parent));
         Assert.Equal((2, Id(108)), (tree.Find(Id(109))!.Level, tree.Find(Id(109))!.Parent));
         Assert.Equal([Id(8), Id(7)], tree.ProfilesIn(Id(107)).Select(profile => profile.Id));
         Assert.Equal([Id(7), Id(9)], tree.Favorites.Select(profile => profile.Id));

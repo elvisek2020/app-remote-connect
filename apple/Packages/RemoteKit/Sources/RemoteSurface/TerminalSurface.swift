@@ -12,6 +12,8 @@ public struct TerminalSurface {
     let copy: (String) -> Void
     #if os(iOS)
     var keyboard: TerminalKeyboard?
+    #else
+    private var isQuiet = false
     #endif
 
     public init(session: TerminalModel, fontSize: Double, copy: @escaping (String) -> Void) {
@@ -20,6 +22,14 @@ public struct TerminalSurface {
         self.copy = copy
     }
 
+    #if os(macOS)
+    /// - Parameter isQuiet: Totéž co u `MacSurface`.
+    public init(session: TerminalModel, fontSize: Double, isQuiet: Bool, copy: @escaping (String) -> Void) {
+        self.init(session: session, fontSize: fontSize, copy: copy)
+        self.isQuiet = isQuiet
+    }
+    #endif
+
     #if os(iOS)
     public init(session: TerminalModel, fontSize: Double, keyboard: TerminalKeyboard, copy: @escaping (String) -> Void) {
         self.init(session: session, fontSize: fontSize, copy: copy)
@@ -27,7 +37,9 @@ public struct TerminalSurface {
     }
     #endif
 
+    #if os(iOS)
     public func makeCoordinator() -> TerminalCoordinator { TerminalCoordinator(session: session, copy: copy) }
+    #endif
 
     private func make(_ coordinator: TerminalCoordinator) -> TerminalView {
         let frame = CGRect(x: 0, y: 0, width: 640, height: 400)
@@ -66,7 +78,9 @@ public struct TerminalSurface {
             Task { [weak view, weak coordinator] in
                 guard let view, let coordinator, coordinator.wantsFocus, let window = view.window else { return }
                 #if os(macOS)
-                if window.firstResponder === view || window.makeFirstResponder(view) { coordinator.wantsFocus = false }
+                // Kdo mezitím začal psát jinam, tomu terminál klávesy nevezme ani později.
+                window.offerFocus(view)
+                coordinator.wantsFocus = false
                 #else
                 if window.isKeyWindow, view.isFirstResponder || view.becomeFirstResponder() { coordinator.wantsFocus = false }
                 #endif
@@ -100,9 +114,45 @@ public struct TerminalSurface {
 
 #if os(macOS)
 extension TerminalSurface: NSViewRepresentable {
-    public func makeNSView(context: Context) -> TerminalView { make(context.coordinator) }
-    public func updateNSView(_ view: TerminalView, context: Context) { update(view, context.coordinator) }
-    public static func dismantleNSView(_ view: TerminalView, coordinator: TerminalCoordinator) { coordinator.detach(view) }
+    /// Terminál, který už relace má, jinak nový.
+    private var retained: RetainedTerminal {
+        if let retained = session.surface as? RetainedTerminal { return retained }
+        let coordinator = TerminalCoordinator(session: session, copy: copy), retained = RetainedTerminal(make(coordinator), coordinator)
+        session.surface = retained
+        return retained
+    }
+
+    public func makeNSView(context: Context) -> SurfaceContainer {
+        let retained = retained
+        return SurfaceContainer(retained.view, isQuiet: isQuiet) { [weak session, weak coordinator = retained.coordinator] in
+            // Zamčený si je vezme po odemčení.
+            guard session?.isInputBlocked == false else {
+                coordinator?.wantsFocus = true
+                return false
+            }
+            return true
+        }
+    }
+
+    public func updateNSView(_ container: SurfaceContainer, context: Context) { update(retained.view, retained.coordinator) }
+    public static func dismantleNSView(_ container: SurfaceContainer, coordinator: ()) { container.leave() }
+}
+
+/// Terminál i s obsahem. Patří relaci a mezi okny a záložkami se jen stěhuje. Bez okna výstup dál přijímá, ale nekreslí.
+private final class RetainedTerminal {
+    let view: TerminalView, coordinator: TerminalCoordinator
+
+    init(_ view: TerminalView, _ coordinator: TerminalCoordinator) { (self.view, self.coordinator) = (view, coordinator) }
+
+    isolated deinit { coordinator.detach(view) }
+}
+
+extension RemoteConnection {
+    /// Dá klávesy ploše nebo terminálu, pokud je zrovna vidět. Zamčená aplikace je nedá nikomu.
+    public func takeFocus() {
+        let view = (self as? SessionModel)?.surface as? NSView ?? ((self as? TerminalModel)?.surface as? RetainedTerminal)?.view
+        if !isInputBlocked, let view { view.window?.makeFirstResponder(view) }
+    }
 }
 #else
 extension TerminalSurface: UIViewRepresentable {
@@ -264,7 +314,8 @@ public final class TerminalCoordinator: TerminalViewDelegate {
     /// Víc by program na serveru do schránky dávat neměl.
     static let largestCopy = 1 << 20
 
-    private let session: TerminalModel
+    /// Slabě, na Macu relace zobrazení drží.
+    private weak var session: TerminalModel?
     private let copy: (String) -> Void
     /// Má si terminál po připojení vzít klávesnici?
     var wantsFocus = true
@@ -275,24 +326,28 @@ public final class TerminalCoordinator: TerminalViewDelegate {
     }
 
     func detach(_ view: TerminalView) {
-        session.detach()
+        session?.detach()
         view.terminalDelegate = nil
         _ = view.updateUiClosed()
     }
 
-    public func send(source: TerminalView, data: ArraySlice<UInt8>) { session.send(Data(data)) }
+    public func send(source: TerminalView, data: ArraySlice<UInt8>) { session?.send(Data(data)) }
 
-    public func sizeChanged(source: TerminalView, newCols: Int, newRows: Int) { session.resize(columns: newCols, rows: newRows) }
+    public func sizeChanged(source: TerminalView, newCols: Int, newRows: Int) { session?.resize(columns: newCols, rows: newRows) }
 
     /// Název posílá program na serveru, proto jen jeden krátký řádek.
     public func setTerminalTitle(source: TerminalView, title: String) {
         let line = title.filter { !$0.isNewline }.prefix(120).trimmingCharacters(in: .whitespaces)
-        session.title = line.isEmpty ? nil : line
+        session?.title = line.isEmpty ? nil : line
     }
 
     public func clipboardCopy(source: TerminalView, content: Data) {
+        #if os(macOS)
+        // Ani terminál schovaný za jinou záložkou nebo v okně, které není v popředí.
+        guard source.window?.isKeyWindow == true else { return }
+        #endif
         // Zamčená aplikace schránku nemění.
-        guard !session.isInputBlocked, content.count <= Self.largestCopy, let text = String(data: content, encoding: .utf8), !text.isEmpty else { return }
+        guard session?.isInputBlocked == false, content.count <= Self.largestCopy, let text = String(data: content, encoding: .utf8), !text.isEmpty else { return }
         copy(text)
     }
 

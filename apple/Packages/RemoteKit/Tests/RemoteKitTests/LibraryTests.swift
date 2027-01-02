@@ -255,11 +255,17 @@ struct LibraryTests {
     @Test func foldersAreSavedOnlyWhereTheyFit() throws {
         let one = ConnectionFolder(name: "1"), two = ConnectionFolder(name: "2", parent: one.id), three = ConnectionFolder(name: "3", parent: two.id)
         for folder in [one, two, three] { try library.save(folder) }
-        #expect(throws: ProfileStoreError.folderDepth) { try library.save(ConnectionFolder(name: "4", parent: three.id)) }
+        var last = three
+        for level in 4...ConnectionTree.deepest {
+            last = ConnectionFolder(name: "\(level)", parent: last.id)
+            try library.save(last)
+        }
+        #expect(library.tree.level(of: last.id) == ConnectionTree.deepest)
+        #expect(throws: ProfileStoreError.folderDepth) { try library.save(ConnectionFolder(name: "Hluboko", parent: last.id)) }
         var moved = one
         moved.parent = three.id
         #expect(throws: ProfileStoreError.folderDepth) { try library.save(moved, editedFrom: one) }
-        #expect(device.folders.folders.count == 3 && device.folders[one.id]?.parent == nil)
+        #expect(device.folders.folders.count == ConnectionTree.deepest && device.folders[one.id]?.parent == nil)
 
         // Editor vyšel ze starší podoby. Zařazení a barvu, které mezitím změnilo jiné zařízení, nevrátí.
         var current = three, edited = three

@@ -27,7 +27,14 @@
         <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False">
             <!-- Vpravo místo na posuvník, jinde na rámeček kolem prvku s fokusem. -->
             <StackPanel Margin="4,4,12,4">
-                <TextBlock Text="Zámek" Style="{StaticResource Heading}" />
+                <TextBlock Text="Připojení" Style="{StaticResource Heading}" />
+                <DockPanel Margin="0,8,0,0">
+                    <Label Content="Ot_evírat připojení" Target="{Binding ElementName=Opening}" Padding="0,0,16,0" VerticalAlignment="Center" />
+                    <views:ChoiceBox x:Name="Opening" HorizontalAlignment="Stretch" SelectionChanged="OnOpeningChanged" />
+                </DockPanel>
+                <TextBlock Style="{StaticResource Explanation}" Text="Platí od příštího otevření. Běžící připojení přesuneš do vlastního okna a zpátky tlačítkem v jeho liště, spojení se přitom nepřeruší." />
+
+                <TextBlock Text="Zámek" Style="{StaticResource Heading}" Margin="0,24,0,0" />
                 <StackPanel x:Name="LockSection">
                     <CheckBox x:Name="Locks" Content="_Zamykat aplikaci" Click="OnLocks" Margin="0,8,0,0" />
                     <Grid x:Name="LockTimes" Margin="28,4,0,0">

@@ -1,146 +1,102 @@
 using System.Windows;
 using System.Windows.Automation.Peers;
-using System.Windows.Controls;
-using System.Windows.Threading;
-using RemoteApps.Kit;
-using Rfb.Core.Desktop;
+using System.Windows.Input;
 
 namespace RemoteApps.Win.Views;
 
-/// <summary>Co mají společné okno s plochou, okno terminálu a okno se soubory: jedno připojení, jeho stav, otázky a sdělení.</summary>
-public abstract class ConnectionWindow : Window
+/// <summary>Kde je obsah připojení vidět: vlastní okno, nebo hlavní okno se záložkami.</summary>
+/// <remarks>Obsah, který zrovna není vidět, v okně zůstává (<see cref="ConnectionContent.IsShown"/> ho jen skryje), jinak by nezačal terminál.</remarks>
+internal interface IConnectionHost
 {
-    private StatusCard _card = null!;
-    private NoticeBar _notice = null!;
-    private Button _save = null!;
-    /// <summary>„Server se neověřuje“.</summary>
-    private UIElement _unchecked = null!;
-    /// <summary>Obraz, terminál nebo soubory.</summary>
-    private UIElement _output = null!;
-    private IRemoteConnection _connection = null!;
-    private bool _hasConnected;
-    /// <summary>Zavřít se má bez otázky na rozdělanou práci.</summary>
-    private protected bool IsClosingForSure { get; private set; }
-    /// <summary>Co má dostat fokus, až uživatel do okna přejde.</summary>
-    private UIElement? _pendingFocus;
+    /// <summary>Okno, ke kterému patří dialogy, klávesnice a fokus. Musí to být <see cref="HostWindow"/>.</summary>
+    HostWindow Window { get; }
 
-    /// <summary>Potomek volá na konci konstruktoru, až má všechny prvky.</summary>
-    private protected void Start(ConnectionProfile profile, StatusCard card, NoticeBar notice, Button save, UIElement uncheckedMark, UIElement output)
+    /// <summary>Vloží obsah do okna a zavolá <see cref="ConnectionContent.Enter"/>.</summary>
+    void Take(ConnectionContent content);
+
+    /// <summary>Zavolá <see cref="ConnectionContent.Leave"/> a obsah z okna vyjme. Relace běží dál.</summary>
+    void Release(ConnectionContent content);
+
+    /// <summary>Ukáže obsah uživateli: okno do popředí, i minimalizované, a v něm tuhle záložku.</summary>
+    void Reveal(ConnectionContent content);
+
+    /// <summary>Nechá na celé obrazovce jen tenhle obsah, nebo okno vrátí.</summary>
+    void SetFullScreen(ConnectionContent content, bool isOn);
+}
+
+/// <summary>Vlastní okno jednoho připojení. Má jen rám, všechno ostatní je v obsahu. Zavřením okna připojení skončí.</summary>
+internal sealed class ConnectionWindow : HostWindow, IConnectionHost
+{
+    private readonly FullScreen _fullScreen;
+    /// <summary>Null, když se obsah přestěhoval nebo skončil a okno se jen zavře.</summary>
+    private ConnectionContent? _content;
+    private bool _isGone;
+
+    public ConnectionWindow()
     {
-        (_card, _notice, _save, _unchecked, _output) = (card, notice, save, uncheckedMark, output);
-        save.Click += (_, _) => Save();
-        card.RetryRequested += Connect;
-        card.CloseRequested += Close;
-        card.FocusRequested += FocusWhenActive;
-        Activated += (_, _) =>
-        {
-            if (_pendingFocus is { IsVisible: true, IsEnabled: true } target) GiveFocus(target);
-            _pendingFocus = null;
-        };
-        Use(profile);
+        UseLayoutRounding = true;
+        _fullScreen = new(this);
     }
 
-    internal ConnectionProfile Profile => _connection.Profile;
-    internal LoginBroker Login => _connection.Login;
-    internal bool IsBusy => _connection.IsBusy;
+    HostWindow IConnectionHost.Window => this;
 
-    /// <summary>Vyrobí připojení a napojí na něj obsah okna.</summary>
-    private protected abstract IRemoteConnection Open(ConnectionProfile profile);
-
-    private void Use(ConnectionProfile profile)
+    public void Take(ConnectionContent content)
     {
-        _connection = Open(profile);
-        _connection.StateChanged += OnStateChanged;
-        _connection.Notice += OnNotice;
-        _connection.Login.PendingChanged += ShowState;
-        Title = profile.DisplayName;
-        _unchecked.Visibility = profile.SkipsServerCheck ? Visibility.Visible : Visibility.Collapsed;
-        ShowState();
+        _content = content;
+        (Width, Height) = (content.UsualSize.Width, content.UsualSize.Height);
+        (MinWidth, MinHeight) = (content.SmallestSize.Width, content.SmallestSize.Height);
+        content.Changed += ShowTitle;
+        ShowTitle();
+        Content = content;
+        content.Enter(this);
     }
 
-    private void Release()
+    public void Release(ConnectionContent content)
     {
-        _connection.StateChanged -= OnStateChanged;
-        _connection.Notice -= OnNotice;
-        _connection.Login.PendingChanged -= ShowState;
-        App.Current.Close(_connection);
+        content.Leave();
+        content.Changed -= ShowTitle;
+        Content = _content = null;
     }
 
-    /// <summary>Připojí se podle současné podoby profilu; mohl se mezitím upravit.</summary>
-    internal virtual void Connect()
+    public void Reveal(ConnectionContent content)
     {
-        if (IsBusy) return;
-        // Přesun v seznamu nebo jiná ikona nejsou důvod otevřené připojení vyměnit.
-        if (App.Current.Find(Profile.Id) is { } latest && (!latest.ConnectsLike(Profile) || Login.IsTemporary))
-        {
-            if (latest.Kind != Profile.Kind)
-            {
-                App.Current.Open(latest);
-                return;
-            }
-            Release();
-            Use(latest);
-        }
-        _connection.Connect();
+        if (WindowState == WindowState.Minimized) SystemCommands.RestoreWindow(this);
+        Activate();
     }
 
-    /// <summary>Zavře okno, i když v něm něco běží; uživatel už s tím souhlasil jinde.</summary>
-    internal void CloseWithoutAsking()
+    public void SetFullScreen(ConnectionContent content, bool isOn)
     {
-        IsClosingForSure = true;
-        Close();
+        if (!_isGone) _fullScreen.Set(isOn);
     }
 
-    protected override void OnClosed(EventArgs e)
+    private void ShowTitle() => Title = _content!.Title;
+
+    protected override bool AsksToClose => _content?.AsksToClose == true;
+    protected override bool ConfirmsClosing() => _content!.MayClose();
+
+    protected override void OnGone()
     {
-        base.OnClosed(e);
-        _notice.Hide();
-        _card.Clear();
-        Release();
+        _isGone = true;
+        if (_content is { } content) App.Current.End(content);
     }
 
-    private protected virtual void OnStateChanged(SessionState state) => ShowState();
+    // Dokud nemá klávesnici nic v obsahu, dostane klávesy jen okno.
 
-    private protected virtual void ShowState()
+    protected override void OnPreviewKeyDown(KeyEventArgs e)
     {
-        _hasConnected |= _connection.State is SessionState.Connected;
-        _save.Visibility = Login.IsTemporary && _hasConnected && App.Current.Find(Profile.Id) is null ? Visibility.Visible : Visibility.Collapsed;
-        _card.Show(_connection);
+        base.OnPreviewKeyDown(e);
+        if (!e.Handled && e.OriginalSource == this) _content?.PreviewKey(e);
     }
 
-    /// <summary>Přidá rychlé připojení do seznamu. Relace běží dál a heslo se neuloží ani teď.</summary>
-    private void Save()
+    protected override void OnKeyDown(KeyEventArgs e)
     {
-        if (new ProfileEditor(Profile, isNew: true) { Owner = this }.ShowDialog() == true)
-        {
-            ShowState();
-            _notice.Show("Připojení je v seznamu. Heslo zadáš při dalším připojení.");
-        }
-        // Až si fokus vezme tlačítko, které okno otevřelo.
-        Dispatcher.BeginInvoke(DispatcherPriority.Input, () => { if (_connection.State is SessionState.Connected) FocusWhenActive(_output); });
+        base.OnKeyDown(e);
+        if (!e.Handled && e.OriginalSource == this) _content?.HandleKey(e);
     }
 
-    // Sdělení
-
-    private void OnNotice(SessionNotice notice)
+    /// <summary>Přečte změnu čtečka obrazovky; samotné LiveSetting ve WPF nestačí. Co není vidět, to mlčí.</summary>
+    internal static void Announce(UIElement element)
     {
-        if (notice.Text() is { Length: > 0 } text) _notice.Show(text);
-        // Heslo je zadané, takže sdělení, že na něj Mac čeká, už neplatí.
-        else if (notice.Kind == NoticeKind.SecureInputOff) _notice.Hide(new SessionNotice(NoticeKind.SecureInputOn).Text());
+        if (element.IsVisible) UIElementAutomationPeer.CreatePeerForElement(element)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
     }
-
-    // Fokus
-
-    /// <summary>`Focus()` v okně na pozadí by ho vytáhl dopředu a uživatel by dopsal do jiného počítače, než chtěl.</summary>
-    private protected void FocusWhenActive(UIElement element)
-    {
-        if (IsActive) GiveFocus(element);
-        _pendingFocus = IsActive ? null : element;
-    }
-
-    private protected virtual void GiveFocus(UIElement element) => element.Focus();
-
-    /// <summary>Přečte změnu čtečka obrazovky; samotné LiveSetting ve WPF nestačí.</summary>
-    internal static void Announce(UIElement element) =>
-        UIElementAutomationPeer.CreatePeerForElement(element)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
 }

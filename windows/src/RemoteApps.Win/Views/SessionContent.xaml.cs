@@ -12,8 +12,8 @@ using Rfb.Core.Desktop;
 
 namespace RemoteApps.Win.Views;
 
-/// <summary>Okno jedné relace s plochou Macu nebo Windows: obraz, lišta a klávesnice.</summary>
-public partial class SessionWindow : ConnectionWindow
+/// <summary>Jedna relace s plochou Macu nebo Windows: obraz, lišta a klávesnice.</summary>
+public partial class SessionContent : ConnectionContent
 {
     private const int WheelMessage = 0x020A, HorizontalWheelMessage = 0x020E;
     private const double WheelNotch = 120;
@@ -55,18 +55,18 @@ public partial class SessionWindow : ConnectionWindow
     /// <summary>Uživatel už ví, že se složka nesdílí.</summary>
     private bool _hasToldFolder;
     private SessionController _controller = null!;
-    private nint _handle;
+    /// <summary>Okno Windows, ve kterém obraz zrovna je.</summary>
+    private HwndSource? _source;
     private bool _hasInput;
     private bool _isLocked;
     private bool _isFullScreen;
-    private WindowState _stateBeforeFullScreen;
     private int _ticksAtTop;
 
-    internal SessionWindow(ConnectionProfile profile)
+    internal SessionContent(ConnectionProfile profile)
     {
         InitializeComponent();
         _hook = new(OnKey);
-        Start(profile, Card, Notice, SaveButton, Unchecked, Picture);
+        Start(profile, Card, Notice, SaveButton, PlaceButton, Unchecked, Picture);
 
         var isWindows = profile.Kind == ProfileKind.Windows;
         AutomationProperties.SetName(Picture, isWindows ? "Obraz vzdáleného počítače" : "Obraz vzdáleného Macu");
@@ -77,9 +77,7 @@ public partial class SessionWindow : ConnectionWindow
             ? "Obraz se nevešel do paměti. Zmenši okno."
             : "Obraz všech displejů se nevešel do paměti. Vyber v nabídce Displej jen jeden.");
         Picture.IsKeyboardFocusedChanged += (_, _) => UpdateInput();
-        Activated += (_, _) => UpdateInput();
-        Deactivated += (_, _) => UpdateInput();
-        StateChanged += (_, _) => _controller.SetSuspended(WindowState == WindowState.Minimized);
+        PresentationSource.AddSourceChangedHandler(this, OnSourceChanged);
         SystemEvents.SessionSwitch += OnSessionSwitch;
         App.Current.Lock.Changed += UpdateInput;
         _toolbarTimer.Tick += (_, _) => UpdateFullScreenToolbar();
@@ -89,6 +87,10 @@ public partial class SessionWindow : ConnectionWindow
         ShowZoom();
     }
 
+    private protected override TabKind Kind => TabKind.Session;
+    internal override Size UsualSize => new(1280, 800);
+    internal override Size SmallestSize => new(560, 400);
+
     // Relace
 
     private protected override IRemoteConnection Open(ConnectionProfile profile)
@@ -96,22 +98,23 @@ public partial class SessionWindow : ConnectionWindow
         var controller = _controller = App.Current.CreateSession(profile);
         controller.Keyboard.Mapping = profile.Keyboard;
         controller.LayoutChanged += OnLayoutChanged;
-        controller.SetSuspended(WindowState == WindowState.Minimized);
+        controller.SetSuspended(!IsShown || IsMinimized);
         Picture.Attach(controller);
         FitDisplay();
         return controller;
     }
 
-    protected override void OnClosed(EventArgs e)
+    internal override void End()
     {
-        // Statická událost by okno držela v paměti navždy.
+        // Statická událost by obsah držela v paměti navždy.
         SystemEvents.SessionSwitch -= OnSessionSwitch;
         App.Current.Lock.Changed -= UpdateInput;
         _toolbarTimer.Stop();
         _secondTimer.Stop();
         SetInput(false);
         Picture.Detach();
-        base.OnClosed(e);
+        PresentationSource.RemoveSourceChangedHandler(this, OnSourceChanged);
+        base.End();
     }
 
     private protected override void OnStateChanged(SessionState state)
@@ -119,7 +122,7 @@ public partial class SessionWindow : ConnectionWindow
         base.OnStateChanged(state);
         if (state is SessionState.Connected)
         {
-            Title = _controller.Info is { RemoteName.Length: > 0 } info ? info.RemoteName : Profile.DisplayName;
+            SetTitle(_controller.Info is { RemoteName.Length: > 0 } info ? info.RemoteName : Profile.DisplayName);
             FocusWhenActive(Picture);
             _meter.Restart();
             _hasToldFolder = false;
@@ -170,6 +173,31 @@ public partial class SessionWindow : ConnectionWindow
         }
     }
 
+    // Kde je relace vidět
+
+    private protected override void OnPlaced()
+    {
+        // Během přesunu do jiného okna se obraz nezastavuje, hned by se zase žádal celý.
+        if (Host is not null) _controller.SetSuspended(!IsShown || IsMinimized);
+        UpdateInput();
+        // Ve skrytém prvku se rozměry nepočítají, platí až po rozvržení.
+        if (IsShown && Host is not null) Dispatcher.BeginInvoke(DispatcherPriority.Loaded, FitDisplay);
+    }
+
+    private protected override void OnLeaving()
+    {
+        if (_isFullScreen) ToggleFullScreen();
+        SetInput(false);
+        Picture.ForgetButtons();
+    }
+
+    private void OnSourceChanged(object sender, SourceChangedEventArgs e)
+    {
+        _source?.RemoveHook(OnMessage);
+        _source = e.NewSource as HwndSource;
+        _source?.AddHook(OnMessage);
+    }
+
     // Velikost vzdálené plochy
 
     private void OnPictureResized(object sender, SizeChangedEventArgs e)
@@ -188,6 +216,7 @@ public partial class SessionWindow : ConnectionWindow
     /// <summary>Plocha vzdálených Windows má tolik pixelů, kolik jich obraz zabírá na monitoru. Mac se tím neřídí.</summary>
     private void FitDisplay()
     {
+        if (!IsShown || IsBeingResized) return;
         var dpi = VisualTreeHelper.GetDpi(Picture);
         _controller.SetDisplay(new(
             new((int)Math.Round(Picture.ActualWidth * dpi.DpiScaleX), (int)Math.Round(Picture.ActualHeight * dpi.DpiScaleY)),
@@ -243,7 +272,7 @@ public partial class SessionWindow : ConnectionWindow
         {
             _controller.Keyboard.Mapping = mapping;
             Check(mapping);
-            App.Current.Remember(this, Profile.Id, mapping);
+            App.Current.Remember(HostWindow, Profile.Id, mapping);
         });
 
         void Check(KeyMapping mapping)
@@ -257,15 +286,11 @@ public partial class SessionWindow : ConnectionWindow
 
     private void ToggleFullScreen()
     {
+        if (Host is not { } host) return;
         _isFullScreen = !_isFullScreen;
+        host.SetFullScreen(this, _isFullScreen);
         if (_isFullScreen)
         {
-            _stateBeforeFullScreen = WindowState;
-            // Už maximalizované okno by po odebrání rámu nechalo vidět hlavní panel.
-            WindowState = WindowState.Normal;
-            WindowStyle = WindowStyle.None;
-            ResizeMode = ResizeMode.NoResize;
-            WindowState = WindowState.Maximized;
             Grid.SetRow(Toolbar, 1);
             Toolbar.VerticalAlignment = VerticalAlignment.Top;
             Toolbar.Visibility = Visibility.Collapsed;
@@ -278,10 +303,6 @@ public partial class SessionWindow : ConnectionWindow
             Grid.SetRow(Toolbar, 0);
             Toolbar.VerticalAlignment = VerticalAlignment.Stretch;
             Toolbar.Visibility = Visibility.Visible;
-            WindowState = WindowState.Normal;
-            WindowStyle = WindowStyle.SingleBorderWindow;
-            ResizeMode = ResizeMode.CanResize;
-            WindowState = _stateBeforeFullScreen;
             Notice.Hide();
         }
         FullScreenButton.Content = _isFullScreen ? "\uE73F" : "\uE740";
@@ -302,7 +323,7 @@ public partial class SessionWindow : ConnectionWindow
         else if (++_ticksAtTop >= 3) Toolbar.Visibility = Visibility.Visible;
     }
 
-    private void FocusToolbar()
+    private protected override void FocusToolbar()
     {
         Toolbar.Visibility = Visibility.Visible;
         Toolbar.UpdateLayout();
@@ -311,15 +332,8 @@ public partial class SessionWindow : ConnectionWindow
 
     // Klávesnice a fokus
 
-    protected override void OnSourceInitialized(EventArgs e)
-    {
-        base.OnSourceInitialized(e);
-        _handle = new WindowInteropHelper(this).Handle;
-        HwndSource.FromHwnd(_handle)?.AddHook(OnMessage);
-    }
-
-    /// <summary>Klávesnice patří vzdálenému počítači, jen dokud má fokus živý obraz v aktivním okně.</summary>
-    private void UpdateInput() => SetInput(IsActive && !_isLocked && !App.Current.Lock.IsLocked && Picture.IsKeyboardFocused && _controller.State is SessionState.Connected);
+    /// <summary>Klávesnice patří vzdálenému počítači, jen dokud má fokus živý obraz, který je vidět v aktivním okně.</summary>
+    private void UpdateInput() => SetInput(IsInFront && !_isLocked && !App.Current.Lock.IsLocked && Picture.IsKeyboardFocused && _controller.State is SessionState.Connected);
 
     private void SetInput(bool active)
     {
@@ -329,7 +343,7 @@ public partial class SessionWindow : ConnectionWindow
         if (active)
         {
             _controller.SetActive(true, KeyboardHook.HeldKeys());
-            if (!_hook.Install(_handle)) Notice.Show("Windows nedovolily převzít klávesnici. Myš funguje dál.");
+            if (!_hook.Install(_source?.Handle ?? 0)) Notice.Show("Windows nedovolily převzít klávesnici. Myš funguje dál.");
         }
         else
         {
@@ -364,9 +378,8 @@ public partial class SessionWindow : ConnectionWindow
         return result.Swallow;
     }
 
-    protected override void OnPreviewKeyDown(KeyEventArgs e)
+    internal override void PreviewKey(KeyEventArgs e)
     {
-        base.OnPreviewKeyDown(e);
         var key = e.Key == Key.System ? e.SystemKey : e.Key;
         if (key == Key.Enter && Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Alt))
         {
@@ -383,10 +396,9 @@ public partial class SessionWindow : ConnectionWindow
         }
     }
 
-    protected override void OnKeyDown(KeyEventArgs e)
+    internal override void HandleKey(KeyEventArgs e)
     {
-        base.OnKeyDown(e);
-        if (e.Handled || e.Key != Key.Escape || !Picture.IsLive) return;
+        if (e.Key != Key.Escape || !Picture.IsLive) return;
         Picture.Focus();
         e.Handled = true;
     }
